@@ -55,8 +55,7 @@ struct TopicShelfLayout: Equatable {
 
     func nameplateHeight(viewportHeight: CGFloat, singlePanel: Bool, fields: BookCardFields) -> CGFloat {
         guard singlePanel else { return 64 }
-        let remaining = viewportHeight - WorkTopicHeaderMetrics.topInset - WorkTopicHeaderMetrics.compactHeight
-            - 28 - 8 - height(fields: fields)
+        let remaining = viewportHeight - WorkTopicHeaderMetrics.topInset - 14 - 8 - height(fields: fields)
         return min(96, max(64, remaining))
     }
 }
@@ -109,31 +108,76 @@ struct CharacterNameplateSizing {
     }
 }
 
-/// The nameplate's document origin is the height of all preceding panels, plus constant header insets.
-enum CharacterPanelAnchor {
-    static func offset(current: CGFloat, old: [CharacterWorkBookSection], new: [CharacterWorkBookSection],
-                       workID: Tag.DatabaseID, viewport: TopicPageGeometry, fields: BookCardFields,
-                       unmatchedExpanded: Bool?, oldSizing: [String: CharacterNameplateSizing],
-                       newSizing: [String: CharacterNameplateSizing]) -> CGFloat {
-        let hero = WorkTopicHeaderMetrics(viewportHeight: viewport.height, offset: 0)
-        guard current >= hero.travel else { return max(0, current) }
-        func heights(_ sections: [CharacterWorkBookSection], sizing: [String: CharacterNameplateSizing]) -> (anchor: CGFloat?, total: CGFloat) {
-            var anchor: CGFloat?
-            var height: CGFloat = 0
-            for (index, section) in sections.enumerated() {
-                if index > 0 { height += 24 }
-                if section.work?.id == workID { anchor = height }
-                let shelf = TopicShelfLayout(count: section.bookCount, usableWidth: viewport.readableWidth)
-                let nameplate = sizing[section.id] ?? CharacterNameplateSizing(count: section.bookCount, singlePanel: sections.count == 1)
-                height += nameplate.height(in: viewport, fields: fields)
-                if section.work != nil || (unmatchedExpanded ?? (sections.count == 1)) { height += 8 + shelf.height(fields: fields) }
+/// Origins are relative to the first nameplate. Reading and scroll restoration use the same panel heights.
+struct CharacterPanelGeometry {
+    let origins: [CGFloat]
+    let height: CGFloat
+
+    init(sections: [CharacterWorkBookSection], viewport: TopicPageGeometry, fields: BookCardFields,
+         unmatchedExpanded: Bool?, sizing: [String: CharacterNameplateSizing]) {
+        var positions: [CGFloat] = []
+        var y: CGFloat = 0
+        for section in sections {
+            if !positions.isEmpty { y += 24 }
+            positions.append(y)
+            let nameplate = sizing[section.id] ?? CharacterNameplateSizing(count: section.bookCount, singlePanel: sections.count == 1)
+            y += nameplate.height(in: viewport, fields: fields)
+            if section.work != nil || (unmatchedExpanded ?? (sections.count == 1)) {
+                y += 8 + TopicShelfLayout(count: section.bookCount, usableWidth: viewport.readableWidth).height(fields: fields)
             }
-            return (anchor, height)
         }
-        let previous = heights(old, sizing: oldSizing)
-        let next = heights(new, sizing: newSizing)
-        let maxOffset = max(hero.travel, hero.expandedHeight + WorkTopicHeaderMetrics.topInset + next.total + 28 - viewport.height)
-        let delta = (next.anchor ?? 0) - (previous.anchor ?? 0)
-        return min(maxOffset, max(hero.travel, current + delta))
+        origins = positions
+        height = y
+    }
+
+}
+
+struct CharacterPanelScrollGeometry: Equatable {
+    static let gap: CGFloat = 8
+    static let emptyID = "empty"
+    let expandedHeight: CGFloat
+    var travel: CGFloat { expandedHeight + Self.gap }
+
+    init(viewportHeight: CGFloat) {
+        expandedHeight = WorkTopicHeaderMetrics(viewportHeight: viewportHeight, offset: 0).expandedHeight
+    }
+
+    /// Initially all travel sits before the first compact nameplate and outside the viewport.
+    /// As a panel opens, that same height moves into its header, leaving document height stable.
+    func expansion(offset: CGFloat, anchor: CharacterPanelScrollAnchor?) -> CGFloat {
+        let compact = anchor?.compactOffset ?? travel
+        let distance = anchor?.distance(in: self) ?? travel
+        if offset >= compact - 1 { return 0 }
+        if offset <= compact - distance + 1 { return 1 }
+        return (compact - offset) / distance
+    }
+
+    func maximumOffset(contentHeight: CGFloat, viewportHeight: CGFloat) -> CGFloat {
+        travel + max(0, WorkTopicHeaderMetrics.topInset + contentHeight + 14 - viewportHeight)
+    }
+
+    func anchor(for id: String, origin: CGFloat, nameplateHeight: CGFloat, currentOffset: CGFloat, viewportHeight: CGFloat) -> CharacterPanelScrollAnchor {
+        let compact = max(travel, currentOffset)
+        let screenY = WorkTopicHeaderMetrics.topInset + travel + origin - compact
+        // Keep the original plaque independently clickable below the expanded card.
+        let reveal = max(0, screenY + travel + nameplateHeight + Self.gap - viewportHeight)
+        return CharacterPanelScrollAnchor(sectionID: id, compactOffset: compact, reveal: reveal)
+    }
+}
+
+struct CharacterPanelScrollAnchor: Equatable {
+    var sectionID: String
+    var compactOffset: CGFloat
+    var reveal: CGFloat
+
+    func distance(in geometry: CharacterPanelScrollGeometry) -> CGFloat {
+        max(48, geometry.travel - reveal)
+    }
+
+    /// A partially visible starting row can require more lift than the native expansion range.
+    /// Leave a usable scroll distance and transfer this small remainder to the document's bottom inset.
+    func additionalLift(in geometry: CharacterPanelScrollGeometry, progress: CGFloat, offset: CGFloat) -> CGFloat {
+        let remaining = max(0, reveal - (geometry.travel - distance(in: geometry)))
+        return min(max(0, offset), remaining * progress)
     }
 }

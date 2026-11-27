@@ -1155,7 +1155,7 @@ struct AppPreferencesTests {
     @MainActor @Test("peer changes anchor the clicked work, append added panels, and clamp shorter content")
     func topicCharacterPanelAnchor() {
         let page = TopicPageGeometry(width: 1000, sidebar: 180, height: 740)
-        let hero = WorkTopicHeaderMetrics(viewportHeight: page.height, offset: 0)
+        let hero = CharacterPanelScrollGeometry(viewportHeight: page.height)
         let a = peerDetail(10, works: [(1, 20), (2, 6), (3, 15), (nil, 1)])
         let b = peerDetail(11, works: [(3, 1), (4, 24), (2, 24), (nil, 1)])
         let state = CharacterTopicBrowsingState()
@@ -1175,11 +1175,30 @@ struct AppPreferencesTests {
         #expect(state.verticalOffset == hero.travel * 0.4)
     }
 
+    @MainActor @Test("switching peers keeps a later work half open when the panels preceding it change")
+    func characterPanelHalfOpenHandoff() throws {
+        let page = TopicPageGeometry(width: 1000, sidebar: 180, height: 740)
+        let geometry = CharacterPanelScrollGeometry(viewportHeight: page.height)
+        let a = peerDetail(10, works: [(1, 20), (2, 6), (3, 15)])
+        let b = peerDetail(11, works: [(2, 12), (3, 15)])
+        let state = CharacterTopicBrowsingState()
+        let panels = CharacterPanelGeometry(sections: a.sections, viewport: page, fields: .all, unmatchedExpanded: nil, sizing: [:])
+        let anchor = geometry.anchor(for: "work.2", origin: panels.origins[1], nameplateHeight: 64,
+                                     currentOffset: geometry.travel + panels.origins[1], viewportHeight: page.height)
+        state.localHero = anchor
+        state.verticalOffset = anchor.compactOffset - 0.5 * anchor.distance(in: geometry)
+        state.prepareHandoff(from: a, to: b, workID: 2, viewport: page, fields: .all)
+        let offset = try #require(state.verticalOffset)
+        #expect(abs(geometry.expansion(offset: offset, anchor: state.localHero) - 0.5) < 0.001)
+        #expect((state.localHero?.sectionID ?? state.orderedSections(in: b).first?.id) == "work.2")
+        #expect(state.shelf(for: 2).offset == 0)
+    }
+
     @MainActor @Test("shared nameplates retain their height across characters and size against the current window")
     func topicCharacterSharedNameplate() throws {
         let a = peerDetail(10, works: [(1, 20)])
         let b = peerDetail(11, works: [(1, 2)])
-        let page = TopicPageGeometry(width: 1000, sidebar: 180, height: 740)
+        let page = TopicPageGeometry(width: 1000, sidebar: 180, height: 680)
         let large = TopicPageGeometry(width: 1000, sidebar: 180, height: 950)
         let state = CharacterTopicBrowsingState()
         let long = try #require(a.sections.first)
@@ -1351,20 +1370,85 @@ struct AppPreferencesTests {
         #expect(abs(visible.midY - header.height / 2) <= 0.5)
     }
 
-    @Test("character hero continuously crops the same portrait from a bottom-aligned figure to its top")
-    func characterTopicHeroPortraitGeometry() {
-        let expanded = WorkTopicHeaderMetrics(viewportHeight: 800, offset: 0)
-        let folded = WorkTopicHeaderMetrics(viewportHeight: 800, offset: expanded.travel)
-        for width: CGFloat in [340, 800, 1280] {
-            let large = CharacterTopicPortraitLayout(width: width, aspect: 0.44, presentation: expanded)
-            let small = CharacterTopicPortraitLayout(width: width, aspect: 0.44, presentation: folded)
-            #expect(abs(large.viewport.minY + large.imageTop(progress: 0) + large.imageSize.height - expanded.height) < 0.01)
-            #expect(small.imageTop(progress: 1) == 0)
-            #expect(small.imageSize.height > small.viewport.height)
-            #expect(small.viewport.maxX < width - 34)
-            let halfway = WorkTopicHeaderMetrics(viewportHeight: 800, offset: expanded.travel / 2)
-            let middle = CharacterTopicPortraitLayout(width: width, aspect: 0.44, presentation: halfway)
-            #expect(abs(middle.imageSize.width - (large.imageSize.width + small.imageSize.width) / 2) < 0.01)
+    @Test("the first work expands reversibly as its reserved native scrolling range moves into the Hero")
+    func characterPanelFirstScroll() {
+        let geometry = CharacterPanelScrollGeometry(viewportHeight: 737)
+        let travel = geometry.travel
+        for offset in [floor(travel), travel - 0.5, travel, travel + 0.5, travel + 240] {
+            #expect(geometry.expansion(offset: offset, anchor: nil) == 0)
+        }
+        #expect(geometry.expansion(offset: travel - 2, anchor: nil) > 0)
+        for fraction: CGFloat in [0, 0.25, 0.65, 0.35, 0, 1] {
+            let y = (1 - fraction) * travel
+            let expansion = geometry.expansion(offset: y, anchor: nil)
+            #expect(abs(expansion - fraction) < 0.001)
+            #expect(abs((1 - expansion) * travel - y) < 0.001)
+        }
+        #expect(geometry.maximumOffset(contentHeight: 200, viewportHeight: 737) == travel)
+    }
+
+    @MainActor @Test("a work roster swaps only the selected slot and reconciles added or removed members")
+    func characterHeroPeerSlots() {
+        let state = CharacterTopicBrowsingState()
+        let members = (1...5).map { peerDetail(Int64($0), works: []).character }
+        func ids(_ work: Int64, _ current: Int64, _ list: [TagDisplaySummary]) -> [Int64] {
+            state.peers(in: list, workID: work, current: current).map(\.id)
+        }
+        #expect(ids(20, 1, members) == [2, 3, 4, 5])
+        state.exchangePeer(4, with: 1, workID: 20, members: members)
+        #expect(ids(20, 4, members) == [2, 3, 1, 5])
+        state.exchangePeer(2, with: 4, workID: 20, members: members)
+        #expect(ids(20, 2, members) == [4, 3, 1, 5])
+        #expect(ids(21, 2, members) == [1, 3, 4, 5])
+        #expect(ids(20, 2, [members[1]]) == [])
+        let revised = [members[0], members[1], members[2], peerDetail(6, works: []).character]
+        #expect(ids(20, 2, revised) == [3, 1, 6])
+    }
+
+    @MainActor @Test("later works scroll normally until clicked, open at their own row, and return to the same viewport")
+    func characterPanelLocalScroll() {
+        let viewport: CGFloat = 740
+        let geometry = CharacterPanelScrollGeometry(viewportHeight: viewport)
+        let origin: CGFloat = 786
+        let travel = geometry.travel
+        let offset = 722 + travel
+        let row = geometry.anchor(for: "work.2", origin: origin, nameplateHeight: 64, currentOffset: offset, viewportHeight: viewport)
+        #expect(row.reveal == 0 && row.compactOffset == offset)
+        #expect(geometry.expansion(offset: offset - 80, anchor: nil) == 0)
+        #expect(geometry.expansion(offset: offset - 80, anchor: row) > 0)
+        #expect(geometry.expansion(offset: offset - row.distance(in: geometry), anchor: row) == 1)
+        #expect(geometry.expansion(offset: offset, anchor: row) == 0)
+
+        let low = geometry.anchor(for: "work.2", origin: origin, nameplateHeight: 64, currentOffset: 180 + travel, viewportHeight: viewport)
+        let compactScreenY = WorkTopicHeaderMetrics.topInset + travel + origin - low.compactOffset
+        let expandedOffset = low.compactOffset - low.distance(in: geometry)
+        let expandedScreenY = WorkTopicHeaderMetrics.topInset + origin - expandedOffset
+            - low.additionalLift(in: geometry, progress: 1, offset: expandedOffset)
+        #expect(low.reveal > 0)
+        #expect(abs(compactScreenY - expandedScreenY - low.reveal) < 0.001)
+        #expect(abs(expandedScreenY + geometry.travel + 64 + 8 - viewport) < 0.001)
+    }
+
+    @Test("a later work keeps its complete nameplate and a clickable portrait inside a short viewport")
+    func characterPanelNameplateVisibility() {
+        for viewport: CGFloat in [320, 670, 780] {
+            let geometry = CharacterPanelScrollGeometry(viewportHeight: viewport)
+            for nameplate: CGFloat in [64, 96] {
+                let origin: CGFloat = 1020
+                // Only the upper portion of the nameplate is visible when the user clicks.
+                let originalY = viewport - 27
+                let compactOffset = WorkTopicHeaderMetrics.topInset + geometry.travel + origin - originalY
+                let anchor = geometry.anchor(for: "work.2", origin: origin, nameplateHeight: nameplate,
+                                             currentOffset: compactOffset, viewportHeight: viewport)
+                let expandedOffset = anchor.compactOffset - anchor.distance(in: geometry)
+                let cardTop = WorkTopicHeaderMetrics.topInset + origin - expandedOffset
+                    - anchor.additionalLift(in: geometry, progress: 1, offset: expandedOffset)
+                let plateTop = cardTop + geometry.travel
+                #expect(plateTop >= 0 && plateTop + nameplate <= viewport)
+                #expect(min(viewport, cardTop + geometry.expandedHeight) - max(0, cardTop) >= 44)
+                #expect(anchor.compactOffset == compactOffset)
+                #expect(anchor.additionalLift(in: geometry, progress: 0, offset: compactOffset) == 0)
+            }
         }
     }
 
@@ -1373,11 +1457,7 @@ struct AppPreferencesTests {
         let circle = CGSize(width: 56, height: 56)
         #expect(CharacterPortraitFraming.headAndShouldersImageSize(in: circle, aspect: 0.25) == CGSize(width: 42, height: 168))
         #expect(CharacterPortraitFraming.headAndShouldersImageSize(in: circle, aspect: 2) == CGSize(width: 56, height: 28))
-        let header = WorkTopicHeaderMetrics(viewportHeight: 800, offset: 800)
-        let hero = CharacterTopicPortraitLayout(width: 800, aspect: 0.48, presentation: header)
-        let crop = CharacterPortraitFraming.headAndShouldersImageSize(in: hero.viewport.size, aspect: 0.48)
-        #expect(abs(crop.height - hero.imageSize.height) < 0.01)
-        #expect(abs(crop.width - hero.imageSize.width) < 0.01)
+
     }
 
     @MainActor @Test("character routes retain disclosure and per-work positions through related topic and book visits")
@@ -1388,6 +1468,8 @@ struct AppPreferencesTests {
         #expect(!state.showsUnmatched(hasWorks: true))
         #expect(state.showsUnmatched(hasWorks: false))
         state.verticalOffset = 470
+        let localHero = CharacterPanelScrollAnchor(sectionID: "work.11", compactOffset: 690, reveal: 32)
+        state.localHero = localHero
         state.shelf(for: nil).offset = 100
         state.shelf(for: 11).offset = 204
         state.unmatchedExpanded = true
@@ -1395,6 +1477,7 @@ struct AppPreferencesTests {
             store.pruneAfterPathChange(oldPath: [route, next], newPath: [route])
             let restored = store.characterState(for: route.id)
             #expect(restored.verticalOffset == 470)
+            #expect(restored.localHero == localHero)
             #expect(restored.shelf(for: 11).offset == 204)
             #expect(restored.shelf(for: nil).offset == 100)
             #expect(restored.showsUnmatched(hasWorks: true))

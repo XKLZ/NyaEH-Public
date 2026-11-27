@@ -22,8 +22,9 @@ actor WorkTopicAvatarCache {
         await portraits.image(for: request)
     }
 
-    static func characterArtwork(for request: WorkTopicAvatarRequest) async -> CharacterTopicArtwork? {
-        await portraits.artwork(for: request)
+    /// A decoded transparent canvas has no artwork. An unreadable source can be retried at the same revision.
+    static func characterArtwork(for request: WorkTopicAvatarRequest) async throws -> CharacterTopicArtwork? {
+        try await portraits.artwork(for: request)
     }
 
     private final class Entry {
@@ -40,40 +41,43 @@ actor WorkTopicAvatarCache {
     }
 
     func image(for request: WorkTopicAvatarRequest) -> CGImage? {
-        entry(for: request)?.image
+        try? entry(for: request)?.image
     }
 
-    private func artwork(for request: WorkTopicAvatarRequest) -> CharacterTopicArtwork? {
-        guard let entry = entry(for: request) else { return nil }
+    private func artwork(for request: WorkTopicAvatarRequest) throws -> CharacterTopicArtwork? {
+        guard let entry = try entry(for: request) else { return nil }
         if let artwork = entry.artwork { return artwork }
         let image = NSImage(cgImage: entry.image, size: .zero)
         let artwork = CharacterTopicArtwork(image: entry.image, palette: TagVisualAssetService.palette(from: image))
-        guard !Task.isCancelled else { return nil }
+        try Task.checkCancellation()
         entry.artwork = artwork
         return artwork
     }
 
-    private func entry(for request: WorkTopicAvatarRequest) -> Entry? {
-        guard !Task.isCancelled, request.pixels > 0 else { return nil }
+    private func entry(for request: WorkTopicAvatarRequest) throws -> Entry? {
+        try Task.checkCancellation()
         let key = "\(request.url.path):\(request.revision):\(request.pixels)" as NSString
         if let existing = cache.object(forKey: key) { return existing }
 
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(request.url as CFURL, options) else { return nil }
+        guard request.pixels > 0, let source = CGImageSourceCreateWithURL(request.url as CFURL, options)
+        else { throw CocoaError(.fileReadCorruptFile) }
         let thumbnailOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: request.pixels
         ]
-        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary),
-              !Task.isCancelled, let portrait = Self.croppedPortrait(thumbnail) else { return nil }
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        try Task.checkCancellation()
+        guard let portrait = try Self.croppedPortrait(thumbnail) else { return nil }
         let entry = Entry(portrait)
         cache.setObject(entry, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
         return entry
     }
 
-    private static func croppedPortrait(_ image: CGImage) -> CGImage? {
+    private static func croppedPortrait(_ image: CGImage) throws -> CGImage? {
         switch image.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast: return image
         default: break
@@ -83,13 +87,14 @@ actor WorkTopicAvatarCache {
         let format = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                      bytesPerRow: rowBytes, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format),
-              let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return image }
+              let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { throw CocoaError(.fileReadCorruptFile) }
         bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let visible = CharacterPortraitImageProcessor.visibleBounds(
             pixels: UnsafeBufferPointer(start: pixels, count: rowBytes * height), width: width, height: height,
             bytesPerRow: rowBytes, samplesPerPixel: 4, alphaIndex: 3
         ) else { return nil }
         let crop = CharacterPortraitImageProcessor.paddedBounds(visible, canvasWidth: width, canvasHeight: height)
-        return image.cropping(to: crop)
+        guard let portrait = image.cropping(to: crop) else { throw CocoaError(.fileReadCorruptFile) }
+        return portrait
     }
 }

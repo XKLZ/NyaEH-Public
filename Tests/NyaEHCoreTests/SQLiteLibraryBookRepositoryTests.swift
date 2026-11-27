@@ -6521,11 +6521,33 @@ struct SQLiteLibraryBookRepositoryTests {
         #expect(second.palette?.sourceHexColors != first.palette?.sourceHexColors)
         #expect(second.image.width > first.image.width)
         try testPNGData(size: size, color: .clear).write(to: url)
-        let transparent = await WorkTopicAvatarCache.characterArtwork(for: request(3))
+        let transparent = try await WorkTopicAvatarCache.characterArtwork(for: request(3))
         #expect(transparent == nil)
+    }
+
+    @MainActor @Test("switching peers preserves the current role on a missing or damaged portrait, and retries the same file revision")
+    func characterArtworkSwitchRetriesFailedRead() async throws {
+        let url = TestRunResources.directory.appendingPathComponent("character-retry-\(UUID()).png")
+        let imageRequest = WorkTopicAvatarRequest(url: url, revision: 1, pixels: 96)
+        let selection = CharacterTopicSwitchSelection()
+        let page = TopicPageGeometry(width: 720, sidebar: 0, height: 640)
+        var current: Int64 = 10
+        func selectPeer() async throws {
+            selection.select(11, current: current, work: 1, viewport: page)
+            let request = try #require(selection.pending)
+            await selection.prepare(request) {
+                _ = try await WorkTopicAvatarCache.characterArtwork(for: imageRequest)
+                return request.characterID
+            } commit: { current = $0; return true }
+        }
+        try await selectPeer()
+        #expect(current == 10 && selection.failed?.characterID == 11)
         try Data("damaged picture".utf8).write(to: url)
-        let damaged = await WorkTopicAvatarCache.characterArtwork(for: request(4))
-        #expect(damaged == nil)
+        try await selectPeer()
+        #expect(current == 10 && selection.failed?.characterID == 11)
+        try testPNGData(size: NSSize(width: 48, height: 80), color: .blue).write(to: url)
+        try await selectPeer()
+        #expect(current == 11 && selection.failed == nil)
     }
 
     @Test("tag visual asset service rebuilds palette cache for legacy png background")

@@ -22,6 +22,8 @@ import zlib
 
 from owned_files import atomic_json, canonical, directory_lock, owned_identity, same_identity
 import owned_runs
+import character_hero
+import qa_input
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / '.nyaeh-verification'
@@ -127,13 +129,13 @@ def environment(s):
     return env
 
 
-def fixture_files(folder):
+def fixture_files(folder, count=2):
     def chunk(kind, data):
         return struct.pack('!I', len(data)) + kind + data + struct.pack('!I', zlib.crc32(kind + data))
     png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!2I5B', 32, 48, 8, 2, 0, 0, 0))
     png += chunk(b'IDAT', zlib.compress((b'\x00' + bytes([40, 110, 180]) * 32) * 48)) + chunk(b'IEND', b'')
     files = []
-    for n in [1, 2]:
+    for n in range(1, count + 1):
         path = folder / f'QA-{n}.cbz'
         with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
             archive.writestr('1.png', png); archive.writestr('2.png', png)
@@ -156,7 +158,10 @@ def stage_swiftpm(s, profile='qa'):
     app = Path(s['app']); (app / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
     executable = 'NyaEHDev' if profile == 'development' else 'NyaEHQA'
     executable_path = app / 'Contents/MacOS' / executable
-    shutil.copy2(Path(binpath) / 'NyaEHDevRunner', executable_path)
+    if 'characterHeroAppearance' in s:
+        character_hero.build(ROOT, Path(binpath), executable_path, log, run)
+    else:
+        shutil.copy2(Path(binpath) / 'NyaEHDevRunner', executable_path)
     sparkle = Path(binpath) / 'Sparkle.framework'
     if not sparkle.is_dir():
         raise RuntimeError(f'Missing SwiftPM Sparkle framework: {sparkle}')
@@ -171,6 +176,8 @@ def stage_swiftpm(s, profile='qa'):
     subprocess.run(['codesign', '--sign', '-', executable_path], check=True)
     subprocess.run(['codesign', '--verify', '--strict', executable_path], check=True)
     info = info_for(s, profile)
+    if 'characterHeroAppearance' in s:
+        info['NyaEHCharacterHeroAppearance'] = s['characterHeroAppearance']
     info.update(CFBundleExecutable=executable, CFBundlePackageType='APPL', LSMinimumSystemVersion='26.0', NSPrincipalClass='NSApplication')
     (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
 
@@ -203,10 +210,15 @@ def stage_sandbox(s):
 
 
 def launch(s):
+    if s['id'] != 'development':
+        info = plistlib.loads((Path(s['app']) / 'Contents/Info.plist').read_bytes())
+        qa_input.check_binary(Path(s['app']) / 'Contents/MacOS' / info['CFBundleExecutable'])
     ready = Path(s['data']) / 'ready.json'
     if ready.exists(): ready.unlink()
     env = environment(s)
     command = ['open', '-n']
+    if 'characterHeroAppearance' in s:
+        command += ['--stderr', str(Path(s['work']) / 'character-host.log')]
     for k, v in env.items():
         if k.startswith('NYAEH_'): command += ['--env', f'{k}={v}']
     if s.get('benchmark'): command += ['--env', 'NYAEH_SEARCH_SCROLL_BENCHMARK=1']
@@ -481,7 +493,7 @@ def lock():
         yield f
 
 
-def new_session(sandbox):
+def new_session(sandbox, fixture_count=2):
     for f in SESSIONS.glob('*/session.json'):
         previous = load(f.parent.name)
         if apps(previous): raise RuntimeError(f'Finish active session first: {previous["id"]}')
@@ -499,7 +511,7 @@ def new_session(sandbox):
     if sandbox:
         s['container'] = str(container); save(s); owned_directory(s, container)
     data.mkdir(parents=True); source.mkdir(parents=True)
-    atomic_json(data / 'ownership.json', {'session': sid, 'files': fixture_files(source)})
+    atomic_json(data / 'ownership.json', {'session': sid, 'files': fixture_files(source, fixture_count)})
     return s
 
 
@@ -610,12 +622,17 @@ def main():
             expire()
         return owned_runs.scratch(BASE, ROOT, sys.argv[3:])
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', nargs='?', default='run', choices=['run', 'dev', 'status', 'finish', 'restart', 'cleanup'])
+    parser.add_argument('command', nargs='?', default='run', choices=['run', 'character-hero', 'dev', 'status', 'finish', 'restart', 'cleanup'])
     parser.add_argument('value', nargs='?')
     parser.add_argument('--ui', action='store_true'); parser.add_argument('--sandbox', action='store_true')
     parser.add_argument('--startup-only', action='store_true'); parser.add_argument('--expired', action='store_true')
     result = parser.add_mutually_exclusive_group(); result.add_argument('--passed', action='store_true'); result.add_argument('--failed', action='store_true')
     args = parser.parse_args()
+    is_character_hero = args.command == 'character-hero'
+    if is_character_hero and (args.value not in (None, 'light', 'dark-reduced') or args.sandbox or args.ui):
+        parser.error('usage: verify.sh character-hero [light|dark-reduced]')
+    if args.command in ('run', 'character-hero', 'restart'):
+        qa_input.check_sources()
     with lock() as workspace_lock:
         ensure_helper(); SESSIONS.mkdir(exist_ok=True); REPORTS.mkdir(exist_ok=True)
         expire()
@@ -651,9 +668,12 @@ def main():
                 if s['cleanup'] != 'complete': raise RuntimeError('Cleanup incomplete; see session report')
             else: report(s)
             return
-        s = new_session(args.sandbox)
+        s = new_session(args.sandbox, fixture_count=20 if is_character_hero else 2)
         try:
-            if not args.startup_only:
+            if is_character_hero:
+                s.update(characterHeroAppearance=args.value or 'light', ui='running')
+                save(s)
+            if not args.startup_only and not is_character_hero:
                 run(['swift', 'build'], s['log'], environment(s)); s['build'] = 'passed'; save(s)
                 s['tests'] = 'running'; save(s)
                 run(['swift', 'test'], s['log'], environment(s), pass_fds=(workspace_lock.fileno(),))
@@ -667,6 +687,9 @@ def main():
             else: stage_swiftpm(s)
             s['build'] = 'passed'; save(s)
             launch(s)
+            if is_character_hero:
+                character_hero.finish(s, REPORTS, lambda: apps(s))
+                s['ui'] = 'passed'
             if args.ui:
                 s.update(status='pending-ui', ui='pending'); save(s); report(s)
                 print(f'Pending UI verification: {s["id"]}\nApp: {s["app"]}\nSynthetic library: {s["source"]}\nFinish explicitly with: ./script/verify.sh finish {s["id"]} --passed/--failed')
@@ -675,6 +698,8 @@ def main():
                 print(f'Session {s["id"]}: passed; cleanup {s["cleanup"]}')
                 if s['cleanup'] != 'complete': raise RuntimeError('Cleanup incomplete; see session report')
         except BaseException as error:
+            if is_character_hero:
+                s['ui'] = 'failed'
             issues = list(s.get('issues', []))
             if str(error) not in issues:
                 issues.append(str(error))

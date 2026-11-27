@@ -12,3 +12,4 @@
 - The work-topic display projects edition-level character claims into version-group slots. Its unclassified queue and tag edits retain individual edition identities.
 - Character topics use the same edition-level evidence and visible-primary slots across their work shelves. Portrait pixels and palette share a revision, and visual-profile writes advance that revision even within one clock tick.
 - One character visit owns a stable presentation host across peer changes. Route identity follows the last prepared character while shared works retain their local layout and anchor.
+- Character Hero UI verification uses the repository-owned window-local driver and checks QA inputs before launch. Each work plaque hosts its character stack. One route-local introduction expands from the selected panel’s current portrait and retains its progress across handoffs.

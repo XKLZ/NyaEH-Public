@@ -31,6 +31,12 @@ Codex Run button 当前指向：
 
 `./script/build_and_run.sh` 启动持久的 **NyaEH 开发版**（`dist/NyaEHDev.app`），继续使用 `.nyaeh-dev`。脚本先在临时目录构建完整的新包，成功后才按路径、Bundle ID 和启动时间停止已登记的旧实例并替换；构建失败不影响旧实例。开发版语言设置的“立即重启”也调用此脚本，可能需要等待重新构建。缺少配套启动参数时直接双击开发包会显示启动错误，绝不回退到正式数据库或 Keychain。
 
+### 角色 Hero 原生窗口验收
+
+运行 `./script/verify.sh character-hero light` 和 `./script/verify.sh character-hero dark-reduced`，分别验证亮色与启用减少动态效果的暗色场景。每次启动一个全新身份的 QA 宿主，现场生成合成立绘、书封和书库。结果及本窗口截图、动画帧保存到 `.nyaeh-verification/reports/character-hero-<会话 ID>/`。录制三段窗口交互，包括页首缓慢展开并反向、半展开时打开角色名单并切换，以及在第二个作品就地展开再收回。常规全量构建、单测和启动检查另行运行。
+
+驱动位于 `script/testing/character_hero/`。它通过当前窗口的 AppKit 对象操作控件，帧采集限定当前进程自己的窗口。普通与专题 QA 在启动前检查验收源码和宿主导入符号。鼠标跨应用移动、实体设备手势由人工验证。
+
 ### Swift 单测资源
 
 直接运行 `swift test`、筛选用例和性能脚本都使用同一套资源管理，需要 PATH 中可用的 Python 3。首次清理偏好时使用 Xcode 工具链编译辅助程序，后续复用。测试代码通过 `TestRunResources.directory` 创建各自的样本目录，通过 `newDefaultsDomain()` 取得独立的真实偏好域。同一用例需要模拟重启时，把取得的域名传给多个实例。

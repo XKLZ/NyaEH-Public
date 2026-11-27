@@ -5,6 +5,7 @@ import SwiftUI
 /// Line breaks belong to the two resting layouts. Neither text layer measures against a moving width.
 struct TopicHeroTitleLayout: Equatable {
     let expanded: [String]
+    let expandedPointSize: CGFloat
     let compact: [String]
 
     static func lines(_ title: String, width: CGFloat, pointSize: CGFloat) -> [String] {
@@ -32,8 +33,15 @@ struct TopicHeroTitleLayout: Equatable {
         return result
     }
 
-    init(title: String, expandedWidth: CGFloat, compactWidth: CGFloat) {
-        expanded = Self.lines(title, width: expandedWidth, pointSize: 48)
+    init(title: String, expandedWidth: CGFloat, compactWidth: CGFloat, fitsCharacterName: Bool = false) {
+        var size: CGFloat = 48
+        var full = Self.lines(title, width: expandedWidth, pointSize: size)
+        while fitsCharacterName, full.last?.hasSuffix("…") == true, size > 28 {
+            size -= 2
+            full = Self.lines(title, width: expandedWidth, pointSize: size)
+        }
+        expandedPointSize = size
+        expanded = full
         compact = Self.lines(title, width: compactWidth, pointSize: 18)
     }
 }
@@ -49,10 +57,10 @@ private enum TopicTitleCache {
         let layout: TopicHeroTitleLayout
         init(_ layout: TopicHeroTitleLayout) { self.layout = layout }
     }
-    static func layout(title: String, widths: (expanded: CGFloat, compact: CGFloat)) -> TopicHeroTitleLayout {
-        let key = "\(widths.expanded):\(widths.compact):\(title)" as NSString
+    static func layout(title: String, widths: (expanded: CGFloat, compact: CGFloat), fitsCharacterName: Bool) -> TopicHeroTitleLayout {
+        let key = "\(fitsCharacterName):\(widths.expanded):\(widths.compact):\(title)" as NSString
         if let entry = entries.object(forKey: key) { return entry.layout }
-        let layout = TopicHeroTitleLayout(title: title, expandedWidth: widths.expanded, compactWidth: widths.compact)
+        let layout = TopicHeroTitleLayout(title: title, expandedWidth: widths.expanded, compactWidth: widths.compact, fitsCharacterName: fitsCharacterName)
         entries.setObject(Entry(layout), forKey: key)
         return layout
     }
@@ -73,16 +81,30 @@ struct TopicTitlePlacement {
 
 struct TopicHeroTitle: View {
     let title: String
-    let presentation: WorkTopicHeaderMetrics
+    let collapseProgress: CGFloat
+    let expandedLineWidth: CGFloat?
     @Environment(\.topicPageGeometry) private var page
 
+    init(title: String, presentation: WorkTopicHeaderMetrics) {
+        self.title = title
+        collapseProgress = presentation.progress
+        expandedLineWidth = nil
+    }
+
+    init(title: String, expansion: CGFloat, expandedLineWidth: CGFloat) {
+        self.title = title
+        collapseProgress = 1 - expansion
+        self.expandedLineWidth = expandedLineWidth
+    }
+
     var body: some View {
-        let widths = WorkTopicHeroFrames.identityWidths(width: page.readableWidth)
-        let layout = TopicTitleCache.layout(title: title, widths: widths)
-        let blend = layout.expanded == layout.compact ? 0 : min(1, max(0, (presentation.progress - 0.40) / 0.20))
-        let pointSize = presentation.interpolate(48, 18)
+        let widths = expandedLineWidth.map { (expanded: $0, compact: $0 * 18 / 48) }
+            ?? WorkTopicHeroFrames.identityWidths(width: page.readableWidth)
+        let layout = TopicTitleCache.layout(title: title, widths: widths, fitsCharacterName: expandedLineWidth != nil)
+        let blend = expandedLineWidth != nil || layout.expanded == layout.compact ? 0 : min(1, max(0, (collapseProgress - 0.40) / 0.20))
+        let pointSize = layout.expandedPointSize + (18 - layout.expandedPointSize) * collapseProgress
         Canvas { context, viewport in
-            draw(layout.expanded, fontSize: 48, preferredScale: pointSize / 48, opacity: 1 - blend, in: context, viewport: viewport)
+            draw(layout.expanded, fontSize: layout.expandedPointSize, preferredScale: pointSize / layout.expandedPointSize, opacity: 1 - blend, in: context, viewport: viewport)
             if blend > 0 { draw(layout.compact, fontSize: 18, preferredScale: pointSize / 18, opacity: blend, in: context, viewport: viewport) }
         }
         .accessibilityElement(children: .ignore)

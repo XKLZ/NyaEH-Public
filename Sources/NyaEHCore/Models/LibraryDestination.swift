@@ -303,7 +303,11 @@ enum WorkTopicSelection: Equatable {
     var unmatchedExpanded: Bool?
     let hostID = UUID()
     private var sectionOrder: [String] = []
-    private var sharedNameplateSizing: [String: CharacterNameplateSizing] = [:]
+    // Every work owns its peer list position when its row leaves the viewport.
+    @ObservationIgnored var peerRailOffsets: [Tag.DatabaseID: CGFloat] = [:]
+    private var peerOrders: [Tag.DatabaseID: [Tag.DatabaseID]] = [:]
+    var localHero: CharacterPanelScrollAnchor?
+    private(set) var sharedNameplateSizing: [String: CharacterNameplateSizing] = [:]
 
     func nameplateSizing(for section: CharacterWorkBookSection, singlePanel: Bool) -> CharacterNameplateSizing {
         sharedNameplateSizing[section.id] ?? CharacterNameplateSizing(count: section.bookCount, singlePanel: singlePanel)
@@ -320,21 +324,55 @@ enum WorkTopicSelection: Equatable {
         return shared + incoming.filter { remaining[$0.id] != nil && $0.work != nil } + incoming.filter { $0.work == nil }
     }
 
+    func peers(in members: [TagDisplaySummary], workID: Tag.DatabaseID, current: Tag.DatabaseID) -> [TagDisplaySummary] {
+        let others = members.filter { $0.id != current }
+        guard let order = peerOrders[workID] else { return others }
+        var remaining = Dictionary(uniqueKeysWithValues: others.map { ($0.id, $0) })
+        return order.compactMap { remaining.removeValue(forKey: $0) } + others.filter { remaining[$0.id] != nil }
+    }
+
+    func exchangePeer(_ selected: Tag.DatabaseID, with previous: Tag.DatabaseID, workID: Tag.DatabaseID,
+                      members: [TagDisplaySummary]) {
+        let others = peers(in: members, workID: workID, current: previous)
+        peerOrders[workID] = others.map { $0.id == selected ? previous : $0.id }
+    }
+
     func prepareHandoff(from old: CharacterDetail, to new: CharacterDetail, workID: Tag.DatabaseID,
                         viewport: TopicPageGeometry, fields: BookCardFields) {
         let oldSections = orderedSections(in: old)
         let newSections = Self.ordered(new.sections, retaining: oldSections.map(\.id))
-        let travel = WorkTopicHeaderMetrics(viewportHeight: viewport.height, offset: 0).travel
-        let offset = verticalOffset ?? travel
+        let geometry = CharacterPanelScrollGeometry(viewportHeight: viewport.height)
+        let offset = verticalOffset ?? geometry.travel
         // Shared nameplates keep the sizing policy of their first character during this visit.
         // Re-evaluating that policy with the live viewport preserves natural window resizing.
         let sharedIDs = Set(newSections.map(\.id))
         let nextSizing = Dictionary(uniqueKeysWithValues: oldSections.filter { sharedIDs.contains($0.id) }.map {
             ($0.id, nameplateSizing(for: $0, singlePanel: oldSections.count == 1))
         })
-        let target = CharacterPanelAnchor.offset(current: offset, old: oldSections, new: newSections, workID: workID,
-                                                  viewport: viewport, fields: fields, unmatchedExpanded: unmatchedExpanded,
-                                                  oldSizing: sharedNameplateSizing, newSizing: nextSizing)
+        let previous = CharacterPanelGeometry(sections: oldSections, viewport: viewport, fields: fields,
+                                              unmatchedExpanded: unmatchedExpanded, sizing: sharedNameplateSizing)
+        let next = CharacterPanelGeometry(sections: newSections, viewport: viewport, fields: fields,
+                                          unmatchedExpanded: unmatchedExpanded, sizing: nextSizing)
+        let from = oldSections.firstIndex { $0.work?.id == workID }
+        let to = newSections.firstIndex { $0.work?.id == workID }
+        let shift = to.map { next.origins[$0] } ?? 0
+        let delta = shift - (from.map { previous.origins[$0] } ?? 0)
+        let limit = geometry.maximumOffset(contentHeight: next.height, viewportHeight: viewport.height)
+        let oldCompactOffset = localHero?.compactOffset ?? geometry.travel
+        let progress = geometry.expansion(offset: offset, anchor: localHero)
+        var target = min(limit, max(geometry.travel, offset + delta))
+        if progress > 0 {
+            let oldID = localHero?.sectionID ?? oldSections.first?.id
+            let activeID = oldID.flatMap { id in newSections.contains { $0.id == id } ? id : nil }
+                ?? to.map { newSections[$0].id } ?? CharacterPanelScrollGeometry.emptyID
+            let compactOffset = min(limit, max(geometry.travel, oldCompactOffset + delta))
+            let anchor = CharacterPanelScrollAnchor(sectionID: activeID, compactOffset: compactOffset, reveal: localHero?.reveal ?? 0)
+            // Preserve an in-flight, partially open glass surface when the incoming shelves change height.
+            target = max(0, compactOffset - (oldCompactOffset - offset))
+            localHero = activeID == newSections.first?.id && compactOffset == geometry.travel && anchor.reveal == 0 ? nil : anchor
+        } else {
+            localHero = nil
+        }
         sharedNameplateSizing = nextSizing
         sectionOrder = newSections.map(\.id)
         resetShelves()
