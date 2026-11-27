@@ -3,54 +3,6 @@
 import Foundation
 import SwiftUI
 
-struct FrozenWorkRouteView: View {
-    let detail: WorkDetail?
-    let fallbackTitle: String
-    let localizer: AppLocalizer
-
-    var body: some View {
-        FrozenRoutePlaceholder(
-            systemImage: "rectangle.stack",
-            title: detail?.work.displayText ?? fallbackTitle,
-            metrics: workMetrics
-        )
-    }
-
-    private var workMetrics: [String] {
-        guard let detail else {
-            return []
-        }
-        return [
-            localizer.workDetailCharacterCount(detail.characterCount),
-            localizer.workDetailBookCount(detail.totalBookCount)
-        ]
-    }
-}
-
-struct FrozenCharacterRouteView: View {
-    let detail: CharacterDetail?
-    let fallbackTitle: String
-    let localizer: AppLocalizer
-
-    var body: some View {
-        FrozenRoutePlaceholder(
-            systemImage: "person.crop.square",
-            title: detail?.character.displayText ?? fallbackTitle,
-            metrics: characterMetrics
-        )
-    }
-
-    private var characterMetrics: [String] {
-        guard let detail else {
-            return []
-        }
-        return [
-            localizer.characterDetailWorkCount(detail.workCount),
-            localizer.workDetailBookCount(detail.totalBookCount)
-        ]
-    }
-}
-
 struct FrozenCollectionRouteView: View {
     let collection: BookCollection?
     let bookCount: Int
@@ -99,10 +51,7 @@ struct WorkDetailTransitionShell: View {
     var body: some View {
         WorkTopicLayout(browsing: browsing, isPlaceholder: true) { presentation, _ in
             WorkTopicHeroControls(presentation: presentation) {
-                Text(detail?.work.displayText ?? fallbackTitle)
-                    .font(.system(size: presentation.interpolate(48, 18), weight: .bold))
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                TopicHeroTitle(title: detail?.work.displayText ?? fallbackTitle, presentation: presentation)
                 WorkTopicHeroCounts(characterCount: detail?.characterCount ?? 0,
                                     bookCount: detail?.totalBookCount ?? 0, localizer: localizer)
                 Text(detail?.work.translationIntro ?? localizer.string(.workDetailNoIntro))
@@ -118,14 +67,14 @@ struct WorkDetailTransitionShell: View {
                 }
                 actionSlot
             }
-            .padding(.trailing, 16)
+            .modifier(TopicSelectorTrailingInset())
             .frame(height: WorkTopicSelector.height)
         } content: {
             if let detail {
-                switch WorkTopicSelection.resolved(browsing.selection, in: detail) {
+                switch browsing.resolvedSelection(in: detail) {
                 case let .character(id):
                     if let section = detail.section(for: id) {
-                        WorkCharacterShelfPlaceholder(usesDoubleRow: WorkCharacterShelfLayout.usesDoubleRow(bookCount: section.bookCount))
+                        WorkCharacterShelfPlaceholder(slots: section.slots, position: browsing.shelf(for: id))
                     }
                 case .unclassified:
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -141,7 +90,7 @@ struct WorkDetailTransitionShell: View {
                     Color.clear.frame(height: 260).modifier(WorkTopicReadableContent())
                 }
             } else {
-                WorkCharacterShelfPlaceholder(usesDoubleRow: false)
+                WorkCharacterShelfPlaceholder(slots: nil, position: nil)
             }
         }
         .redacted(reason: .placeholder)
@@ -175,85 +124,6 @@ struct WorkDetailTransitionShell: View {
                 context.fill(path, with: .style(.secondary.opacity(0.12)))
             }
         }
-    }
-}
-
-struct CharacterDetailTransitionShell: View {
-    let detail: CharacterDetail?
-    let fallbackTitle: String
-    let localizer: AppLocalizer
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            Rectangle()
-                .fill(Color(nsColor: .windowBackgroundColor))
-                .ignoresSafeArea()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    heroShell
-
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(0..<skeletonCount, id: \.self) { index in
-                            CharacterDetailTransitionSectionSkeleton(usesDoubleRow: index == 0)
-                        }
-                    }
-                    .padding(.horizontal, 34)
-                }
-                .padding(.bottom, 34)
-                .frame(maxWidth: 1540, alignment: .topLeading)
-                .frame(maxWidth: .infinity, alignment: .top)
-            }
-        }
-        .redacted(reason: .placeholder)
-    }
-
-    private var heroShell: some View {
-        CharacterDetailHeroArrangement {
-            VStack(alignment: .leading, spacing: 20) {
-                Text(detail?.character.displayText ?? fallbackTitle)
-                    .font(.system(size: 54, weight: .bold))
-                    .lineLimit(2)
-
-                HStack(spacing: 10) {
-                    ForEach(metrics, id: \.self) { metric in
-                        Text(metric)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(.regularMaterial, in: Capsule())
-                    }
-                }
-
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(.secondary.opacity(0.16))
-                    .frame(maxWidth: 760, minHeight: 72, maxHeight: 72)
-            }
-            .frame(maxWidth: CharacterDetailHeroLayoutMetrics.textColumnMaxWidth, alignment: .leading)
-        } figure: {
-            RoundedRectangle(cornerRadius: 26)
-                .fill(.secondary.opacity(0.12))
-                .frame(width: 260, height: 540)
-        }
-        .padding(.horizontal, 34)
-    }
-
-    private var metrics: [String] {
-        guard let detail else {
-            return [
-                localizer.characterDetailWorkCount(8),
-                localizer.workDetailBookCount(48)
-            ]
-        }
-        return [
-            localizer.characterDetailWorkCount(detail.workCount),
-            localizer.workDetailBookCount(detail.totalBookCount)
-        ]
-    }
-
-    private var skeletonCount: Int {
-        min(max(detail?.sections.count ?? WorkDetailSectionRenderBudget.initialUnlockedCount, 1), 3)
     }
 }
 
@@ -391,53 +261,6 @@ private struct BookDetailTransitionSectionSkeleton: View {
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(.white.opacity(0.12), lineWidth: 1)
-        }
-    }
-}
-
-private struct CharacterDetailTransitionSectionSkeleton: View {
-    let usesDoubleRow: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(.secondary.opacity(0.18))
-                    .frame(width: 220, height: 28)
-                RoundedRectangle(cornerRadius: 999)
-                    .fill(.secondary.opacity(0.14))
-                    .frame(width: 86, height: 24)
-            }
-
-            HStack(alignment: .top, spacing: usesDoubleRow ? 16 : 20) {
-                ForEach(0..<6, id: \.self) { _ in
-                    VStack(spacing: usesDoubleRow ? 12 : 0) {
-                        cardPlaceholder
-                        if usesDoubleRow {
-                            cardPlaceholder
-                        }
-                    }
-                }
-            }
-        }
-        .padding(18)
-        .frame(minHeight: usesDoubleRow ? 420 : 330, alignment: .center)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .stroke(.white.opacity(0.12), lineWidth: 1)
-        }
-    }
-
-    private var cardPlaceholder: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(.secondary.opacity(0.13))
-                .frame(width: 122, height: 172)
-            RoundedRectangle(cornerRadius: 6)
-                .fill(.secondary.opacity(0.12))
-                .frame(width: 118, height: 18)
         }
     }
 }

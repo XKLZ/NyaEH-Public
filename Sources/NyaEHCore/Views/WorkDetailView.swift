@@ -101,7 +101,7 @@ struct WorkDetailView: View {
     }
 
     private func detailContent(_ detail: WorkDetail) -> some View {
-        let selection = WorkTopicSelection.resolved(browsing.selection, in: detail)
+        let selection = browsing.resolvedSelection(in: detail)
         let section = selection.flatMap { value -> WorkCharacterBookSection? in
             guard case let .character(id) = value else { return nil }
             return detail.section(for: id)
@@ -173,6 +173,10 @@ struct WorkDetailView: View {
                                  paletteLoader: store.catalog.tagVisualBackgroundPalette(relativeBackgroundPath:))
         }
         .onChange(of: PortraitSelection(stored: browsing.selection, resolved: selection, request: portrait), initial: true) { _, current in
+            if browsing.returnCharacterID != nil {
+                browsing.selection = selection
+                browsing.returnCharacterID = nil
+            }
             if let section, let character = section.character {
                 // A committed click already has its image. In particular, leave a newer
                 // queued click alone when SwiftUI observes the earlier route selection.
@@ -214,346 +218,6 @@ struct WorkDetailView: View {
         tag: TagVisualAssetTarget
     ) {
         store.catalog.importDroppedTagImage(kind: kind, imageData: imageData, tag: tag)
-    }
-}
-
-struct CharacterDetailView: View {
-    let store: TagDiscoveryStore
-    let tagID: Tag.DatabaseID
-    let isTagTranslationEnabled: Bool
-    let titleDisplayMode: BookTitleDisplayMode
-    let initialScrollOffset: CGFloat?
-    let usesExternalTransitionShell: Bool
-    let localizer: AppLocalizer
-    let onScrollOffsetChange: (CGFloat) -> Void
-    let onSelectBook: (LibraryBook) -> Void
-    let onSelectWork: (TagDisplaySummary) -> Void
-    let onSearchCharacter: (TagDisplaySummary) -> Void
-
-    @State private var sectionRenderBudget = WorkDetailSectionRenderBudget()
-    @State private var visibleSectionIndices: Set<Int> = []
-    @State private var visibleSectionRange: ClosedRange<Int>?
-
-    private var detail: CharacterDetail? {
-        store.catalog.characterDetail(tagID: tagID)
-    }
-
-    private var renderPhase: WorkDetailRenderPhase {
-        WorkDetailRenderPhase.resolve(
-            hasDetail: detail != nil,
-            isLoading: store.catalog.isLoadingCharacterDetail(tagID: tagID),
-            hasRequestedLoad: true,
-            hasError: store.catalog.characterDetailError(tagID: tagID) != nil
-        )
-    }
-
-    var body: some View {
-        ZStack {
-            switch renderPhase {
-            case .loadingShell:
-                CharacterDetailLoadingShell(localizer: localizer)
-                    .transition(renderPhaseTransition)
-            case .error:
-                let error = store.catalog.characterDetailError(tagID: tagID) ?? localizer.string(.workDetailUnavailableDescription)
-                ContentUnavailableView(
-                    localizer.string(.workDetailUnavailable),
-                    systemImage: "person.crop.square",
-                    description: Text(error)
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(renderPhaseTransition)
-            case .unavailable:
-                ContentUnavailableView(
-                    localizer.string(.workDetailUnavailable),
-                    systemImage: "person.crop.square",
-                    description: Text(localizer.string(.workDetailUnavailableDescription))
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(renderPhaseTransition)
-            case .content:
-                if let detail {
-                    detailContent(detail)
-                        .transition(renderPhaseTransition)
-                }
-            }
-        }
-        .animation(renderPhaseAnimation, value: renderPhase)
-        .task(id: "\(tagID)-\(isTagTranslationEnabled)-\(store.catalog.characterDetailRevision)") {
-            store.catalog.reloadCharacterDetail(
-                tagID: tagID,
-                isTagTranslationEnabled: isTagTranslationEnabled
-            )
-        }
-        .onChange(of: tagID) { _, _ in
-            sectionRenderBudget = WorkDetailSectionRenderBudget()
-            visibleSectionIndices = []
-            visibleSectionRange = nil
-        }
-        .onDisappear {
-            NavigationPerformanceTracer.characterDetailDidDisappear(tagID: tagID)
-        }
-    }
-
-    private var renderPhaseTransition: AnyTransition {
-        usesExternalTransitionShell ? .identity : .opacity
-    }
-
-    private var renderPhaseAnimation: Animation? {
-        usesExternalTransitionShell ? nil : .easeInOut(duration: 0.18)
-    }
-
-    private func detailContent(_ detail: CharacterDetail) -> some View {
-        ZStack(alignment: .top) {
-                WorkDetailBackground(
-                    work: detail.backgroundTag ?? detail.character,
-                    fallbackHex: TagVisualAssetService.effectiveBackgroundHex(for: detail.backgroundTag ?? detail.character),
-                    paletteLoader: store.catalog.tagVisualBackgroundPalette(relativeBackgroundPath:)
-                )
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        CharacterDetailHero(
-                            detail: detail,
-                            assetURL: store.catalog.tagVisualAssetURL(relativePath:),
-                            localizer: localizer,
-                            onImportTagImage: importDroppedTagImage,
-                            onDropError: { store.catalog.loadError = $0 },
-                            onSearchCharacter: { onSearchCharacter(detail.character) }
-                        )
-
-                        if detail.sections.isEmpty {
-                            ContentUnavailableView(
-                                localizer.string(.characterDetailNoBooks),
-                                systemImage: "books.vertical",
-                                description: Text(localizer.string(.characterDetailNoBooksDescription))
-                            )
-                            .frame(maxWidth: .infinity, minHeight: 260)
-                            .padding(.horizontal, 34)
-                        } else {
-                            LazyVStack(alignment: .leading, spacing: 14) {
-                                ForEach(Array(detail.sections.enumerated()), id: \.element.id) { index, section in
-                                    if sectionContentWeight(index: index, totalCount: detail.sections.count) == .full {
-                                        CharacterWorkShelf(
-                                            section: section,
-                                            titleDisplayMode: titleDisplayMode,
-                                            localizer: localizer,
-                                            onSelectWork: onSelectWork,
-                                            onSelectBook: onSelectBook
-                                        )
-                                        .onScrollVisibilityChange(threshold: 0.06) { isVisible in
-                                            updateSectionVisibility(
-                                                index: index,
-                                                isVisible: isVisible,
-                                                totalCount: detail.sections.count
-                                            )
-                                        }
-                                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                                    } else {
-                                        CharacterWorkShelfPlaceholder(
-                                            usesDoubleRow: WorkCharacterShelfLayout.usesDoubleRow(bookCount: section.bookCount)
-                                        )
-                                        .onScrollVisibilityChange(threshold: 0.01) { isVisible in
-                                            updateSectionVisibility(
-                                                index: index,
-                                                isVisible: isVisible,
-                                                totalCount: detail.sections.count
-                                            )
-                                        }
-                                        .transition(.opacity)
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 34)
-                        }
-                    }
-                    .padding(.top, 34)
-                    .padding(.bottom, 34)
-                    .frame(maxWidth: 1540, alignment: .topLeading)
-                    .frame(maxWidth: .infinity, alignment: .top)
-                    .background {
-                        WorkDetailScrollOffsetReader(
-                            tagID: tagID,
-                            initialOffset: initialScrollOffset
-                        )
-                        .frame(width: 0, height: 0)
-                    }
-                }
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    max(geometry.contentOffset.y, 0)
-                } action: { _, newOffset in
-                    onScrollOffsetChange(newOffset)
-                }
-            }
-        .animation(.easeInOut(duration: 0.18), value: visibleSectionRange)
-        .task(id: "\(tagID)-\(isTagTranslationEnabled)-\(detail.sections.count)") {
-            resetSectionRendering()
-            await Task.yield()
-            _ = sectionRenderBudget.unlockInitial(totalCount: detail.sections.count)
-        }
-    }
-
-    private func sectionContentWeight(index: Int, totalCount: Int) -> WorkDetailSectionContentWeight {
-        WorkDetailSectionViewportPolicy.contentWeight(
-            for: index,
-            visibleRange: visibleSectionRange,
-            totalCount: totalCount
-        )
-    }
-
-    private func updateSectionVisibility(index: Int, isVisible: Bool, totalCount: Int) {
-        if isVisible {
-            visibleSectionIndices = visibleSectionIndices.filter { abs($0 - index) <= WorkDetailSectionViewportPolicy.maximumTrackedDistance }
-            visibleSectionIndices.insert(index)
-        } else {
-            visibleSectionIndices.remove(index)
-        }
-
-        let nextRange = WorkDetailSectionViewportPolicy.visibleRange(
-            afterVisibilityChange: visibleSectionIndices,
-            totalCount: totalCount
-        )
-        guard let nextRange, nextRange != visibleSectionRange else {
-            return
-        }
-        visibleSectionRange = nextRange
-    }
-
-    private func resetSectionRendering() {
-        sectionRenderBudget.reset()
-        visibleSectionIndices = []
-        visibleSectionRange = nil
-    }
-
-    private func importDroppedTagImage(
-        kind: TagVisualDropImportKind,
-        imageData: Data,
-        tag: TagVisualAssetTarget
-    ) {
-        store.catalog.importDroppedTagImage(kind: kind, imageData: imageData, tag: tag)
-    }
-}
-
-private struct WorkDetailScrollOffsetReader: NSViewRepresentable {
-    let tagID: Tag.DatabaseID
-    let initialOffset: CGFloat?
-
-    func makeNSView(context: Context) -> ObserverView {
-        ObserverView(tagID: tagID, initialOffset: initialOffset)
-    }
-
-    func updateNSView(_ nsView: ObserverView, context: Context) {
-        nsView.tagID = tagID
-        nsView.initialOffset = initialOffset
-        nsView.attachToNearestScrollViewIfNeeded()
-    }
-
-    final class ObserverView: NSView {
-        var tagID: Tag.DatabaseID
-        var initialOffset: CGFloat?
-        private weak var observedScrollView: NSScrollView?
-        private var restoredIdentity: String?
-        private var restoreRetryCount = 0
-
-        init(tagID: Tag.DatabaseID, initialOffset: CGFloat?) {
-            self.tagID = tagID
-            self.initialOffset = initialOffset
-            super.init(frame: .zero)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            DispatchQueue.main.async { [weak self] in
-                self?.attachToNearestScrollViewIfNeeded()
-            }
-        }
-
-        override func removeFromSuperview() {
-            observedScrollView = nil
-            super.removeFromSuperview()
-        }
-
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
-            if newWindow == nil {
-                observedScrollView = nil
-            }
-            super.viewWillMove(toWindow: newWindow)
-        }
-
-        func attachToNearestScrollViewIfNeeded() {
-            guard let scrollView = nearestScrollView() else {
-                return
-            }
-            if scrollView !== observedScrollView {
-                observedScrollView = scrollView
-            }
-
-            restoreInitialOffsetIfNeeded(in: scrollView)
-        }
-
-        private func nearestScrollView() -> NSScrollView? {
-            if let enclosingScrollView {
-                return enclosingScrollView
-            }
-
-            var view: NSView? = superview
-            while let candidate = view {
-                if let scrollView = candidate as? NSScrollView {
-                    return scrollView
-                }
-                view = candidate.superview
-            }
-            return nil
-        }
-
-        private func restoreInitialOffsetIfNeeded(in scrollView: NSScrollView) {
-            guard let initialOffset else {
-                return
-            }
-            let identity = "\(tagID)-\(initialOffset)"
-            guard restoredIdentity != identity else {
-                return
-            }
-
-            let documentHeight = scrollView.documentView?.bounds.height ?? 0
-            let viewportHeight = scrollView.contentView.bounds.height
-            let maxOffset = max(documentHeight - viewportHeight, 0)
-            if initialOffset > 0, maxOffset == 0, restoreRetryCount < 3 {
-                restoreRetryCount += 1
-                DispatchQueue.main.async { [weak self, weak scrollView] in
-                    guard let self, let scrollView else {
-                        return
-                    }
-                    self.restoreInitialOffsetIfNeeded(in: scrollView)
-                }
-                return
-            }
-
-            let clampedOffset = WorkDetailScrollRestorationPolicy.clampedOffset(
-                initialOffset,
-                documentHeight: documentHeight,
-                viewportHeight: viewportHeight
-            )
-            // 路由恢复滚动位置必须禁用动画，否则 pop 时会和外层页面转场叠加成二次滑动。
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0
-                    scrollView.contentView.scroll(
-                        to: CGPoint(x: scrollView.contentView.bounds.origin.x, y: clampedOffset)
-                    )
-                    scrollView.reflectScrolledClipView(scrollView.contentView)
-                }
-            }
-            restoredIdentity = identity
-            restoreRetryCount = 0
-        }
-
     }
 }
 
@@ -599,7 +263,7 @@ private struct WorkTopicSearchLabel: Layout {
     }
 }
 
-private extension TagDisplaySummary {
+extension TagDisplaySummary {
     var assetTarget: TagVisualAssetTarget {
         TagVisualAssetTarget(
             tagID: id,
@@ -648,148 +312,18 @@ struct WorkDetailSectionRenderBudget: Equatable {
     }
 }
 
-enum WorkCharacterShelfLayout {
-    static func usesDoubleRow(bookCount: Int) -> Bool {
-        bookCount > 6
-    }
-
-    static func columnCount(bookCount: Int, usesDoubleRow: Bool) -> Int {
-        guard bookCount > 0 else {
-            return 0
-        }
-        if usesDoubleRow {
-            return Int(ceil(Double(bookCount) / 2.0))
-        }
-        return bookCount
-    }
-
-    static func bookRange(forColumn columnIndex: Int, bookCount: Int, usesDoubleRow: Bool) -> Range<Int> {
-        guard bookCount > 0 else {
-            return 0..<0
-        }
-        if usesDoubleRow {
-            let lowerBound = min(max(columnIndex, 0) * 2, bookCount)
-            return lowerBound..<min(lowerBound + 2, bookCount)
-        }
-        let lowerBound = min(max(columnIndex, 0), bookCount)
-        return lowerBound..<min(lowerBound + 1, bookCount)
-    }
-}
-
-private struct WorkDetailLoadingBackground: View {
-    var body: some View {
-        MeshGradient(
-            width: 3,
-            height: 3,
-            points: [
-                [0, 0], [0.5, 0], [1, 0],
-                [0, 0.52], [0.52, 0.46], [1, 0.56],
-                [0, 1], [0.48, 1], [1, 1]
-            ],
-            colors: [
-                Color(nsColor: .windowBackgroundColor),
-                Color(nsColor: .controlBackgroundColor),
-                Color.accentColor.opacity(0.16),
-                Color(nsColor: .windowBackgroundColor),
-                Color.accentColor.opacity(0.10),
-                Color(nsColor: .controlBackgroundColor),
-                Color(nsColor: .windowBackgroundColor),
-                Color(nsColor: .windowBackgroundColor),
-                Color(nsColor: .controlBackgroundColor)
-            ]
-        )
-        .ignoresSafeArea()
-    }
-}
-
-private struct CharacterDetailLoadingShell: View {
-    let localizer: AppLocalizer
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            WorkDetailLoadingBackground()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    CharacterDetailLoadingHeroSkeleton(localizer: localizer)
-
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(0..<WorkDetailSectionRenderBudget.initialUnlockedCount, id: \.self) { index in
-                            CharacterWorkShelfPlaceholder(usesDoubleRow: index == 0)
-                        }
-                    }
-                    .padding(.horizontal, 34)
-                }
-                .padding(.bottom, 34)
-                .frame(maxWidth: 1540, alignment: .topLeading)
-                .frame(maxWidth: .infinity, alignment: .top)
-            }
-
-            ProgressView()
-                .controlSize(.small)
-                .padding(12)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.top, 24)
-                .frame(maxWidth: .infinity, alignment: .top)
-        }
-        .redacted(reason: .placeholder)
-    }
-}
-
-private struct CharacterDetailLoadingHeroSkeleton: View {
-    let localizer: AppLocalizer
-
-    var body: some View {
-        CharacterDetailHeroArrangement {
-            VStack(alignment: .leading, spacing: 20) {
-                Text(localizer.string(.tagNamespaceCharacter))
-                    .font(.system(size: 54, weight: .bold))
-
-                HStack(spacing: 10) {
-                    WorkDetailPill(text: localizer.characterDetailWorkCount(8), systemImage: "rectangle.stack")
-                    WorkDetailPill(text: localizer.workDetailBookCount(48), systemImage: "books.vertical")
-                }
-
-                Text(localizer.string(.characterDetailNoIntro))
-                    .font(.title3.weight(.medium))
-                    .lineLimit(4)
-                    .frame(maxWidth: 720, alignment: .leading)
-            }
-            .frame(maxWidth: CharacterDetailHeroLayoutMetrics.textColumnMaxWidth, alignment: .leading)
-        } figure: {
-            RoundedRectangle(cornerRadius: 28)
-                .fill(.secondary.opacity(0.12))
-                .frame(width: 260, height: 540)
-        }
-        .padding(.horizontal, 34)
-    }
-}
-
 struct WorkCharacterShelfPlaceholder: View {
-    let usesDoubleRow: Bool
-    @Environment(\.bookCardFields) private var fields
+    let slots: [WorkTopicBookSlot]?
+    let position: WorkTopicScrollMemory?
 
     var body: some View {
-        let metrics = WorkCharacterShelfMetrics.cardMetrics(usesDoubleRow: usesDoubleRow)
-        let height = WorkCharacterShelfMetrics.carouselHeight(metrics: metrics, usesDoubleRow: usesDoubleRow, fields: fields)
         WorkCharacterShelfFrame {
             let glass = WorkTopicCharacterGlass(expansion: 1)
             glass.overlay { glass.clippedNameplate { WorkTopicNameplatePlaceholder() } }
-        } carousel: { layout in
-            Color.clear.overlay(alignment: .topLeading) {
-                HStack(alignment: .top, spacing: usesDoubleRow ? 16 : 20) {
-                    ForEach(0..<6, id: \.self) { _ in
-                        VStack(spacing: WorkCharacterShelfMetrics.doubleRowSpacing) {
-                            TopicShelfCardPlaceholder(metrics: metrics, fields: fields)
-                            if usesDoubleRow { TopicShelfCardPlaceholder(metrics: metrics, fields: fields) }
-                        }
-                    }
-                }
-                .padding(.top, WorkCharacterShelfMetrics.verticalCardPadding / 2)
-                .padding(.leading, layout.firstCoverX)
-            }
-            .frame(height: height)
-            .clipped()
+        } carousel: { stage in
+            TopicShelfSkeleton(layout: TopicShelfLayout(count: slots?.count ?? 1, usableWidth: stage.usableShelfWidth),
+                               width: stage.width, leading: stage.firstCoverX, trailing: stage.trailingInset,
+                               position: position, slots: slots ?? [])
         }
         .accessibilityHidden(true)
     }
@@ -838,7 +372,7 @@ private struct WorkDetailHero: View {
                     .accessibilityHidden(presentation.introductionOpacity == 0)
                     .help(introText)
                     .allowsHitTesting(!presentation.canExpand)
-                search
+                TopicHeroSearchButton(presentation: presentation, label: localizer.string(.workDetailSearchWork), action: onSearchWork)
             }
         }
         .task(id: detail.work.foregroundIdentity) {
@@ -871,28 +405,33 @@ private struct WorkDetailHero: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(detail.work.displayText)
-            .help(localizer.string(.workTopicSwitchTitle))
+            .help("\(detail.work.displayText) · \(localizer.string(.workTopicSwitchTitle))")
             .accessibilityHint(localizer.string(.workTopicSwitchTitle))
         } else {
-            title.allowsHitTesting(false)
+            title.onTapGesture { if presentation.canExpand { onExpand() } }
         }
     }
 
     private var title: some View {
-        Text(detail.work.displayText)
-            .font(.system(size: presentation.interpolate(48, 18), weight: .bold))
-            .lineLimit(2)
-            .minimumScaleFactor(0.75)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .clipped()
+        TopicHeroTitle(title: detail.work.displayText, presentation: presentation)
     }
 
-    private var search: some View {
-        Button(action: onSearchWork) {
+    private var introText: String {
+        let trimmed = detail.work.translationIntro?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? localizer.string(.workDetailNoIntro) : trimmed
+    }
+}
+
+struct TopicHeroSearchButton: View {
+    let presentation: WorkTopicHeaderMetrics
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
             WorkTopicSearchLabel(fraction: presentation.searchLabelSpace) {
                 Image(systemName: "magnifyingglass")
-                Text(localizer.string(.workDetailSearchWork))
+                Text(label)
                     .fixedSize()
                     .opacity(presentation.searchLabelOpacity)
             }
@@ -901,15 +440,11 @@ private struct WorkDetailHero: View {
             .contentShape(.capsule)
         }
         .buttonStyle(WorkTopicSearchButtonStyle())
-        .onKeyPress(.return) { onSearchWork(); return .handled }
-        .help(localizer.string(.workDetailSearchWork))
-        .accessibilityLabel(localizer.string(.workDetailSearchWork))
+        .onKeyPress(.return) { action(); return .handled }
+        .help(label)
+        .accessibilityLabel(label)
     }
 
-    private var introText: String {
-        let trimmed = detail.work.translationIntro?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? localizer.string(.workDetailNoIntro) : trimmed
-    }
 }
 
 private struct WorkTopicSearchButtonStyle: ButtonStyle {
@@ -967,25 +502,43 @@ enum WorkTopicSearchFeedback: Equatable {
 }
 
 struct WorkTopicHeroCounts: View {
-    let characterCount: Int
+    private let topicCount: Int
+    private let topicLabel: String
+    private let icon: String
     let bookCount: Int
     let localizer: AppLocalizer
+
+    init(characterCount: Int, bookCount: Int, localizer: AppLocalizer) {
+        topicCount = characterCount
+        topicLabel = localizer.workDetailCharacterCount(characterCount)
+        icon = "person.2"
+        self.bookCount = bookCount
+        self.localizer = localizer
+    }
+
+    init(workCount: Int, bookCount: Int, localizer: AppLocalizer) {
+        topicCount = workCount
+        topicLabel = localizer.characterDetailWorkCount(workCount)
+        icon = "rectangle.stack"
+        self.bookCount = bookCount
+        self.localizer = localizer
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
-                pill(localizer.workDetailCharacterCount(characterCount), icon: "person.2", horizontalPadding: 9)
+                pill(topicLabel, icon: icon, horizontalPadding: 9)
                 pill(localizer.workDetailBookCount(bookCount), icon: "books.vertical", horizontalPadding: 9)
             }
             HStack(spacing: 8) {
-                pill(characterCount.formatted(), icon: "person.2", horizontalPadding: 3)
+                pill(topicCount.formatted(), icon: icon, horizontalPadding: 3)
                 pill(bookCount.formatted(), icon: "books.vertical", horizontalPadding: 3)
             }
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(localizer.workDetailCharacterCount(characterCount) + ", " + localizer.workDetailBookCount(bookCount))
+        .accessibilityLabel(topicLabel + ", " + localizer.workDetailBookCount(bookCount))
     }
 
     private func pill(_ text: String, icon: String, horizontalPadding: CGFloat) -> some View {
@@ -998,222 +551,9 @@ struct WorkTopicHeroCounts: View {
     }
 }
 
-private extension TagDisplaySummary {
+extension TagDisplaySummary {
     var foregroundIdentity: String {
         "\(id)-\(visualProfile?.foregroundAssetPath ?? "")-\(visualProfile?.updatedAt ?? 0)"
-    }
-}
-
-private struct CharacterDetailHero: View {
-    let detail: CharacterDetail
-    let assetURL: (String) -> URL?
-    let localizer: AppLocalizer
-    let onImportTagImage: (TagVisualDropImportKind, Data, TagVisualAssetTarget) -> Void
-    let onDropError: (String) -> Void
-    let onSearchCharacter: () -> Void
-
-    @State private var characterImageAvailability = WorkCharacterImageAvailability.pending
-
-    var body: some View {
-        CharacterDetailHeroArrangement {
-            VStack(alignment: .leading, spacing: 20) {
-                Text(detail.character.displayText)
-                    .font(.system(size: 54, weight: .bold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                HStack(spacing: 10) {
-                    WorkDetailPill(text: localizer.characterDetailWorkCount(detail.workCount), systemImage: "rectangle.stack")
-                    WorkDetailPill(text: localizer.workDetailBookCount(detail.totalBookCount), systemImage: "books.vertical")
-                    if detail.character.displayText != detail.character.name {
-                        WorkDetailPill(text: detail.character.name, systemImage: "tag")
-                    }
-                }
-
-                Text(introText)
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(.primary.opacity(0.74))
-                    .lineSpacing(5)
-                    .lineLimit(5)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 820, alignment: .leading)
-
-                Button(action: onSearchCharacter) {
-                    Label(localizer.string(.characterDetailSearchCharacter), systemImage: "magnifyingglass")
-                        .frame(minWidth: 148)
-                }
-                .controlSize(.large)
-                .buttonStyle(.borderedProminent)
-            }
-            .frame(maxWidth: CharacterDetailHeroLayoutMetrics.textColumnMaxWidth, alignment: .leading)
-        } figure: {
-            characterFigure
-        }
-        .padding(.horizontal, 34)
-    }
-
-    @ViewBuilder
-    private var characterFigure: some View {
-        let hasImageLikeAsset = characterImageAvailability.hasImageLikeAsset(
-            configured: detail.character.visualProfile?.foregroundAssetPath != nil
-        )
-        ZStack(alignment: .bottom) {
-            if !hasImageLikeAsset {
-                Image(systemName: "person.crop.square")
-                    .font(.system(size: 52, weight: .medium))
-                    .foregroundStyle(.secondary.opacity(0.42))
-                    .frame(width: 112, height: 112)
-                    .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
-                    .padding(.bottom, 110)
-            }
-
-            WorkCharacterImage(
-                tag: detail.character,
-                assetURL: assetURL,
-                trimsTransparentMargins: true,
-                onImageAvailabilityChange: { isAvailable in
-                    characterImageAvailability = isAvailable ? .available : .missing
-                }
-            )
-            .shadow(color: .black.opacity(hasImageLikeAsset ? 0.18 : 0), radius: 22, x: 0, y: 12)
-        }
-        .background {
-            if hasImageLikeAsset {
-                RadialGradient(
-                    colors: [portraitGlowColor.opacity(0.25), portraitGlowColor.opacity(0.08), .clear],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: 230
-                )
-                .frame(width: 450, height: 560)
-                .offset(y: -42)
-                .allowsHitTesting(false)
-            }
-        }
-        .background(alignment: .bottom) {
-            if hasImageLikeAsset {
-                Ellipse()
-                    .fill(.black.opacity(0.12))
-                    .frame(width: 190, height: 20)
-                    .blur(radius: 14)
-                    .padding(.bottom, 8)
-                    .allowsHitTesting(false)
-            }
-        }
-        .contentShape(Rectangle())
-        .tagVisualImageDropTarget(
-            kind: .foreground,
-            localizer: localizer,
-            cornerRadius: WorkDetailSurfaceRole.hero.cornerRadius,
-            hasExistingAsset: { detail.character.visualProfile?.foregroundAssetPath != nil },
-            onImport: { imageData in
-                onImportTagImage(.foreground, imageData, detail.character.assetTarget)
-            },
-            onError: onDropError
-        )
-        .onChange(of: detail.character.id) { _, _ in
-            characterImageAvailability = .pending
-        }
-    }
-
-    private var introText: String {
-        let trimmed = detail.character.translationIntro?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? localizer.string(.characterDetailNoIntro) : trimmed
-    }
-
-    private var portraitGlowColor: Color {
-        Color(nsColor: NSColor.nyaehColor(hex: TagVisualAssetService.effectiveBackgroundHex(for: detail.character)) ?? .controlAccentColor)
-    }
-}
-
-struct CharacterDetailHeroLayoutMetrics: Equatable {
-    static let minHeight: CGFloat = 720
-    static let horizontalPadding: CGFloat = 58
-    static let verticalPadding: CGFloat = 40
-    static let columnSpacing: CGFloat = 28
-    static let textColumnMaxWidth: CGFloat = 760
-    static let minimumInformationWidth: CGFloat = 420
-    static let minimumWideContentWidth: CGFloat = 870
-    static let figureWidth: CGFloat = 360
-    static let figureHeight: CGFloat = 650
-    static let narrowFigureHeight: CGFloat = 560
-
-    var containerHeight: CGFloat
-    var informationHeight: CGFloat
-    var figureHeight: CGFloat
-    var verticalPadding: CGFloat
-
-    static func resolve(
-        containerHeight: CGFloat = minHeight,
-        informationHeight: CGFloat,
-        figureHeight: CGFloat = Self.figureHeight,
-        verticalPadding: CGFloat = Self.verticalPadding
-    ) -> CharacterDetailHeroLayoutMetrics {
-        CharacterDetailHeroLayoutMetrics(
-            containerHeight: max(containerHeight, 0),
-            informationHeight: max(informationHeight, 0),
-            figureHeight: max(figureHeight, 0),
-            verticalPadding: max(verticalPadding, 0)
-        )
-    }
-
-    var contentHeight: CGFloat {
-        max(containerHeight - verticalPadding * 2, 0)
-    }
-
-    var informationTopInset: CGFloat {
-        max((contentHeight - informationHeight) / 2, 0)
-    }
-
-    var informationBottomInset: CGFloat {
-        informationTopInset
-    }
-
-    var figureBottomInset: CGFloat {
-        verticalPadding
-    }
-}
-
-struct CharacterDetailHeroArrangement<Information: View, Figure: View>: View {
-    let information: Information
-    let figure: Figure
-
-    init(@ViewBuilder information: () -> Information, @ViewBuilder figure: () -> Figure) {
-        self.information = information()
-        self.figure = figure()
-    }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: CharacterDetailHeroLayoutMetrics.columnSpacing) {
-                information
-                    .frame(minWidth: CharacterDetailHeroLayoutMetrics.minimumInformationWidth, maxWidth: CharacterDetailHeroLayoutMetrics.textColumnMaxWidth, alignment: .leading)
-                Spacer(minLength: 0)
-                figure
-                    .frame(
-                        width: CharacterDetailHeroLayoutMetrics.figureWidth,
-                        height: CharacterDetailHeroLayoutMetrics.figureHeight,
-                        alignment: .bottom
-                    )
-            }
-            .frame(minWidth: CharacterDetailHeroLayoutMetrics.minimumWideContentWidth)
-
-            VStack(alignment: .leading, spacing: 24) {
-                information
-                    .frame(maxWidth: CharacterDetailHeroLayoutMetrics.textColumnMaxWidth, alignment: .leading)
-                figure
-                    .frame(
-                        width: CharacterDetailHeroLayoutMetrics.figureWidth,
-                        height: CharacterDetailHeroLayoutMetrics.narrowFigureHeight,
-                        alignment: .bottom
-                    )
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(.horizontal, CharacterDetailHeroLayoutMetrics.horizontalPadding)
-        .padding(.vertical, CharacterDetailHeroLayoutMetrics.verticalPadding)
-        .frame(maxWidth: .infinity, minHeight: CharacterDetailHeroLayoutMetrics.minHeight, alignment: .center)
     }
 }
 
@@ -1444,11 +784,6 @@ private struct WorkCharacterShelf: View {
     let motion: WorkTopicMotionCoordinator
     @Environment(\.bookCardFields) private var fields
 
-    private func height(doubleRow: Bool) -> CGFloat {
-        WorkCharacterShelfMetrics.carouselHeight(metrics: WorkCharacterShelfMetrics.cardMetrics(usesDoubleRow: doubleRow),
-                                                usesDoubleRow: doubleRow, fields: fields)
-    }
-
     var body: some View {
         WorkCharacterShelfFrame {
             if let character = section.character {
@@ -1462,8 +797,8 @@ private struct WorkCharacterShelf: View {
             }
         } carousel: { layout in
             if let shelfSection, let character = shelfSection.character, let shelfPosition {
-                let doubleRow = WorkCharacterShelfLayout.usesDoubleRow(bookCount: shelfSection.bookCount)
-                WorkTopicBookCarousel(section: shelfSection, doubleRow: doubleRow, height: height(doubleRow: doubleRow),
+                let shelf = TopicShelfLayout(count: shelfSection.bookCount, usableWidth: layout.usableShelfWidth)
+                WorkTopicBookCarousel(section: shelfSection, shelf: shelf, height: shelf.height(fields: fields),
                                       layout: layout, position: shelfPosition, titleDisplayMode: titleDisplayMode,
                                       localizer: localizer, onSelectBook: onSelectBook, motion: motion)
                     .onAppear {
@@ -1494,7 +829,7 @@ private struct WorkCharacterShelf: View {
 
 private struct WorkTopicBookCarousel: View {
     let section: WorkCharacterBookSection
-    let doubleRow: Bool
+    let shelf: TopicShelfLayout
     let height: CGFloat
     let layout: WorkTopicStageLayout
     let position: WorkTopicScrollMemory
@@ -1503,70 +838,19 @@ private struct WorkTopicBookCarousel: View {
     let onSelectBook: (LibraryBook) -> Void
     let motion: WorkTopicMotionCoordinator
 
-    @State private var scroll = ScrollPosition(edge: .leading)
-    @State private var needsRestore = true
-    @State private var edges = (back: false, forward: false)
     @State private var appeared = false
     @State private var entranceFinished = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var metrics: BookCardMetrics { WorkCharacterShelfMetrics.cardMetrics(usesDoubleRow: doubleRow) }
-
     var body: some View {
         let entering = motion.animateShelfEntrance && !appeared
         let exiting = motion.shelfIsExiting
-        ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: doubleRow ? 16 : 20) {
-                ForEach(0..<WorkCharacterShelfLayout.columnCount(bookCount: section.bookCount, usesDoubleRow: doubleRow), id: \.self) { column in
-                    let range = WorkCharacterShelfLayout.bookRange(forColumn: column, bookCount: section.bookCount, usesDoubleRow: doubleRow)
-                    VStack(spacing: WorkCharacterShelfMetrics.doubleRowSpacing) {
-                        ForEach(section.slots[range]) { slot in
-                            BookCardButton(book: slot.book, titleDisplayMode: titleDisplayMode, localizer: localizer,
-                                           metrics: metrics, action: onSelectBook)
-                                .overlay(alignment: .topLeading) {
-                                    if let claim = slot.claim, claim.source == .automatic {
-                                        WorkCharacterClaimBadge(claim: claim, localizer: localizer).padding(5)
-                                    }
-                                }
-                                .workCharacterClaimHint(slot.claim, localizer: localizer)
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, WorkCharacterShelfMetrics.verticalCardPadding / 2)
-            .padding(.leading, layout.firstCoverX)
-            .padding(.trailing, layout.trailingInset + WorkTopicStageLayout.cardInset)
-            .frame(minHeight: height, alignment: .topLeading)
-        }
-        .scrollPosition($scroll)
-        .scrollIndicators(.hidden)
-        .onScrollGeometryChange(for: ShelfScrollGeometry.self) { ShelfScrollGeometry(geometry: $0) } action: { _, value in
-            if needsRestore, value.maxOffsetX > 0 {
-                needsRestore = false
-                let target = min(position.offset, value.maxOffsetX)
-                if abs(target - value.offsetX) > 1 {
-                    scroll.scrollTo(x: target)
-                    return
-                }
-            }
-            if !needsRestore { position.offset = value.offsetX }
-            let next = (value.canScrollBackward, value.canScrollForward)
-            if edges != next { edges = next }
-        }
-        .mask { WorkTopicShelfEdge(panelRight: layout.panelRight) }
-        .overlay(alignment: .leading) {
-            if edges.back {
-                arrow(forward: false, viewport: layout.usableShelfWidth)
-                    .padding(.leading, layout.backArrowX)
-            }
-        }
-        .overlay(alignment: .trailing) {
-            if edges.forward {
-                arrow(forward: true, viewport: layout.usableShelfWidth)
-                    .padding(.trailing, layout.trailingInset)
-            }
-        }
-        .frame(height: height)
+        TopicBookCarousel(slots: section.slots, shelf: shelf, height: height,
+                          viewportWidth: layout.usableShelfWidth, leadingInset: layout.firstCoverX,
+                          trailingInset: layout.trailingInset,
+                          panelRight: layout.panelRight, backArrowX: layout.backArrowX, forwardInset: layout.trailingInset,
+                          position: position, titleDisplayMode: titleDisplayMode, localizer: localizer, onSelectBook: onSelectBook)
+        .id(shelf.reflowKey)
         .scaleEffect(exiting && !reduceMotion ? 0.94 : 1)
         .opacity(exiting || (entering && reduceMotion) ? 0 : 1)
         .animation(.easeInOut(duration: motion.shelfExitDuration), value: exiting)
@@ -1590,272 +874,99 @@ private struct WorkTopicBookCarousel: View {
         }
     }
 
+}
+
+struct TopicBookCarousel: View {
+    let slots: [WorkTopicBookSlot]
+    let shelf: TopicShelfLayout
+    let height: CGFloat
+    let viewportWidth: CGFloat
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
+    var panelRight: CGFloat = 0
+    var backArrowX: CGFloat = 4
+    var forwardInset: CGFloat = 4
+    let position: WorkTopicScrollMemory
+    let titleDisplayMode: BookTitleDisplayMode
+    let localizer: AppLocalizer
+    let onSelectBook: (LibraryBook) -> Void
+
+    @State private var scroll = ScrollPosition(edge: .leading)
+    @State private var needsRestore = true
+    @State private var edges = (back: false, forward: false)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var metrics: BookCardMetrics { shelf.metrics }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: shelf.spacing) {
+                ForEach(0..<shelf.columns, id: \.self) { column in
+                    VStack(spacing: WorkCharacterShelfMetrics.doubleRowSpacing) {
+                        ForEach(shelf.indices(column: column).map { slots[$0] }) { slot in
+                            BookCardButton(book: slot.book, titleDisplayMode: titleDisplayMode, localizer: localizer,
+                                           metrics: metrics, action: onSelectBook)
+                                .overlay(alignment: .topLeading) {
+                                    if let claim = slot.claim, claim.source == .automatic {
+                                        WorkCharacterClaimBadge(claim: claim, localizer: localizer).padding(5)
+                                    }
+                                }
+                                .workCharacterClaimHint(slot.claim, localizer: localizer)
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, WorkCharacterShelfMetrics.verticalCardPadding / 2)
+            .padding(.leading, leadingInset)
+            .padding(.trailing, trailingInset)
+            .frame(minHeight: height, alignment: .topLeading)
+        }
+        .scrollPosition($scroll)
+        .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: ShelfScrollGeometry.self) { ShelfScrollGeometry(geometry: $0) } action: { _, value in
+            if needsRestore {
+                let expectedOverflow = CGFloat(shelf.columns) * shelf.stride - shelf.spacing - viewportWidth
+                guard value.maxOffsetX > 0 || expectedOverflow <= 1 else { return }
+                needsRestore = false
+                let target = position.restoredOffset(in: shelf, slots: slots, limit: value.maxOffsetX)
+                if abs(target - value.offsetX) > 1 {
+                    scroll.scrollTo(x: target)
+                    return
+                }
+            }
+            position.offset = value.offsetX
+            position.reflowKey = shelf.reflowKey
+            position.firstSlot = shelf.firstIndex(offset: value.offsetX).map { slots[$0].id }
+            let next = (value.canScrollBackward, value.canScrollForward)
+            if edges != next { edges = next }
+        }
+        .mask { WorkTopicShelfEdge(panelRight: panelRight) }
+        .overlay(alignment: .leading) {
+            if edges.back {
+                arrow(forward: false, viewport: viewportWidth)
+                    .padding(.leading, backArrowX)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if edges.forward {
+                arrow(forward: true, viewport: viewportWidth)
+                    .padding(.trailing, forwardInset)
+            }
+        }
+        .frame(height: height)
+    }
+
     private func arrow(forward: Bool, viewport: CGFloat) -> some View {
         WorkDetailCarouselArrowButton(systemImage: forward ? "chevron.right" : "chevron.left",
                                      help: localizer.string(forward ? .nextPage : .previousPage)) {
             let distance = max(metrics.cardWidth, viewport - metrics.cardWidth * 0.25)
-            withAnimation(.snappy(duration: 0.28)) {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
                 scroll.scrollTo(x: max(position.offset + (forward ? distance : -distance), 0))
             }
         }
     }
 }
 
-private struct CharacterWorkShelf: View {
-    let section: CharacterWorkBookSection
-    let titleDisplayMode: BookTitleDisplayMode
-    let localizer: AppLocalizer
-    let onSelectWork: (TagDisplaySummary) -> Void
-    let onSelectBook: (LibraryBook) -> Void
-
-    @State private var anchorIndex = 0
-    @State private var isHoveringCarousel = false
-
-    private let scrollStep = 4
-
-    private var usesDoubleRow: Bool {
-        WorkCharacterShelfLayout.usesDoubleRow(bookCount: section.bookCount)
-    }
-
-    @Environment(\.bookCardFields) private var cardFields
-
-    private var metrics: BookCardMetrics {
-        WorkCharacterShelfMetrics.cardMetrics(usesDoubleRow: usesDoubleRow)
-    }
-
-    private var columnCount: Int {
-        WorkCharacterShelfLayout.columnCount(bookCount: section.books.count, usesDoubleRow: usesDoubleRow)
-    }
-
-    private var columnIDs: [LibraryBook.ID] {
-        (0..<columnCount).map { columnID(at: $0) }
-    }
-
-    private var visibleThreshold: Int {
-        usesDoubleRow ? 8 : 7
-    }
-
-    private var carouselHeight: CGFloat {
-        WorkCharacterShelfMetrics.carouselHeight(metrics: metrics, usesDoubleRow: usesDoubleRow, fields: cardFields)
-    }
-
-    private var maxForwardIndex: Int {
-        max(columnCount - visibleThreshold, 0)
-    }
-
-    private var showsBackwardArrow: Bool {
-        isHoveringCarousel && anchorIndex > 0
-    }
-
-    private var showsForwardArrow: Bool {
-        isHoveringCarousel && columnCount > visibleThreshold && anchorIndex < maxForwardIndex
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            header
-
-            carouselLayer
-                .frame(maxWidth: .infinity, minHeight: carouselHeight, maxHeight: carouselHeight, alignment: .center)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
-        .frame(maxWidth: .infinity, minHeight: usesDoubleRow ? 430 : 340, alignment: .center)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: WorkDetailSurfaceRole.shelf.cornerRadius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: WorkDetailSurfaceRole.shelf.cornerRadius, style: .continuous)
-                .stroke(.white.opacity(0.12), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.035), radius: 12, x: 0, y: 5)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-    }
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(section.work?.displayText ?? localizer.string(.characterDetailUntaggedWork))
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-
-            WorkDetailPill(text: localizer.workDetailBookCount(section.bookCount), systemImage: "books.vertical")
-                .fixedSize(horizontal: true, vertical: true)
-
-            Spacer(minLength: 0)
-
-            if let work = section.work,
-               TagOpenDestinationResolver.destination(for: work) == .workDetail {
-                Button {
-                    onSelectWork(work)
-                } label: {
-                    Label(localizer.string(.characterDetailOpenWork), systemImage: "arrow.up.right")
-                }
-                .buttonStyle(.bordered)
-                .help(localizer.string(.characterDetailOpenWork))
-                .accessibilityLabel("\(localizer.string(.characterDetailOpenWork)): \(work.displayText)")
-            }
-        }
-    }
-
-    private var carouselLayer: some View {
-        ScrollViewReader { proxy in
-            GeometryReader { geometry in
-                let maskMetrics = WorkCharacterShelfViewportMaskMetrics.resolve(
-                    size: CGSize(width: geometry.size.width, height: carouselHeight),
-                    preferredFadeWidth: min(max(geometry.size.width * 0.035, 28), 56)
-                )
-
-                ZStack {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: usesDoubleRow ? 16 : 20) {
-                            ForEach(0..<columnCount, id: \.self) { columnIndex in
-                                let bookRange = WorkCharacterShelfLayout.bookRange(
-                                    forColumn: columnIndex,
-                                    bookCount: section.books.count,
-                                    usesDoubleRow: usesDoubleRow
-                                )
-                                VStack(spacing: usesDoubleRow ? WorkCharacterShelfMetrics.doubleRowSpacing : 0) {
-                                    ForEach(Array(section.books[bookRange])) { book in
-                                        BookCardButton(
-                                            book: book,
-                                            titleDisplayMode: titleDisplayMode,
-                                            localizer: localizer,
-                                            metrics: metrics,
-                                            action: onSelectBook
-                                        )
-                                        .overlay(alignment: .topLeading) {
-                                            if let bookID = book.databaseID,
-                                               let claim = section.claimsByBookID[bookID],
-                                               claim.source == .automatic {
-                                                WorkCharacterClaimBadge(claim: claim, localizer: localizer)
-                                                    .padding(5)
-                                            }
-                                        }
-                                        .workCharacterClaimHint(book.databaseID.flatMap { section.claimsByBookID[$0] }, localizer: localizer)
-                                    }
-                                    if usesDoubleRow && bookRange.count == 1 {
-                                        Spacer(minLength: 0)
-                                    }
-                                }
-                                .id(columnID(at: columnIndex))
-                            }
-                        }
-                        .padding(.vertical, WorkCharacterShelfMetrics.verticalCardPadding / 2)
-                        .padding(.horizontal, 18)
-                    }
-                    .scrollIndicators(.hidden, axes: .horizontal)
-                    .mask {
-                        WorkCharacterShelfViewportMask(metrics: maskMetrics)
-                    }
-                    .clipped()
-
-                    HStack {
-                        if showsBackwardArrow {
-                            WorkDetailCarouselArrowButton(
-                                systemImage: "chevron.left",
-                                help: localizer.string(.previousPage)
-                            ) {
-                                scroll(by: -scrollStep, proxy: proxy)
-                            }
-                            .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                        }
-
-                        Spacer()
-
-                        if showsForwardArrow {
-                            WorkDetailCarouselArrowButton(
-                                systemImage: "chevron.right",
-                                help: localizer.string(.nextPage)
-                            ) {
-                                scroll(by: scrollStep, proxy: proxy)
-                            }
-                            .transition(.opacity.combined(with: .scale(scale: 0.92)))
-                        }
-                    }
-                    .padding(.horizontal, 6)
-                    .animation(.easeInOut(duration: 0.16), value: showsBackwardArrow)
-                    .animation(.easeInOut(duration: 0.16), value: showsForwardArrow)
-                }
-                .frame(width: geometry.size.width, height: carouselHeight, alignment: .center)
-                .contentShape(Rectangle())
-                .onHover { isHoveringCarousel = $0 }
-                .onChange(of: columnIDs) { _, _ in
-                    clampAnchorIndex()
-                }
-            }
-        }
-    }
-
-    private func scroll(by step: Int, proxy: ScrollViewProxy) {
-        let nextIndex = min(max(anchorIndex + step, 0), maxForwardIndex)
-        guard nextIndex != anchorIndex else {
-            return
-        }
-        anchorIndex = nextIndex
-        withAnimation(.snappy(duration: 0.24)) {
-            proxy.scrollTo(columnID(at: nextIndex), anchor: .leading)
-        }
-    }
-
-    private func clampAnchorIndex() {
-        anchorIndex = min(anchorIndex, maxForwardIndex)
-    }
-
-    private func columnID(at index: Int) -> LibraryBook.ID {
-        let range = WorkCharacterShelfLayout.bookRange(
-            forColumn: index,
-            bookCount: section.books.count,
-            usesDoubleRow: usesDoubleRow
-        )
-        return section.books[range.lowerBound].id
-    }
-}
-
-private struct CharacterWorkShelfPlaceholder: View {
-    let usesDoubleRow: Bool
-    @Environment(\.bookCardFields) private var cardFields
-
-    private var metrics: BookCardMetrics {
-        WorkCharacterShelfMetrics.cardMetrics(usesDoubleRow: usesDoubleRow)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(.secondary.opacity(0.18))
-                    .frame(width: 220, height: 28)
-                RoundedRectangle(cornerRadius: 999)
-                    .fill(.secondary.opacity(0.14))
-                    .frame(width: 86, height: 24)
-            }
-
-            HStack(alignment: .top, spacing: usesDoubleRow ? 16 : 20) {
-                ForEach(0..<6, id: \.self) { _ in
-                    VStack(spacing: usesDoubleRow ? WorkCharacterShelfMetrics.doubleRowSpacing : 0) {
-                        TopicShelfCardPlaceholder(metrics: metrics, fields: cardFields)
-                        if usesDoubleRow {
-                            TopicShelfCardPlaceholder(metrics: metrics, fields: cardFields)
-                        }
-                    }
-                }
-            }
-            .padding(.vertical, WorkCharacterShelfMetrics.verticalCardPadding / 2)
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .clipped()
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 18)
-        .frame(maxWidth: .infinity, minHeight: usesDoubleRow ? 430 : 340, alignment: .leading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: WorkDetailSurfaceRole.shelf.cornerRadius, style: .continuous))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .redacted(reason: .placeholder)
-    }
-}
-
-private struct TopicShelfCardPlaceholder: View {
+struct TopicShelfCardPlaceholder: View {
     let metrics: BookCardMetrics
     let fields: BookCardFields
 
@@ -1899,44 +1010,6 @@ enum WorkCharacterShelfMetrics {
     }
 }
 
-struct WorkCharacterShelfViewportMaskMetrics: Equatable {
-    var size: CGSize
-    var leftFadeWidth: CGFloat
-    var rightFadeWidth: CGFloat
-    var opaqueWidth: CGFloat
-
-    static func resolve(size: CGSize, preferredFadeWidth: CGFloat) -> WorkCharacterShelfViewportMaskMetrics {
-        let width = max(size.width, 0)
-        let height = max(size.height, 0)
-        let fadeUpperBound = max(width * 0.12, 0)
-        let fadeWidth = width > 0 ? min(max(preferredFadeWidth, 18), 32, fadeUpperBound) : 0
-
-        return WorkCharacterShelfViewportMaskMetrics(
-            size: CGSize(width: width, height: height),
-            leftFadeWidth: fadeWidth,
-            rightFadeWidth: fadeWidth,
-            opaqueWidth: max(width - fadeWidth * 2, 0)
-        )
-    }
-}
-
-enum WorkCharacterImageAvailability: Equatable {
-    case pending
-    case available
-    case missing
-
-    func hasImageLikeAsset(configured: Bool) -> Bool {
-        switch self {
-        case .pending:
-            return configured
-        case .available:
-            return true
-        case .missing:
-            return false
-        }
-    }
-}
-
 enum WorkDetailSurfaceRole: Equatable {
     case hero
     case shelf
@@ -1950,40 +1023,6 @@ enum WorkDetailSurfaceRole: Equatable {
         }
     }
 
-}
-
-private struct WorkCharacterShelfViewportMask: View {
-    let metrics: WorkCharacterShelfViewportMaskMetrics
-
-    var body: some View {
-        HStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .white], startPoint: .leading, endPoint: .trailing)
-                .frame(width: metrics.leftFadeWidth)
-
-            Rectangle()
-                .fill(.white)
-                .frame(width: metrics.opaqueWidth)
-
-            LinearGradient(colors: [.white, .clear], startPoint: .leading, endPoint: .trailing)
-                .frame(width: metrics.rightFadeWidth)
-        }
-        .frame(width: metrics.size.width, height: metrics.size.height)
-        .allowsHitTesting(false)
-    }
-}
-
-private struct WorkDetailPill: View {
-    let text: String
-    let systemImage: String
-
-    var body: some View {
-        Label(text, systemImage: systemImage)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(.regularMaterial, in: Capsule())
-    }
 }
 
 private struct WorkHeroBackground: View {
@@ -2128,7 +1167,7 @@ private struct WorkDetailBackground: View {
     }
 }
 
-private struct WorkDetailMeshBackground: View {
+struct WorkDetailMeshBackground: View {
     let palette: WorkDetailBackgroundPalette
     @Environment(\.colorScheme) private var colorScheme
 
@@ -2162,64 +1201,6 @@ private struct WorkDetailMeshBackground: View {
     private func meshColor(_ colors: [NSColor], _ index: Int) -> Color {
         Color(nsColor: colors[index % colors.count])
     }
-}
-
-private struct WorkCharacterImage: View {
-    let tag: TagDisplaySummary?
-    let assetURL: (String) -> URL?
-    var trimsTransparentMargins = false
-    let onImageAvailabilityChange: (Bool) -> Void
-
-    @State private var image: NSImage?
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .bottom) {
-                if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
-                }
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .clipped()
-        }
-        .task(id: foregroundAssetIdentity) {
-            image = nil
-            guard let foregroundURL else {
-                onImageAvailabilityChange(false)
-                return
-            }
-            let loadedImage: NSImage?
-            if trimsTransparentMargins {
-                loadedImage = await TagVisualImageCache.shared.portraitImage(
-                    for: foregroundURL,
-                    version: tag?.visualProfile?.updatedAt ?? 0
-                )
-            } else {
-                loadedImage = await TagVisualImageCache.shared.image(for: foregroundURL)
-            }
-            guard !Task.isCancelled else { return }
-            image = loadedImage
-            onImageAvailabilityChange(loadedImage != nil)
-        }
-    }
-
-    private var foregroundURL: URL? {
-        guard let foregroundAssetPath = tag?.visualProfile?.foregroundAssetPath else {
-            return nil
-        }
-        return assetURL(foregroundAssetPath)
-    }
-
-    private var foregroundAssetIdentity: String {
-        guard let tag else {
-            return "none"
-        }
-        return "\(tag.visualProfile?.foregroundAssetPath ?? "none"):\(tag.visualProfile?.updatedAt ?? 0)"
-    }
-
 }
 
 private struct WorkDetailCarouselArrowButton: View {

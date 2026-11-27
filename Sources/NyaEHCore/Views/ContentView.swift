@@ -502,9 +502,9 @@ private struct LibraryContentView: View {
                 .allowsHitTesting(detailPath.isEmpty)
                 .zIndex(0)
 
-            ForEach(Array(detailPath.enumerated()), id: \.element.id) { index, route in
-                routeLayer(for: route, index: index)
-                    .zIndex(Double(index + 1))
+            ForEach(routeScrollOffsetStore.layers(for: detailPath)) { layer in
+                routeLayer(for: layer.route, index: layer.index)
+                    .zIndex(Double(layer.index + 1))
             }
         }
         .overlay(alignment: .bottom) {
@@ -566,6 +566,7 @@ private struct LibraryContentView: View {
 
         return routeContent(for: route, layerState: layerState)
             .environment(\.coverPrivacyRule, route.coverPrivacyPage.map { preferences.coverPrivacy.rule(for: $0) } ?? CoverPrivacyRule())
+            .environment(\.characterTopicRouteIsActive, isTopRoute)
             .environment(\.coverPrivacyRevealAllowed, isTopRoute)
             .environment(\.tagVisualDropTargetsEnabled, isTopRoute)
             .allowsHitTesting(LibraryRoutePresentation.allowsHitTesting(layerState: layerState))
@@ -770,6 +771,7 @@ private struct LibraryContentView: View {
             case .characterDetail(let tagID):
                 CharacterDetailTransitionShell(
                     detail: store.characterDetail(tagID: tagID),
+                    browsing: routeScrollOffsetStore.characterState(for: route.id),
                     fallbackTitle: localizer.string(.tagNamespaceCharacter),
                     localizer: localizer
                 )
@@ -871,11 +873,10 @@ private struct LibraryContentView: View {
                 tagID: tagID,
                 isTagTranslationEnabled: isTagTranslationEnabled,
                 titleDisplayMode: titleDisplayMode,
-                initialScrollOffset: routeScrollOffsetStore.offset(for: route.id),
+                browsing: routeScrollOffsetStore.characterState(for: route.id),
                 usesExternalTransitionShell: true,
                 localizer: localizer,
-                onScrollOffsetChange: { routeScrollOffsetStore.setOffset($0, for: route.id) },
-                onSelectBook: { book in openBook(book, source: .characterDetail) },
+                onSelectBook: { book in if detailPath.last == route { openBook(book, source: .characterDetail) } },
                 onSelectWork: { work in openRelatedTopic(.workDetail(work.id)) },
                 onSearchCharacter: { tag in
                     store.searchBooks(
@@ -886,6 +887,17 @@ private struct LibraryContentView: View {
                         baseDestination = .search
                         updateDetailPath(LibraryNavigationPathReducer.pathAfterSelectingBaseDestination())
                     }
+                },
+                onSwitchCharacter: { character in
+                    guard detailPath.last == route else { return false }
+                    let contains: Bool?
+                    if case let .workDetail(sourceID) = detailPath.dropLast().last {
+                        contains = store.workDetail(tagID: sourceID).map { $0.section(for: character) != nil }
+                    } else { contains = false }
+                    let path = routeScrollOffsetStore.switchingCharacter(in: detailPath, from: tagID, to: character,
+                                                                          sourceWorkContainsCharacter: contains)
+                    updateDetailPath(path)
+                    return true
                 }
             )
             .background(.background)
@@ -909,14 +921,16 @@ private struct LibraryContentView: View {
                 localizer: localizer
             )
         case .workDetail(let tagID):
-            FrozenWorkRouteView(
+            WorkDetailTransitionShell(
                 detail: store.workDetail(tagID: tagID),
+                browsing: routeScrollOffsetStore.workState(for: route.id),
                 fallbackTitle: localizer.string(.detailWorks),
                 localizer: localizer
             )
         case .characterDetail(let tagID):
-            FrozenCharacterRouteView(
+            CharacterDetailTransitionShell(
                 detail: store.characterDetail(tagID: tagID),
+                browsing: routeScrollOffsetStore.characterState(for: route.id),
                 fallbackTitle: localizer.string(.tagNamespaceCharacter),
                 localizer: localizer
             )

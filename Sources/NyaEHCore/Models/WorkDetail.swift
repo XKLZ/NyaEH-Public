@@ -37,18 +37,7 @@ struct WorkDetail: Equatable, Sendable {
         }) else { return false }
 
         var updatedSections = sections
-        for i in updatedSections.indices {
-            for j in updatedSections[i].books.indices {
-                if let updated = changes[updatedSections[i].books[j].id] {
-                    updatedSections[i].books[j] = updated
-                }
-            }
-        }
-        let groups = Set(updatedSections.flatMap { $0.books.compactMap(\.versionGroupID) })
-        primaryVersions = primaryVersions.filter { groups.contains($0.key) && changes[$0.value.id] == nil }
-        for book in changes.values where book.isPrimaryVersion {
-            if let group = book.versionGroupID, groups.contains(group) { primaryVersions[group] = book }
-        }
+        WorkTopicBookSlot.apply(changes, to: &updatedSections, primaries: &primaryVersions)
         sections = updatedSections
         return true
     }
@@ -108,6 +97,23 @@ struct WorkTopicBookSlot: Identifiable, Equatable, Sendable {
     let book: LibraryBook
     let claim: WorkCharacterClaim?
 
+    fileprivate static func apply<Section: TopicEditionSection>(_ changes: [LibraryBook.ID: LibraryBook],
+                                                               to sections: inout [Section],
+                                                               primaries: inout [BookVersionGroup.DatabaseID: LibraryBook]) {
+        for i in sections.indices {
+            for j in sections[i].books.indices {
+                if let updated = changes[sections[i].books[j].id] {
+                    sections[i].books[j] = updated
+                }
+            }
+        }
+        let groups = Set(sections.flatMap { $0.books.compactMap(\.versionGroupID) })
+        primaries = primaries.filter { groups.contains($0.key) && changes[$0.value.id] == nil }
+        for book in changes.values where book.isPrimaryVersion {
+            if let group = book.versionGroupID, groups.contains(group) { primaries[group] = book }
+        }
+    }
+
     fileprivate static func fold(_ books: [LibraryBook], claims: [LibraryBook.DatabaseID: WorkCharacterClaim],
                                 primaries: [BookVersionGroup.DatabaseID: LibraryBook]) -> [Self] {
         let matches = Dictionary(grouping: books, by: ID.init)
@@ -126,7 +132,9 @@ struct WorkTopicBookSlot: Identifiable, Equatable, Sendable {
     }
 }
 
-struct WorkCharacterBookSection: Identifiable, Equatable, Sendable {
+private protocol TopicEditionSection { var books: [LibraryBook] { get set } }
+
+struct WorkCharacterBookSection: TopicEditionSection, Identifiable, Equatable, Sendable {
     var character: TagDisplaySummary?
     // Original, individually classified editions. These remain the source for claims and the unclassified list.
     var books: [LibraryBook]
@@ -142,39 +150,63 @@ struct WorkCharacterBookSection: Identifiable, Equatable, Sendable {
 
 struct CharacterDetail: Equatable, Sendable {
     var character: TagDisplaySummary
-    var sections: [CharacterWorkBookSection]
+    private var editions: [CharacterWorkBookSection]
+    private var primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook]
+    private(set) var sections: [CharacterWorkBookSection] = []
+    private(set) var totalBookCount = 0
+    private(set) var workCount = 0
 
-    var totalBookCount: Int {
-        Set(sections.flatMap { section in
-            section.books.map(\.id)
-        }).count
+    init(character: TagDisplaySummary, sections: [CharacterWorkBookSection],
+         primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook] = [:]) {
+        self.character = character
+        self.editions = sections
+        self.primaryVersions = primaryVersions
+        project()
     }
 
-    var workCount: Int {
-        sections.filter { $0.work != nil }.count
+    private mutating func project() {
+        var primaries = primaryVersions
+        for section in editions {
+            for book in section.books where book.isPrimaryVersion {
+                if let group = book.versionGroupID { primaries[group] = book }
+            }
+        }
+        sections = editions.compactMap { section in
+            var section = section
+            section.slots = WorkTopicBookSlot.fold(section.books, claims: section.claimsByBookID, primaries: primaries)
+            return section.slots.isEmpty ? nil : section
+        }
+        totalBookCount = Set(sections.flatMap { $0.slots.map(\.id) }).count
+        workCount = sections.count { $0.work != nil }
     }
 
-    var backgroundTag: TagDisplaySummary? {
-        if let path = character.visualProfile?.backgroundAssetPath, !path.isEmpty {
-            return character
-        }
-        return sections.compactMap(\.work).first {
-            TagOpenDestinationResolver.destination(for: $0) == .workDetail
-                && !($0.visualProfile?.backgroundAssetPath ?? "").isEmpty
-        }
+    mutating func updateVisualProfile(_ profile: TagVisualProfile) {
+        if character.id == profile.tagID { character.visualProfile = profile }
+        for i in editions.indices where editions[i].work?.id == profile.tagID { editions[i].work?.visualProfile = profile }
+        for i in sections.indices where sections[i].work?.id == profile.tagID { sections[i].work?.visualProfile = profile }
+    }
+
+    mutating func updateVersions(_ changes: [LibraryBook.ID: LibraryBook]) -> Bool {
+        let groups = Set(changes.values.compactMap(\.versionGroupID))
+        guard editions.contains(where: { section in section.books.contains { book in
+            changes[book.id] != nil || book.versionGroupID.map(groups.contains) == true
+        } }) || primaryVersions.values.contains(where: { changes[$0.id] != nil }) else { return false }
+        WorkTopicBookSlot.apply(changes, to: &editions, primaries: &primaryVersions)
+        project()
+        return true
     }
 }
 
-struct CharacterWorkBookSection: Identifiable, Equatable, Sendable {
+struct CharacterWorkBookSection: TopicEditionSection, Identifiable, Equatable, Sendable {
     var work: TagDisplaySummary?
     var books: [LibraryBook]
     var claimsByBookID: [LibraryBook.DatabaseID: WorkCharacterClaim] = [:]
+
+    fileprivate(set) var slots: [WorkTopicBookSlot] = []
 
     var id: String {
         work.map { "work.\($0.id)" } ?? "work.untagged"
     }
 
-    var bookCount: Int {
-        books.count
-    }
+    var bookCount: Int { slots.count }
 }

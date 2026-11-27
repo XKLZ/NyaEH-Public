@@ -675,6 +675,13 @@ enum L10nKey: String, CaseIterable, Sendable {
     case characterDetailNoBooksDescription
     case characterDetailNoIntro
     case characterDetailOpenWork
+    case characterTopicExpandIntroduction
+    case characterTopicPeers
+    case characterTopicRetry
+    case characterTopicNoPeers
+    case characterTopicDropPortrait
+    case characterTopicExpanded
+    case characterTopicCollapsed
     case characterDetailSearchCharacter
     case characterDetailUntaggedWork
     case workDetailNoBooks

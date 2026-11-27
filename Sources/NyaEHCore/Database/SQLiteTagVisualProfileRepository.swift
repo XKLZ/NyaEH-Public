@@ -66,7 +66,7 @@ struct SQLiteTagVisualProfileRepository: TagVisualProfileRepository {
                         background_offset_y = excluded.background_offset_y,
                         background_color_hex = excluded.background_color_hex,
                         background_color_source = excluded.background_color_source,
-                        updated_at = excluded.updated_at
+                        updated_at = MAX(tag_visual_profiles.updated_at + 1, excluded.updated_at)
                     """,
                 arguments: [
                     profile.tagID,
@@ -99,7 +99,7 @@ struct SQLiteTagVisualProfileRepository: TagVisualProfileRepository {
                         foreground_scale = 1,
                         foreground_offset_x = 0,
                         foreground_offset_y = 0,
-                        updated_at = ?
+                        updated_at = MAX(updated_at + 1, ?)
                     WHERE tag_id = ?
                     """,
                 arguments: [now, tagID]
@@ -119,7 +119,7 @@ struct SQLiteTagVisualProfileRepository: TagVisualProfileRepository {
                         background_scale = 1,
                         background_offset_x = 0,
                         background_offset_y = 0,
-                        updated_at = ?
+                        updated_at = MAX(updated_at + 1, ?)
                     WHERE tag_id = ?
                     """,
                 arguments: [now, tagID]

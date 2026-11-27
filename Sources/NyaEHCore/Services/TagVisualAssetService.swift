@@ -446,8 +446,12 @@ struct TagVisualAssetService {
     }
 
     private static func palette(from imageData: Data) -> TagVisualBackgroundPalette? {
-        guard let image = NSImage(data: imageData),
-              let bitmap = resizedBitmap(from: image, maximumSize: maximumPaletteSampleSize) else {
+        guard let image = NSImage(data: imageData) else { return nil }
+        return palette(from: image)
+    }
+
+    static func palette(from image: NSImage) -> TagVisualBackgroundPalette? {
+        guard let bitmap = resizedBitmap(from: image, maximumSize: maximumPaletteSampleSize) else {
             return nil
         }
 

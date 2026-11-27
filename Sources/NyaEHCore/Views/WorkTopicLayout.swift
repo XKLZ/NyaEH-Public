@@ -36,7 +36,7 @@ struct WorkTopicHeaderMetrics: Equatable {
 
 /// Reserve the expanded card's full scroll distance, even when its visible height is compact.
 struct WorkTopicLayout<Hero: View, Selector: View, Content: View>: View {
-    let browsing: WorkTopicBrowsingState
+    let browsing: TopicBrowsingState
     var isPlaceholder = false
     @ViewBuilder let hero: (WorkTopicHeaderMetrics, @escaping () -> Void) -> Hero
     @ViewBuilder let selector: () -> Selector
@@ -56,7 +56,9 @@ struct WorkTopicLayout<Hero: View, Selector: View, Content: View>: View {
 
     private func page(viewport: CGSize, underlap: CGFloat) -> some View {
         let expanded = WorkTopicHeaderMetrics(viewportHeight: viewport.height, offset: 0)
-        let surroundingHeight = WorkTopicHeaderMetrics.topInset + WorkTopicHeaderMetrics.selectorGap + WorkTopicSelector.height
+        let page = TopicPageGeometry(width: viewport.width + underlap, sidebar: underlap, height: viewport.height)
+        let hasSelector = Selector.self != EmptyView.self
+        let surroundingHeight = WorkTopicHeaderMetrics.topInset + (hasSelector ? WorkTopicHeaderMetrics.selectorGap + WorkTopicSelector.height : 0)
 
         return WorkTopicVerticalScroll(browsing: browsing, expanded: expanded, isPlaceholder: isPlaceholder) { y, expand in
             let presentation = WorkTopicHeaderMetrics(viewportHeight: viewport.height, offset: y)
@@ -66,12 +68,9 @@ struct WorkTopicLayout<Hero: View, Selector: View, Content: View>: View {
                         .frame(height: presentation.height)
                         .clipShape(.rect(cornerRadius: WorkDetailSurfaceRole.hero.cornerRadius))
                         .glassEffect(.regular, in: .rect(cornerRadius: WorkDetailSurfaceRole.hero.cornerRadius))
-                        .padding(.horizontal, viewport.width < 620 ? 18 : 34)
-                        .frame(maxWidth: 1540)
-                        .frame(maxWidth: .infinity)
-                        .padding(.leading, underlap)
-                    selector()
-                        .padding(.leading, isPlaceholder ? underlap : 0)
+                        .padding(.leading, page.leading)
+                        .padding(.trailing, page.margin)
+                    if hasSelector { selector().padding(.leading, isPlaceholder ? underlap : 0) }
                 }
                 .padding(.top, WorkTopicHeaderMetrics.topInset)
                 .offset(y: y)
@@ -84,11 +83,12 @@ struct WorkTopicLayout<Hero: View, Selector: View, Content: View>: View {
             }
         }
         .environment(\.workTopicSidebarUnderlap, underlap)
+        .environment(\.topicPageGeometry, page)
     }
 }
 
 private struct WorkTopicVerticalScroll<Content: View>: View {
-    let browsing: WorkTopicBrowsingState
+    let browsing: TopicBrowsingState
     let expanded: WorkTopicHeaderMetrics
     let isPlaceholder: Bool
     @ViewBuilder let content: (CGFloat, @escaping () -> Void) -> Content
@@ -97,7 +97,7 @@ private struct WorkTopicVerticalScroll<Content: View>: View {
     @State private var offset: CGFloat
     @State private var needsRestore = true
 
-    init(browsing: WorkTopicBrowsingState, expanded: WorkTopicHeaderMetrics, isPlaceholder: Bool,
+    init(browsing: TopicBrowsingState, expanded: WorkTopicHeaderMetrics, isPlaceholder: Bool,
          @ViewBuilder content: @escaping (CGFloat, @escaping () -> Void) -> Content) {
         self.browsing = browsing
         self.expanded = expanded
@@ -136,6 +136,15 @@ private struct WorkTopicVerticalScroll<Content: View>: View {
             offset = current.y
             if !isPlaceholder { browsing.verticalOffset = current.y }
         }
+        .onChange(of: browsing.scrollAdjustment) { _, request in
+            guard !isPlaceholder, let request else { return }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                offset = request.offset
+                scroll.scrollTo(y: request.offset)
+            }
+        }
         .onChange(of: expanded.travel) { previous, next in
             guard !needsRestore, offset >= previous - 1 else { return }
             scroll.scrollTo(y: next + max(0, offset - previous))
@@ -152,6 +161,7 @@ private struct WorkTopicVerticalScroll<Content: View>: View {
 /// The four controls retain their identities throughout the scroll transition.
 struct WorkTopicHeroControls: Layout {
     let presentation: WorkTopicHeaderMetrics
+    var compactPortraitWidth: CGFloat = 0
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         CGSize(width: proposal.width ?? 0, height: presentation.height)
@@ -161,7 +171,7 @@ struct WorkTopicHeroControls: Layout {
         let inset = min(54, max(20, bounds.width * 0.045))
         let textWidth = max(0, bounds.width * 0.5 - inset)
         let introHeight = subviews[2].sizeThatFits(.init(width: textWidth, height: nil)).height
-        let frames = WorkTopicHeroFrames.resolve(width: bounds.width, inset: inset, introHeight: introHeight, presentation: presentation)
+        let frames = WorkTopicHeroFrames.resolve(width: bounds.width, inset: inset, introHeight: introHeight, presentation: presentation, compactPortraitWidth: compactPortraitWidth)
         for (subview, frame) in zip(subviews, frames) {
             subview.place(at: .init(x: bounds.minX + frame.minX, y: bounds.minY + frame.midY), anchor: .leading,
                           proposal: .init(frame.size))
@@ -170,12 +180,16 @@ struct WorkTopicHeroControls: Layout {
 }
 
 enum WorkTopicHeroFrames {
-    static func resolve(width: CGFloat, inset: CGFloat, introHeight: CGFloat, presentation: WorkTopicHeaderMetrics) -> [CGRect] {
+    static func identityWidths(width: CGFloat) -> (expanded: CGFloat, compact: CGFloat) {
+        let inset = min(54, max(20, width * 0.045))
+        return (min(350, max(0, width * 0.5 - inset)), min(width * 0.24, 168))
+    }
+
+    static func resolve(width: CGFloat, inset: CGFloat, introHeight: CGFloat, presentation: WorkTopicHeaderMetrics, compactPortraitWidth: CGFloat = 0) -> [CGRect] {
         let textWidth = max(0, width * 0.5 - inset)
         let compactInset: CGFloat = min(18, width * 0.035)
         let logoHeight = presentation.expandedHeight * 0.30
-        let logoWidth = min(350, textWidth)
-        let compactLogoWidth = min(width * 0.24, 168)
+        let (logoWidth, compactLogoWidth) = identityWidths(width: width)
         let compactCountX = compactInset + compactLogoWidth + 12
         let controlSize: CGFloat = 34
         let compactY = (WorkTopicHeaderMetrics.compactHeight - controlSize) / 2
@@ -192,11 +206,11 @@ enum WorkTopicHeroFrames {
         }
         // Move the counts beside the shrinking logo before the two rows share a baseline.
         let align = min(1, presentation.progress / 0.55)
-        let identity = CGRect(x: inset + (compactInset - inset) * align, y: lerp(top, 12),
+        let identity = CGRect(x: inset + (compactInset - inset) * align, y: lerp(top, 8),
                               width: logoWidth + (compactLogoWidth - logoWidth) * align,
-                              height: logoHeight + (40 - logoHeight) * align)
+                              height: logoHeight + (48 - logoHeight) * align)
         let counts = CGRect(x: inset + (compactCountX - inset) * align, y: lerp(countsY, compactY),
-                            width: lerp(textWidth, max(0, searchX - compactCountX - 8)), height: lerp(28, controlSize))
+                            width: lerp(textWidth, max(0, searchX - compactPortraitWidth - compactCountX - 8)), height: lerp(28, controlSize))
         let searchWidth = min(178, textWidth)
         let searchCenter = lerp(inset + searchWidth / 2, searchX + controlSize / 2)
         let liveSearchWidth = controlSize + (searchWidth - controlSize) * presentation.searchLabelSpace

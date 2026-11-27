@@ -1,10 +1,15 @@
-import Foundation
+import AppKit
 import ImageIO
 
 struct WorkTopicAvatarRequest: Equatable, Sendable {
     let url: URL
     let revision: Int64
     let pixels: Int
+}
+
+struct CharacterTopicArtwork: Sendable {
+    let image: CGImage
+    let palette: TagVisualBackgroundPalette?
 }
 
 /// Decode only visible avatars. The actor serializes short thumbnail decodes outside
@@ -17,7 +22,17 @@ actor WorkTopicAvatarCache {
         await portraits.image(for: request)
     }
 
-    private let cache = NSCache<NSString, CGImage>()
+    static func characterArtwork(for request: WorkTopicAvatarRequest) async -> CharacterTopicArtwork? {
+        await portraits.artwork(for: request)
+    }
+
+    private final class Entry {
+        let image: CGImage
+        var artwork: CharacterTopicArtwork?
+        init(_ image: CGImage) { self.image = image }
+    }
+
+    private let cache = NSCache<NSString, Entry>()
 
     init(costLimit: Int = 8 * 1024 * 1024, countLimit: Int = 192) {
         cache.totalCostLimit = costLimit
@@ -25,6 +40,20 @@ actor WorkTopicAvatarCache {
     }
 
     func image(for request: WorkTopicAvatarRequest) -> CGImage? {
+        entry(for: request)?.image
+    }
+
+    private func artwork(for request: WorkTopicAvatarRequest) -> CharacterTopicArtwork? {
+        guard let entry = entry(for: request) else { return nil }
+        if let artwork = entry.artwork { return artwork }
+        let image = NSImage(cgImage: entry.image, size: .zero)
+        let artwork = CharacterTopicArtwork(image: entry.image, palette: TagVisualAssetService.palette(from: image))
+        guard !Task.isCancelled else { return nil }
+        entry.artwork = artwork
+        return artwork
+    }
+
+    private func entry(for request: WorkTopicAvatarRequest) -> Entry? {
         guard !Task.isCancelled, request.pixels > 0 else { return nil }
         let key = "\(request.url.path):\(request.revision):\(request.pixels)" as NSString
         if let existing = cache.object(forKey: key) { return existing }
@@ -39,8 +68,9 @@ actor WorkTopicAvatarCache {
         ]
         guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary),
               !Task.isCancelled, let portrait = Self.croppedPortrait(thumbnail) else { return nil }
-        cache.setObject(portrait, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
-        return portrait
+        let entry = Entry(portrait)
+        cache.setObject(entry, forKey: key, cost: thumbnail.bytesPerRow * thumbnail.height)
+        return entry
     }
 
     private static func croppedPortrait(_ image: CGImage) -> CGImage? {

@@ -161,22 +161,6 @@ struct AppPreferencesTests {
         #expect(LibraryNavigationPathReducer.pathAfterGoingBack(from: bookPath) == second)
     }
 
-    @Test("character background prefers its own asset, then the first eligible work asset")
-    func characterBackgroundSelection() {
-        let character = visualTag(id: 1, namespace: "character", name: "hero")
-        let emptyWork = visualTag(id: 2, namespace: "parody", name: "empty")
-        let original = visualTag(id: 3, namespace: "parody", name: "original", background: "original.jpg")
-        let firstWork = visualTag(id: 4, namespace: "parody", name: "first", background: "first.jpg")
-        let secondWork = visualTag(id: 5, namespace: "parody", name: "second", background: "second.jpg")
-        let sections = [emptyWork, original, firstWork, secondWork].map {
-            CharacterWorkBookSection(work: $0, books: [])
-        }
-
-        #expect(CharacterDetail(character: character, sections: sections).backgroundTag?.id == firstWork.id)
-        #expect(CharacterDetail(character: visualTag(id: 1, namespace: "character", name: "hero", background: "own.jpg"), sections: sections).backgroundTag?.id == character.id)
-        #expect(CharacterDetail(character: character, sections: [CharacterWorkBookSection(work: emptyWork, books: [])]).backgroundTag == nil)
-    }
-
     private func visualTag(id: Int64, namespace: String, name: String, background: String? = nil) -> TagDisplaySummary {
         TagDisplaySummary(
             id: id,
@@ -343,11 +327,11 @@ struct AppPreferencesTests {
         let store = WorkDetailRouteScrollOffsetStore()
         let route = LibraryRoute.workDetail(42)
 
-        store.setOffset(480, for: route.id)
-        #expect(store.offset(for: route.id) == 480)
+        store.workState(for: route.id).verticalOffset = 480
+        #expect(store.workState(for: route.id).verticalOffset == 480)
 
         store.clearAfterBaseDestinationChange()
-        #expect(store.offset(for: route.id) == nil)
+        #expect(store.workState(for: route.id).verticalOffset == nil)
     }
 
     @Test("work detail scroll cache survives book detail return and replacement")
@@ -792,7 +776,9 @@ struct AppPreferencesTests {
             for sidebar: CGFloat in [0, 200] where width - sidebar >= 300 {
                 let stage = WorkTopicStageLayout(available: width, underlap: sidebar)
                 #expect(stage.width == width)
-                #expect(stage.panelX > sidebar)
+                let page = TopicPageGeometry(width: width, sidebar: sidebar, height: 800)
+                #expect(stage.panelX == page.leading)
+                #expect(stage.trailingInset == page.margin)
                 #expect(stage.portraitWidth > 0)
                 #expect(stage.firstCoverX == stage.panelRight + WorkTopicStageLayout.cardInset)
                 #expect(stage.usableShelfWidth >= WorkCharacterShelfMetrics.cardMetrics(usesDoubleRow: false).cardWidth)
@@ -856,28 +842,53 @@ struct AppPreferencesTests {
         #expect(WorkTopicCharacterGlass(expansion: 1).glassOpacity == 0.68)
     }
 
-    @Test("work character shelf viewport mask stays light and nonnegative")
-    func workCharacterShelfViewportMaskStaysLightAndNonnegative() {
-        let wide = WorkCharacterShelfViewportMaskMetrics.resolve(
-            size: CGSize(width: 800, height: 260),
-            preferredFadeWidth: 24
-        )
-        let narrow = WorkCharacterShelfViewportMaskMetrics.resolve(
-            size: CGSize(width: 280, height: 260),
-            preferredFadeWidth: 18
-        )
-        let empty = WorkCharacterShelfViewportMaskMetrics.resolve(
-            size: .zero,
-            preferredFadeWidth: 0
-        )
+    @Test("topic shelves fill each block across its top row before its bottom row")
+    func topicShelfLayouts() {
+        for capacity in 1...8 {
+            let width = CGFloat(capacity * 168 + (capacity - 1) * 20)
+            for count in [0, 1, capacity, capacity + 1, capacity * 2, capacity * 2 + 1, capacity * 4 + 3] {
+                let layout = TopicShelfLayout(count: count, usableWidth: width)
+                #expect(layout.capacity == capacity)
+                #expect(layout.doubleRow == (count > capacity))
+                var seen: [Int] = []
+                for column in 0..<layout.columns {
+                    let indices = layout.indices(column: column)
+                    let first = column / capacity * (2 * capacity) + column % capacity
+                    #expect(indices.first == first)
+                    if first + capacity < count { #expect(indices.last == first + capacity) }
+                    for i in indices { #expect(layout.column(containing: i) == column) }
+                    seen += indices
+                }
+                #expect(seen.sorted() == Array(0..<count))
+            }
+        }
+        #expect(TopicShelfLayout(count: 12, usableWidth: 0).capacity == 1)
+    }
 
-        #expect(wide.leftFadeWidth == wide.rightFadeWidth)
-        #expect(wide.leftFadeWidth <= wide.size.width * 0.12)
-        #expect(wide.opaqueWidth >= 0)
-        #expect(narrow.leftFadeWidth <= narrow.size.width * 0.12)
-        #expect(narrow.opaqueWidth >= 0)
-        #expect(empty.leftFadeWidth == 0)
-        #expect(empty.opaqueWidth == 0)
+    @MainActor @Test("shelf reflow keeps the first visible slot where the new scroll range allows")
+    func topicShelfReflowAnchor() {
+        let slots = (0..<40).map { i in
+            let book = LibraryBook(databaseID: Int64(i + 1), title: "B", hash: "b-\(i)", filepath: "/tmp/book-\(i)")
+            return WorkTopicBookSlot(id: .book(book.id), book: book, claim: nil)
+        }
+        let old = TopicShelfLayout(count: slots.count, usableWidth: 544)
+        let narrow = TopicShelfLayout(count: slots.count, usableWidth: 360)
+        let position = WorkTopicScrollMemory()
+        position.reflowKey = old.reflowKey
+        position.offset = 4 * old.stride
+        position.firstSlot = old.firstIndex(offset: position.offset).map { slots[$0].id }
+        let restored = position.restoredOffset(in: narrow, slots: slots, limit: 10000)
+        #expect(position.firstSlot == slots[7].id)
+        #expect(narrow.indices(column: Int(restored / narrow.stride)).contains(7))
+        #expect(position.restoredOffset(in: narrow, slots: slots, limit: 50) == 50)
+    }
+
+    @Test("nameplate height follows the viewport and actual shelf height once per panel")
+    func topicNameplateHeight() {
+        let shelf = TopicShelfLayout(count: 18, usableWidth: 560)
+        #expect(shelf.nameplateHeight(viewportHeight: 500, singlePanel: true, fields: .all) == 64)
+        #expect(shelf.nameplateHeight(viewportHeight: 1300, singlePanel: true, fields: .all) == 96)
+        #expect(shelf.nameplateHeight(viewportHeight: 1300, singlePanel: false, fields: .all) == 64)
     }
 
     @Test("work topic shelf navigation tracks mouse and button offsets at any window width")
@@ -1023,7 +1034,7 @@ struct AppPreferencesTests {
     @Test("work topic stage always reserves the two-row portrait height while books use their actual row count",
           arguments: [1, 6, 7], [BookCardFields.all, .metadata, []])
     func workShelfFitsDisplayedCardFields(bookCount: Int, fields: BookCardFields) {
-        let usesDoubleRow = WorkCharacterShelfLayout.usesDoubleRow(bookCount: bookCount)
+        let usesDoubleRow = TopicShelfLayout(count: bookCount, usableWidth: 1110).doubleRow
         let metrics = WorkCharacterShelfMetrics.cardMetrics(usesDoubleRow: usesDoubleRow)
         let shelfHeight = WorkCharacterShelfMetrics.carouselHeight(metrics: metrics, usesDoubleRow: usesDoubleRow, fields: fields)
         let doubleMetrics = WorkCharacterShelfMetrics.cardMetrics(usesDoubleRow: true)
@@ -1070,16 +1081,143 @@ struct AppPreferencesTests {
         #expect(budget.unlockedCount == 0)
     }
 
-    @Test("work character shelf layout handles single and double row ranges")
-    func workCharacterShelfLayoutHandlesSingleAndDoubleRowRanges() {
-        #expect(!WorkCharacterShelfLayout.usesDoubleRow(bookCount: 6))
-        #expect(WorkCharacterShelfLayout.usesDoubleRow(bookCount: 7))
-        #expect(WorkCharacterShelfLayout.columnCount(bookCount: 0, usesDoubleRow: false) == 0)
-        #expect(WorkCharacterShelfLayout.columnCount(bookCount: 5, usesDoubleRow: false) == 5)
-        #expect(WorkCharacterShelfLayout.columnCount(bookCount: 7, usesDoubleRow: true) == 4)
-        #expect(WorkCharacterShelfLayout.bookRange(forColumn: 2, bookCount: 7, usesDoubleRow: true) == 4..<6)
-        #expect(WorkCharacterShelfLayout.bookRange(forColumn: 3, bookCount: 7, usesDoubleRow: true) == 6..<7)
-        #expect(WorkCharacterShelfLayout.bookRange(forColumn: 4, bookCount: 7, usesDoubleRow: false) == 4..<5)
+    @Test("topic title layouts keep stable line breaks and truncate long names at two lines")
+    func topicTitleEndpoints() {
+        let short = TopicHeroTitleLayout(title: "ABC", expandedWidth: 350, compactWidth: 168)
+        #expect(short.expanded == short.compact)
+        let title = String(repeating: "This is a long 角色名 ", count: 10)
+        let long = TopicHeroTitleLayout(title: title, expandedWidth: 150, compactWidth: 156)
+        #expect(long.expanded.count == 2 && long.compact.count == 2)
+        #expect(long.expanded != long.compact)
+        #expect(long.expanded.last?.hasSuffix("…") == true)
+        #expect(long.compact.last?.hasSuffix("…") == true)
+    }
+
+    @Test("two-line title ink stays inside every title frame across collapse and reversal")
+    func topicTitleFitsThroughMotion() {
+        for width: CGFloat in [320, 650, 1440] {
+            let expanded = WorkTopicHeaderMetrics(viewportHeight: 750, offset: 0)
+            for step in Array(0...100) + Array((0...100).reversed()) {
+                let p = WorkTopicHeaderMetrics(viewportHeight: 750, offset: CGFloat(step) * expanded.travel / 100)
+                let viewport = WorkTopicHeroFrames.resolve(width: width, inset: 24, introHeight: 44, presentation: p)[0].size
+                for (natural, preferred) in [(CGSize(width: 350, height: 120), p.interpolate(48, 18) / 48),
+                                             (CGSize(width: 168, height: 46), p.interpolate(48, 18) / 18)] {
+                    let placement = TopicTitlePlacement(natural: natural, viewport: viewport, preferredScale: preferred)
+                    #expect(natural.width * placement.scale <= viewport.width + 0.001)
+                    #expect(placement.top >= 0)
+                    #expect(placement.top + natural.height * placement.scale <= viewport.height + 0.001)
+                }
+            }
+        }
+    }
+
+    @MainActor @Test("peer changes reuse one host and one history entry; book return restores the last successful character")
+    func topicCharacterReplacement() {
+        let store = WorkDetailRouteScrollOffsetStore()
+        let work = LibraryRoute.workDetail(1)
+        let a = LibraryRoute.characterDetail(10)
+        let b = LibraryRoute.characterDetail(11)
+        let c = LibraryRoute.characterDetail(12)
+        let state = store.characterState(for: a.id)
+        let original = store.layers(for: [work, a]).map(\.id)
+        let intermediate = store.switchingCharacter(in: [work, a], from: 10, to: 11, sourceWorkContainsCharacter: true)
+        #expect(intermediate == [work, b])
+        #expect(store.layers(for: intermediate).map(\.id) == original)
+        #expect(store.workState(for: work.id).selection == .character(11))
+        #expect(store.switchingCharacter(in: intermediate, from: 10, to: 12, sourceWorkContainsCharacter: true) == intermediate)
+        let next = store.switchingCharacter(in: intermediate, from: 11, to: 12, sourceWorkContainsCharacter: nil)
+        #expect(next == [work, c])
+        #expect(store.layers(for: next).map(\.id) == original)
+        #expect(store.characterState(for: c.id) === state)
+        #expect(store.workState(for: work.id).returnCharacterID == 12)
+
+        state.shelf(for: 2).offset = 150
+        state.verticalOffset = 840
+        let book = LibraryBook(databaseID: 90, title: "Slot", hash: "s", filepath: "/tmp/slot")
+        store.pruneAfterPathChange(oldPath: next + [.bookDetail(book.id)], newPath: next)
+        #expect(store.characterState(for: c.id).shelf(for: 2).offset == 150)
+        #expect(store.characterState(for: c.id).verticalOffset == 840)
+        #expect(LibraryNavigationPathReducer.pathAfterGoingBack(from: next) == [work])
+        let category = WorkDetailRouteScrollOffsetStore().switchingCharacter(in: [a], from: 10, to: 11, sourceWorkContainsCharacter: false)
+        #expect(LibraryNavigationPathReducer.pathAfterGoingBack(from: category).isEmpty)
+    }
+
+    private func peerDetail(_ id: Int64, works: [(Int64?, Int)]) -> CharacterDetail {
+        let sections = works.map { workID, count in
+            let books = (0..<count).map { index in
+                LibraryBook(databaseID: Int64(index + 1), title: "Book \(index)", hash: "\(index)", filepath: "/tmp/slot-\(index)")
+            }
+            return CharacterWorkBookSection(work: workID.map { visualTag(id: $0, namespace: "parody", name: "W\($0)") }, books: books)
+        }
+        return CharacterDetail(character: visualTag(id: id, namespace: "character", name: "C\(id)"), sections: sections)
+    }
+
+    @MainActor @Test("peer changes anchor the clicked work, append added panels, and clamp shorter content")
+    func topicCharacterPanelAnchor() {
+        let page = TopicPageGeometry(width: 1000, sidebar: 180, height: 740)
+        let hero = WorkTopicHeaderMetrics(viewportHeight: page.height, offset: 0)
+        let a = peerDetail(10, works: [(1, 20), (2, 6), (3, 15), (nil, 1)])
+        let b = peerDetail(11, works: [(3, 1), (4, 24), (2, 24), (nil, 1)])
+        let state = CharacterTopicBrowsingState()
+        state.shelf(for: 2).offset = 350
+        let oldFirstHeight = 64 + 8 + TopicShelfLayout(count: 20, usableWidth: page.readableWidth).height(fields: .all) + 24
+        state.verticalOffset = hero.travel + oldFirstHeight
+        state.prepareHandoff(from: a, to: b, workID: 2, viewport: page, fields: .all)
+        #expect(state.orderedSections(in: b).map(\.id) == ["work.2", "work.3", "work.4", "work.untagged"])
+        #expect(state.verticalOffset == hero.travel)
+        #expect(state.shelf(for: 2).offset == 0)
+        state.verticalOffset = hero.travel + 350
+        let short = peerDetail(12, works: [(2, 1)])
+        state.prepareHandoff(from: b, to: short, workID: 2, viewport: page, fields: .all)
+        #expect(state.verticalOffset == hero.travel)
+        state.verticalOffset = hero.travel * 0.4
+        state.prepareHandoff(from: short, to: b, workID: 2, viewport: page, fields: .all)
+        #expect(state.verticalOffset == hero.travel * 0.4)
+    }
+
+    @MainActor @Test("shared nameplates retain their height across characters and size against the current window")
+    func topicCharacterSharedNameplate() throws {
+        let a = peerDetail(10, works: [(1, 20)])
+        let b = peerDetail(11, works: [(1, 2)])
+        let page = TopicPageGeometry(width: 1000, sidebar: 180, height: 740)
+        let large = TopicPageGeometry(width: 1000, sidebar: 180, height: 950)
+        let state = CharacterTopicBrowsingState()
+        let long = try #require(a.sections.first)
+        let short = try #require(b.sections.first)
+        #expect(state.nameplateSizing(for: long, singlePanel: true).height(in: page, fields: .all) == 64)
+        #expect(state.nameplateSizing(for: short, singlePanel: true).height(in: page, fields: .all) == 96)
+        state.prepareHandoff(from: a, to: b, workID: 1, viewport: page, fields: .all)
+        #expect(state.nameplateSizing(for: short, singlePanel: true).height(in: page, fields: .all) == 64)
+        #expect(state.nameplateSizing(for: short, singlePanel: true).height(in: large, fields: .all) == 96)
+    }
+
+    @MainActor @Test("peer preparation keeps the old character until ready; late or cancelled reads cannot overwrite it")
+    func topicCharacterSelectionLifetimes() async throws {
+        let selection = CharacterTopicSwitchSelection()
+        let page = TopicPageGeometry(width: 720, sidebar: 0, height: 640)
+        var displayed: Int64 = 10
+        selection.select(11, current: displayed, work: 1, viewport: page)
+        let b = try #require(selection.pending)
+        await selection.prepare(b) {
+            #expect(displayed == 10)
+            selection.select(12, current: displayed, work: 1, viewport: page)
+            return b.characterID
+        } commit: { displayed = $0; return true }
+        #expect(displayed == 10)
+        let c = try #require(selection.pending)
+        #expect(c.characterID == 12)
+        await selection.prepare(c) { nil as Int64? } commit: { displayed = $0; return true }
+        #expect(selection.failed == c && displayed == 10)
+        selection.select(12, current: displayed, work: 1, viewport: page)
+        let retry = try #require(selection.pending)
+        #expect(retry.id != c.id && selection.failed == nil)
+        await selection.prepare(retry) { retry.characterID } commit: { displayed = $0; return true }
+        #expect(displayed == 12 && selection.pending == nil && selection.failed == nil)
+
+        selection.select(13, current: displayed, work: 1, viewport: page)
+        let leaving = try #require(selection.pending)
+        await selection.prepare(leaving) { selection.cancel(); return leaving.characterID } commit: { displayed = $0; return true }
+        #expect(displayed == 12 && selection.pending == nil)
     }
 
     @Test("work hero background keeps image on right side")
@@ -1213,36 +1351,56 @@ struct AppPreferencesTests {
         #expect(abs(visible.midY - header.height / 2) <= 0.5)
     }
 
-    @Test("character detail hero keeps information centered with bottom breathing room")
-    func characterDetailHeroKeepsInformationCenteredWithBottomBreathingRoom() {
-        let metrics = CharacterDetailHeroLayoutMetrics.resolve(
-            containerHeight: CharacterDetailHeroLayoutMetrics.minHeight,
-            informationHeight: 300
-        )
-
-        #expect(metrics.informationTopInset == metrics.informationBottomInset)
-        #expect(metrics.informationBottomInset > 0)
-        #expect(CharacterDetailHeroLayoutMetrics.verticalPadding >= 40)
+    @Test("character hero continuously crops the same portrait from a bottom-aligned figure to its top")
+    func characterTopicHeroPortraitGeometry() {
+        let expanded = WorkTopicHeaderMetrics(viewportHeight: 800, offset: 0)
+        let folded = WorkTopicHeaderMetrics(viewportHeight: 800, offset: expanded.travel)
+        for width: CGFloat in [340, 800, 1280] {
+            let large = CharacterTopicPortraitLayout(width: width, aspect: 0.44, presentation: expanded)
+            let small = CharacterTopicPortraitLayout(width: width, aspect: 0.44, presentation: folded)
+            #expect(abs(large.viewport.minY + large.imageTop(progress: 0) + large.imageSize.height - expanded.height) < 0.01)
+            #expect(small.imageTop(progress: 1) == 0)
+            #expect(small.imageSize.height > small.viewport.height)
+            #expect(small.viewport.maxX < width - 34)
+            let halfway = WorkTopicHeaderMetrics(viewportHeight: 800, offset: expanded.travel / 2)
+            let middle = CharacterTopicPortraitLayout(width: width, aspect: 0.44, presentation: halfway)
+            #expect(abs(middle.imageSize.width - (large.imageSize.width + small.imageSize.width) / 2) < 0.01)
+        }
     }
 
-    @Test("character detail hero keeps figure bottom aligned")
-    func characterDetailHeroKeepsFigureBottomAligned() {
-        let metrics = CharacterDetailHeroLayoutMetrics.resolve(informationHeight: 300)
-
-        #expect(metrics.figureBottomInset == CharacterDetailHeroLayoutMetrics.verticalPadding)
-        #expect(CharacterDetailHeroLayoutMetrics.figureHeight > metrics.contentHeight)
+    @Test("round peer portraits share compact Hero framing after trimming the transparent margin")
+    func roundPeerPortraitCrop() {
+        let circle = CGSize(width: 56, height: 56)
+        #expect(CharacterPortraitFraming.headAndShouldersImageSize(in: circle, aspect: 0.25) == CGSize(width: 42, height: 168))
+        #expect(CharacterPortraitFraming.headAndShouldersImageSize(in: circle, aspect: 2) == CGSize(width: 56, height: 28))
+        let header = WorkTopicHeaderMetrics(viewportHeight: 800, offset: 800)
+        let hero = CharacterTopicPortraitLayout(width: 800, aspect: 0.48, presentation: header)
+        let crop = CharacterPortraitFraming.headAndShouldersImageSize(in: hero.viewport.size, aspect: 0.48)
+        #expect(abs(crop.height - hero.imageSize.height) < 0.01)
+        #expect(abs(crop.width - hero.imageSize.width) < 0.01)
     }
 
-    @Test("character hero gives tall portraits room and stacks at narrow widths")
-    func characterHeroSupportsTallPortraitsAndNarrowWidths() {
-        let layout = CharacterDetailHeroLayoutMetrics.self
-        #expect(layout.figureHeight > layout.figureWidth)
-        #expect(layout.narrowFigureHeight > layout.figureWidth)
-        #expect(layout.minimumWideContentWidth >= layout.minimumInformationWidth + layout.columnSpacing + layout.figureWidth)
-        #expect(layout.minHeight >= layout.figureHeight + layout.verticalPadding * 2 - 10)
-        let longIntroduction = layout.resolve(informationHeight: 900)
-        #expect(longIntroduction.informationTopInset == 0)
-        #expect(longIntroduction.informationBottomInset == 0)
+    @MainActor @Test("character routes retain disclosure and per-work positions through related topic and book visits")
+    func characterTopicRouteRestoration() {
+        let store = WorkDetailRouteScrollOffsetStore()
+        let route = LibraryRoute.characterDetail(7)
+        let state = store.characterState(for: route.id)
+        #expect(!state.showsUnmatched(hasWorks: true))
+        #expect(state.showsUnmatched(hasWorks: false))
+        state.verticalOffset = 470
+        state.shelf(for: nil).offset = 100
+        state.shelf(for: 11).offset = 204
+        state.unmatchedExpanded = true
+        for next in [LibraryRoute.workDetail(11), .bookDetail("x")] {
+            store.pruneAfterPathChange(oldPath: [route, next], newPath: [route])
+            let restored = store.characterState(for: route.id)
+            #expect(restored.verticalOffset == 470)
+            #expect(restored.shelf(for: 11).offset == 204)
+            #expect(restored.shelf(for: nil).offset == 100)
+            #expect(restored.showsUnmatched(hasWorks: true))
+        }
+        store.pruneAfterPathChange(oldPath: [route], newPath: [])
+        #expect(store.characterState(for: route.id).verticalOffset == nil)
     }
 
     @Test("character portrait bounds keep thin figures and ignore near transparent pixels")

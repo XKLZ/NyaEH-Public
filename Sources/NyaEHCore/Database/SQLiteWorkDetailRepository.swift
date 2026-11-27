@@ -298,29 +298,11 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                 }
             }
 
-            // The global primary may carry neither the work tag nor the character tag.
-            var primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook] = [:]
-            if booksInOrder.contains(where: { $0.versionGroupID != nil }) {
-                let rows = try Row.fetchAll(db, sql: """
-                    SELECT primary_book.*
-                    FROM library_books primary_book
-                    WHERE primary_book.is_primary_version = 1 AND primary_book.version_group_id IN (
-                        SELECT matched.version_group_id FROM book_tags
-                        JOIN library_books matched ON matched.id = book_tags.book_id
-                        WHERE book_tags.tag_id = ? AND matched.version_group_id IS NOT NULL
-                    )
-                    """, arguments: [parodyTagID])
-                for row in rows {
-                    let book = SQLiteLibraryBookRepository.book(from: row)
-                    if let group = book.versionGroupID { primaryVersions[group] = book }
-                }
-            }
-
             return WorkDetail(
                 work: work,
                 sections: sections,
                 hasCharacterIndexRelations: try Self.characterIndexRelationCount(db: db, parodyTagID: parodyTagID) > 0,
-                primaryVersions: primaryVersions
+                primaryVersions: try Self.primaryVersions(db, tagID: parodyTagID, books: booksInOrder)
             )
         }
     }
@@ -378,8 +360,29 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                 }
             }
 
-            return CharacterDetail(character: character, sections: sections)
+            return CharacterDetail(character: character, sections: sections,
+                                   primaryVersions: try Self.primaryVersions(db, tagID: characterTagID, books: booksInOrder))
         }
+    }
+
+    // The global primary may carry neither matching topic tag.
+    private static func primaryVersions(_ db: Database, tagID: Tag.DatabaseID, books: [LibraryBook]) throws -> [BookVersionGroup.DatabaseID: LibraryBook] {
+        guard books.contains(where: { $0.versionGroupID != nil }) else { return [:] }
+        var primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook] = [:]
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT primary_book.*
+            FROM library_books primary_book
+            WHERE primary_book.is_primary_version = 1 AND primary_book.version_group_id IN (
+                SELECT matched.version_group_id FROM book_tags
+                JOIN library_books matched ON matched.id = book_tags.book_id
+                WHERE book_tags.tag_id = ? AND matched.version_group_id IS NOT NULL
+            )
+            """, arguments: [tagID])
+        for row in rows {
+            let book = SQLiteLibraryBookRepository.book(from: row)
+            if let group = book.versionGroupID { primaryVersions[group] = book }
+        }
+        return primaryVersions
     }
 
     private func fetchTagSummary(

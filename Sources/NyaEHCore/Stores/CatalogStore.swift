@@ -99,6 +99,7 @@ final class CatalogStore: BookCardLibrary {
     var workDetailRevision = 0
     var unconfirmedCharacterAssignmentWorkID: Tag.DatabaseID?
     var characterDetailCache: [Tag.DatabaseID: CharacterDetail] = [:]
+    @ObservationIgnored private var characterDetailVersionUpdates: [Tag.DatabaseID: [LibraryBook.ID: LibraryBook]] = [:]
     var characterDetailTranslationStates: [Tag.DatabaseID: Bool] = [:]
     var loadingCharacterDetailIDs: Set<Tag.DatabaseID> = []
     var characterDetailErrors: [Tag.DatabaseID: String] = [:]
@@ -1137,6 +1138,20 @@ final class CatalogStore: BookCardLibrary {
         characterDetailCache[tagID]
     }
 
+    /// Join any store-owned read; cancelling a page selection must not cancel other consumers.
+    func characterDetailForSwitch(tagID: Tag.DatabaseID, translatesTags: Bool) async -> CharacterDetail? {
+        guard !Task.isCancelled else { return nil }
+        if let existing = characterDetailLoadTasks[tagID] { await existing.value }
+        guard !Task.isCancelled else { return nil }
+        if let cached = characterDetailCache[tagID], characterDetailTranslationStates[tagID] == translatesTags,
+           characterDetailErrors[tagID] == nil { return cached }
+        reloadCharacterDetail(tagID: tagID, isTagTranslationEnabled: translatesTags, forceReload: true)
+        await characterDetailLoadTasks[tagID]?.value
+        guard !Task.isCancelled, characterDetailTranslationStates[tagID] == translatesTags,
+              characterDetailErrors[tagID] == nil else { return nil }
+        return characterDetailCache[tagID]
+    }
+
     func workCharacterCandidates(tagID: Tag.DatabaseID, isTagTranslationEnabled: Bool) async throws -> [WorkCharacterCandidate] {
         let service = service
         return try await Task.detached(priority: .userInitiated) {
@@ -1209,6 +1224,16 @@ final class CatalogStore: BookCardLibrary {
         characterDetailErrors[tagID]
     }
 
+    private func optimisticTopicVersions() -> [LibraryBook.ID: LibraryBook] {
+        var optimisticBooks: [LibraryBook.ID: LibraryBook] = [:]
+        for (_, mutation, optimistic) in pendingOrganizationMutations where optimistic {
+            if case let .setPrimaryVersion(member) = mutation, let group = (bookIndex[member.id] ?? member).versionGroupID {
+                for book in booksByVersionGroupID[group] ?? [] { optimisticBooks[book.id] = bookIndex[book.id] ?? book }
+            }
+        }
+        return optimisticBooks
+    }
+
     func reloadWorkDetail(
         tagID: Tag.DatabaseID,
         isTagTranslationEnabled: Bool,
@@ -1224,13 +1249,7 @@ final class CatalogStore: BookCardLibrary {
         }
 
         loadingWorkDetailIDs.insert(tagID)
-        var optimisticBooks: [LibraryBook.ID: LibraryBook] = [:]
-        for (_, mutation, optimistic) in pendingOrganizationMutations where optimistic {
-            if case let .setPrimaryVersion(member) = mutation, let group = (bookIndex[member.id] ?? member).versionGroupID {
-                for book in booksByVersionGroupID[group] ?? [] { optimisticBooks[book.id] = bookIndex[book.id] ?? book }
-            }
-        }
-        workDetailVersionUpdates[tagID] = optimisticBooks
+        workDetailVersionUpdates[tagID] = optimisticTopicVersions()
         workDetailErrors[tagID] = nil
 
         let service = service
@@ -1281,6 +1300,7 @@ final class CatalogStore: BookCardLibrary {
         }
 
         loadingCharacterDetailIDs.insert(tagID)
+        characterDetailVersionUpdates[tagID] = optimisticTopicVersions()
         characterDetailErrors[tagID] = nil
 
         let service = service
@@ -1297,8 +1317,10 @@ final class CatalogStore: BookCardLibrary {
 
             guard !Task.isCancelled else { return }
 
+            let updates = characterDetailVersionUpdates.removeValue(forKey: tagID) ?? [:]
             switch result {
-            case .success(let detail):
+            case .success(var detail):
+                if !updates.isEmpty { _ = detail?.updateVersions(updates) }
                 characterDetailCache[tagID] = detail
                 characterDetailTranslationStates[tagID] = isTagTranslationEnabled
                 characterDetailErrors[tagID] = nil
@@ -1330,6 +1352,7 @@ final class CatalogStore: BookCardLibrary {
         workDetailRevision += 1
         characterDetailLoadTasks.values.forEach { $0.cancel() }
         characterDetailLoadTasks.removeAll()
+        characterDetailVersionUpdates.removeAll()
         characterDetailCache.removeAll()
         characterDetailTranslationStates.removeAll()
         characterDetailErrors.removeAll()
@@ -1502,16 +1525,7 @@ final class CatalogStore: BookCardLibrary {
         }
         characterDetailCache = characterDetailCache.mapValues { detail in
             var updated = detail
-            if updated.character.id == profile.tagID {
-                updated.character.visualProfile = profile
-            }
-            updated.sections = updated.sections.map { section in
-                var updatedSection = section
-                if updatedSection.work?.id == profile.tagID {
-                    updatedSection.work?.visualProfile = profile
-                }
-                return updatedSection
-            }
+            updated.updateVisualProfile(profile)
             return updated
         }
         homeInsightCharts = mapHomeInsightCharts { tag in
@@ -3240,8 +3254,8 @@ final class CatalogStore: BookCardLibrary {
         }
     }
 
-    private func patchWorkTopicVersions(_ updatedBooks: [LibraryBook]) {
-        guard !workDetailCache.isEmpty || !loadingWorkDetailIDs.isEmpty else { return }
+    private func patchTopicVersions(_ updatedBooks: [LibraryBook]) {
+        guard !workDetailCache.isEmpty || !loadingWorkDetailIDs.isEmpty || !characterDetailCache.isEmpty || !loadingCharacterDetailIDs.isEmpty else { return }
         var changes: [LibraryBook.ID: LibraryBook] = [:]
         for book in updatedBooks {
             let old = bookIndex[book.id]
@@ -3264,6 +3278,12 @@ final class CatalogStore: BookCardLibrary {
                 changes[primary.id] = bookIndex[primary.id] ?? primary
             }
         }
+        for id in loadingCharacterDetailIDs {
+            characterDetailVersionUpdates[id, default: [:]].merge(changes) { _, latest in latest }
+        }
+        for (id, var detail) in characterDetailCache where detail.updateVersions(changes) {
+            characterDetailCache[id] = detail
+        }
         for id in loadingWorkDetailIDs {
             workDetailVersionUpdates[id, default: [:]].merge(changes) { _, latest in latest }
         }
@@ -3274,7 +3294,7 @@ final class CatalogStore: BookCardLibrary {
 
     private func patchOrganizationBooks(_ updatedBooks: [LibraryBook]) {
         guard !updatedBooks.isEmpty else { return }
-        patchWorkTopicVersions(updatedBooks)
+        patchTopicVersions(updatedBooks)
         var touchedCollections = Set<BookCollection.DatabaseID>()
         var touchedVersionGroups = Set<BookVersionGroup.DatabaseID>()
         let changedIDs = Set(updatedBooks.map(\.id))
@@ -4796,7 +4816,7 @@ final class CatalogStore: BookCardLibrary {
 
     private func applyBookUpdatesIncrementally(_ updatedBooks: [LibraryBook]) {
         guard !updatedBooks.isEmpty else { return }
-        patchWorkTopicVersions(updatedBooks)
+        patchTopicVersions(updatedBooks)
         let updatedByID = Dictionary(uniqueKeysWithValues: updatedBooks.map { ($0.id, $0) })
 
         let arrivalOrderChanged = updatedBooks.contains { book in

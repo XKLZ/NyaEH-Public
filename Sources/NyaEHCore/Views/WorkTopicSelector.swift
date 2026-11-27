@@ -82,7 +82,7 @@ struct WorkTopicSelector: View {
             .accessibilityLabel(localizer.string(.workCharacterManage))
             .help(localizer.string(.workCharacterManage))
         }
-        .padding(.trailing, 16)
+        .modifier(TopicSelectorTrailingInset())
         .frame(height: Self.height)
     }
 

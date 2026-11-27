@@ -254,23 +254,95 @@ enum WorkTopicSelection: Equatable {
 
 @MainActor final class WorkTopicScrollMemory {
     var offset: CGFloat = 0
+    var reflowKey: TopicShelfLayout.ReflowKey?
+    var firstSlot: WorkTopicBookSlot.ID?
+
+    func restoredOffset(in layout: TopicShelfLayout, slots: [WorkTopicBookSlot], limit: CGFloat) -> CGFloat {
+        if let reflowKey, reflowKey != layout.reflowKey, let firstSlot,
+           let index = slots.firstIndex(where: { $0.id == firstSlot }) {
+            return min(limit, CGFloat(layout.column(containing: index)) * layout.stride)
+        }
+        return min(limit, offset)
+    }
 }
 
 // A route owns this transient state until it is popped. Raw scroll offsets do not invalidate its views.
-@MainActor @Observable final class WorkTopicBrowsingState {
-    var selection: WorkTopicSelection?
-    var prefersTitle = false
-    let selector = WorkTopicScrollMemory()
+@MainActor @Observable class TopicBrowsingState {
     // nil is a new visit. Zero is an intentional return to the expanded introduction.
     @ObservationIgnored var verticalOffset: CGFloat?
-    @ObservationIgnored private var shelves: [Tag.DatabaseID: WorkTopicScrollMemory] = [:]
+    @ObservationIgnored private var shelves: [Tag.DatabaseID?: WorkTopicScrollMemory] = [:]
 
-    func shelf(for characterID: Tag.DatabaseID) -> WorkTopicScrollMemory {
-        if let existing = shelves[characterID] { return existing }
+    struct ScrollAdjustment: Equatable {
+        let id = UUID()
+        let offset: CGFloat
+    }
+    var scrollAdjustment: ScrollAdjustment?
+    func resetShelves() { shelves.removeAll() }
+
+    func shelf(for tagID: Tag.DatabaseID?) -> WorkTopicScrollMemory {
+        if let existing = shelves[tagID] { return existing }
         let result = WorkTopicScrollMemory()
-        shelves[characterID] = result
+        shelves[tagID] = result
         return result
     }
+}
+
+@MainActor @Observable final class WorkTopicBrowsingState: TopicBrowsingState {
+    var selection: WorkTopicSelection?
+    var returnCharacterID: Tag.DatabaseID?
+
+    func resolvedSelection(in detail: WorkDetail) -> WorkTopicSelection? {
+        if let returnCharacterID, detail.section(for: returnCharacterID) != nil { return .character(returnCharacterID) }
+        return WorkTopicSelection.resolved(selection, in: detail)
+    }
+    var prefersTitle = false
+    let selector = WorkTopicScrollMemory()
+}
+
+@MainActor @Observable final class CharacterTopicBrowsingState: TopicBrowsingState {
+    var unmatchedExpanded: Bool?
+    let hostID = UUID()
+    private var sectionOrder: [String] = []
+    private var sharedNameplateSizing: [String: CharacterNameplateSizing] = [:]
+
+    func nameplateSizing(for section: CharacterWorkBookSection, singlePanel: Bool) -> CharacterNameplateSizing {
+        sharedNameplateSizing[section.id] ?? CharacterNameplateSizing(count: section.bookCount, singlePanel: singlePanel)
+    }
+
+    func orderedSections(in detail: CharacterDetail) -> [CharacterWorkBookSection] {
+        Self.ordered(detail.sections, retaining: sectionOrder)
+    }
+
+    static func ordered(_ incoming: [CharacterWorkBookSection], retaining order: [String]) -> [CharacterWorkBookSection] {
+        guard !order.isEmpty else { return incoming }
+        var remaining = Dictionary(uniqueKeysWithValues: incoming.map { ($0.id, $0) })
+        let shared = order.compactMap { remaining.removeValue(forKey: $0) }.filter { $0.work != nil }
+        return shared + incoming.filter { remaining[$0.id] != nil && $0.work != nil } + incoming.filter { $0.work == nil }
+    }
+
+    func prepareHandoff(from old: CharacterDetail, to new: CharacterDetail, workID: Tag.DatabaseID,
+                        viewport: TopicPageGeometry, fields: BookCardFields) {
+        let oldSections = orderedSections(in: old)
+        let newSections = Self.ordered(new.sections, retaining: oldSections.map(\.id))
+        let travel = WorkTopicHeaderMetrics(viewportHeight: viewport.height, offset: 0).travel
+        let offset = verticalOffset ?? travel
+        // Shared nameplates keep the sizing policy of their first character during this visit.
+        // Re-evaluating that policy with the live viewport preserves natural window resizing.
+        let sharedIDs = Set(newSections.map(\.id))
+        let nextSizing = Dictionary(uniqueKeysWithValues: oldSections.filter { sharedIDs.contains($0.id) }.map {
+            ($0.id, nameplateSizing(for: $0, singlePanel: oldSections.count == 1))
+        })
+        let target = CharacterPanelAnchor.offset(current: offset, old: oldSections, new: newSections, workID: workID,
+                                                  viewport: viewport, fields: fields, unmatchedExpanded: unmatchedExpanded,
+                                                  oldSizing: sharedNameplateSizing, newSizing: nextSizing)
+        sharedNameplateSizing = nextSizing
+        sectionOrder = newSections.map(\.id)
+        resetShelves()
+        verticalOffset = target
+        scrollAdjustment = ScrollAdjustment(offset: target)
+    }
+
+    func showsUnmatched(hasWorks: Bool) -> Bool { unmatchedExpanded ?? !hasWorks }
 }
 
 @MainActor final class WorkDetailRouteScrollOffsetStore {
@@ -283,29 +355,54 @@ enum WorkTopicSelection: Equatable {
         return state
     }
 
-    private var offsets: [LibraryRoute.ID: CGFloat] = [:]
+    private var characterStates: [LibraryRoute.ID: CharacterTopicBrowsingState] = [:]
 
-    func offset(for routeID: LibraryRoute.ID) -> CGFloat? {
-        offsets[routeID]
+    func characterState(for routeID: LibraryRoute.ID) -> CharacterTopicBrowsingState {
+        if let existing = characterStates[routeID] { return existing }
+        let state = CharacterTopicBrowsingState()
+        characterStates[routeID] = state
+        return state
     }
 
-    func setOffset(_ offset: CGFloat, for routeID: LibraryRoute.ID) {
-        offsets[routeID] = offset
+    struct Layer: Identifiable {
+        let id: String
+        let index: Int
+        let route: LibraryRoute
+    }
+
+    func layers(for path: [LibraryRoute]) -> [Layer] {
+        path.enumerated().map { index, route in
+            let id: String
+            if case .characterDetail = route { id = characterState(for: route.id).hostID.uuidString }
+            else { id = route.id }
+            return Layer(id: id, index: index, route: route)
+        }
+    }
+
+    func switchingCharacter(in path: [LibraryRoute], from sourceCharacterID: Tag.DatabaseID, to characterID: Tag.DatabaseID,
+                            sourceWorkContainsCharacter: Bool?) -> [LibraryRoute] {
+        let old = LibraryRoute.characterDetail(sourceCharacterID)
+        let route = LibraryRoute.characterDetail(characterID)
+        guard path.last == old, route != old else { return path }
+        characterStates[route.id] = characterState(for: old.id)
+        if let source = path.dropLast().last, case .workDetail = source {
+            let sourceState = workState(for: source.id)
+            // If a catalog invalidation evicted the source snapshot, validate on its next mount.
+            sourceState.returnCharacterID = sourceWorkContainsCharacter == nil ? characterID : nil
+            if sourceWorkContainsCharacter == true { sourceState.selection = .character(characterID) }
+        }
+        return Array(path.dropLast()) + [route]
     }
 
     func clearAfterBaseDestinationChange() {
         workStates.removeAll()
-        offsets = WorkDetailRouteScrollCachePolicy.cacheAfterBaseDestinationChange(offsets)
+        characterStates.removeAll()
     }
 
     func pruneAfterPathChange(oldPath: [LibraryRoute], newPath: [LibraryRoute]) {
         let retained = Set(newPath.map(\.id))
         workStates = workStates.filter { retained.contains($0.key) }
-        offsets = WorkDetailRouteScrollCachePolicy.cacheAfterPathChange(
-            offsets,
-            oldPath: oldPath,
-            newPath: newPath
-        )
+        characterStates = characterStates.filter { retained.contains($0.key) }
     }
 }
 

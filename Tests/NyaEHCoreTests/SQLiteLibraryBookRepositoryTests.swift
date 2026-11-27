@@ -5604,7 +5604,6 @@ struct SQLiteLibraryBookRepositoryTests {
         let section = try #require(detail.section(for: alphaID))
         #expect(section.books.count == 7)
         #expect(section.bookCount == 6)
-        #expect(!WorkCharacterShelfLayout.usesDoubleRow(bookCount: section.bookCount))
         let slot = try #require(section.slots.first { $0.id == .versionGroup(groupID) })
         #expect(slot.book.id == primary.id)
         #expect(slot.claim?.source == .indexed)
@@ -5616,7 +5615,7 @@ struct SQLiteLibraryBookRepositoryTests {
         _ = try add("vol-6", alpha)
         detail = try read()
         #expect(detail.totalBookCount == 7)
-        #expect(WorkCharacterShelfLayout.usesDoubleRow(bookCount: try #require(detail.section(for: alphaID)).bookCount))
+        #expect(detail.section(for: alphaID)?.bookCount == 7)
 
         _ = try service.setUserHidden(true, for: primary)
         detail = try read()
@@ -5627,6 +5626,41 @@ struct SQLiteLibraryBookRepositoryTests {
         #expect(detail.section(for: betaID) == nil)
         #expect(detail.characterCount == 1)
         #expect(detail.totalBookCount == 7)
+    }
+
+    @MainActor
+    @Test("character topic folds editions per work, keeps unmatched editions and counts shared slots once")
+    func characterTopicEditionGrouping() throws {
+        let context = try makeContext()
+        func add(_ name: String, _ tags: String) throws -> LibraryBook {
+            try insertBook(context, title: name, hash: "character-slot-\(name)", filepath: "/tmp/character-slot-\(name).cbz", tags: tags)
+        }
+        let primary = try add("primary", #"["parody:other"]"#)
+        let first = try add("A", #"["parody:first","character:hero"]"#)
+        let second = try add("B", #"["parody:second","character:hero"]"#)
+        let unmatched = try add("C", #"["character:hero"]"#)
+        let service = BookLibraryService(bookRepository: context.books, metadataRepository: context.metadata,
+                                         versionGroupRepository: context.versionGroups)
+        let group = try service.createVersionGroup(with: [primary, first, second])
+        let groupID = try #require(group.databaseID)
+        _ = try context.workCharacters.rebuildIndex()
+        let id = try #require(try context.tags.fetchAllTags().first { $0.rawValue == "character:hero" }?.id)
+        func read() throws -> CharacterDetail { try #require(try context.workDetails.fetchCharacterDetail(characterTagID: id, languageCode: nil)) }
+        var detail = try read()
+        #expect(detail.workCount == 2)
+        #expect(detail.totalBookCount == 2)
+        #expect(detail.sections.last?.work == nil)
+        #expect(detail.sections.last?.slots.first?.book.id == unmatched.id)
+        for section in detail.sections where section.work != nil {
+            #expect(section.bookCount == 1)
+            #expect(section.slots.first?.id == .versionGroup(groupID))
+            #expect(section.slots.first?.book.id == primary.id)
+            #expect(section.slots.first?.claim?.source == .indexed)
+        }
+        _ = try service.setUserHidden(true, for: primary)
+        detail = try read()
+        #expect(detail.sections.first(where: { $0.work?.name == "first" })?.slots.first?.book.id == first.id)
+        #expect(detail.sections.first(where: { $0.work?.name == "second" })?.slots.first?.book.id == second.id)
     }
 
     @MainActor
@@ -5652,10 +5686,15 @@ struct SQLiteLibraryBookRepositoryTests {
         let gate = OrganizationExecutionGate()
         let store = CatalogStore(service: service, organizationBeforeExecute: { await gate.pause() })
         func slot() -> WorkTopicBookSlot? { store.workDetail(tagID: workID)?.section(for: alphaID)?.slots.first }
-        func reload() { store.reloadWorkDetail(tagID: workID, isTagTranslationEnabled: false, forceReload: true) }
+        func characterSlot() -> WorkTopicBookSlot? { store.characterDetail(tagID: alphaID)?.sections.first?.slots.first }
+        func reload() {
+            store.reloadWorkDetail(tagID: workID, isTagTranslationEnabled: false, forceReload: true)
+            store.reloadCharacterDetail(tagID: alphaID, isTagTranslationEnabled: false, forceReload: true)
+        }
         store.refresh()
         reload()
         await store.waitForWorkDetailLoad(tagID: workID)
+        await store.waitForCharacterDetailLoad(tagID: alphaID)
         #expect(slot()?.id == .book(match.id))
         store.addBook(match, toVersionGroup: group)
         await gate.waitForStarts(1)
@@ -5663,22 +5702,30 @@ struct SQLiteLibraryBookRepositoryTests {
         await store.waitForOrganizationMutations()
         #expect(slot()?.id == .versionGroup(groupID))
         #expect(slot()?.book.id == primary.id)
+        #expect(characterSlot() == slot())
 
         store.setUserHidden(true, for: primary)
         #expect(slot()?.book.id == match.id)
+        #expect(characterSlot() == slot())
         store.setUserHidden(false, for: primary)
         #expect(slot()?.book.id == primary.id)
+        #expect(characterSlot() == slot())
 
         // In both orderings the background query still sees the old primary in SQLite.
         reload()
         store.setPrimaryVersion(match)
         await gate.waitForStarts(2)
         #expect(slot()?.book.id == match.id)
+        #expect(characterSlot() == slot())
         await store.waitForWorkDetailLoad(tagID: workID)
+        await store.waitForCharacterDetailLoad(tagID: alphaID)
         #expect(slot()?.book.id == match.id)
+        #expect(characterSlot() == slot())
         reload()
         await store.waitForWorkDetailLoad(tagID: workID)
+        await store.waitForCharacterDetailLoad(tagID: alphaID)
         #expect(slot()?.book.id == match.id)
+        #expect(characterSlot() == slot())
         await gate.releaseNext()
         await store.waitForOrganizationMutations()
         #expect(slot()?.id == .versionGroup(groupID))
@@ -5694,9 +5741,11 @@ struct SQLiteLibraryBookRepositoryTests {
         store.setPrimaryVersion(primary)
         await gate.waitForStarts(3)
         #expect(slot()?.book.id == primary.id)
+        #expect(characterSlot() == slot())
         await gate.releaseNext()
         await store.waitForOrganizationMutations()
         #expect(slot()?.book.id == match.id)
+        #expect(characterSlot() == slot())
         #expect(store.loadError != nil)
 
         // The card action waits for the commit before changing its cover and operation target.
@@ -5704,15 +5753,18 @@ struct SQLiteLibraryBookRepositoryTests {
         store.setPrimaryVersion(other) { error in completed = error == nil }
         await gate.waitForStarts(4)
         #expect(slot()?.book.id == match.id)
+        #expect(characterSlot() == slot())
         await gate.releaseNext()
         await store.waitForOrganizationMutations()
         #expect(completed)
         #expect(slot()?.book.id == other.id)
+        #expect(characterSlot() == slot())
         #expect(slot()?.id == .versionGroup(groupID))
         let revision = store.workDetailRevision
         store.reloadWorkDetail(tagID: workID, isTagTranslationEnabled: false)
         #expect(store.workDetailRevision == revision)
         #expect(slot()?.book.id == other.id)
+        #expect(characterSlot() == slot())
     }
 
     @MainActor
@@ -5812,6 +5864,29 @@ struct SQLiteLibraryBookRepositoryTests {
         #expect(store.characterDetail(tagID: characterID) != nil)
         #expect(store.characterDetailRevision == firstRevision)
         #expect(store.characterDetailTranslationStates[characterID] == false)
+    }
+
+    @MainActor
+    @Test("peer selections share a current store read and retry in the requested language")
+    func topicCharacterSharedStoreRead() async throws {
+        let context = try makeContext()
+        _ = try insertBook(context, title: "Peer", hash: "character-peer", filepath: "/tmp/character-peer.cbz",
+                           tags: #"["parody:shared work","character:peer"]"#)
+        let id = try #require(try context.tags.fetchAllTags().first { $0.rawValue == "character:peer" }?.id)
+        let store = CatalogStore(service: BookLibraryService(bookRepository: context.books, metadataRepository: context.metadata,
+                                                             tagRepository: context.tags, workDetailRepository: context.workDetails))
+        let start = store.characterDetailRevision
+        store.reloadCharacterDetail(tagID: id, isTagTranslationEnabled: false)
+        let abandoned = Task { await store.characterDetailForSwitch(tagID: id, translatesTags: false) }
+        abandoned.cancel()
+        #expect(await store.characterDetailForSwitch(tagID: id, translatesTags: false)?.character.id == id)
+        #expect(await abandoned.value == nil)
+        #expect(store.characterDetailRevision == start + 1)
+        #expect(await store.characterDetailForSwitch(tagID: id, translatesTags: false)?.character.id == id)
+        #expect(store.characterDetailRevision == start + 1)
+        #expect(await store.characterDetailForSwitch(tagID: id, translatesTags: true)?.character.id == id)
+        #expect(store.characterDetailRevision == start + 2)
+        #expect(store.characterDetailTranslationStates[id] == true)
     }
 
     @MainActor
@@ -6160,6 +6235,14 @@ struct SQLiteLibraryBookRepositoryTests {
         #expect(saved.backgroundColorSource == .manual)
         #expect(try context.visualProfiles.profile(tagID: tagID)?.backgroundColorHex == "#112233FF")
 
+        // A clock adjustment (or two writes in the same millisecond) must not reuse a decoded portrait.
+        let priorRevision = saved.updatedAt + 10_000
+        try context.database.dbQueue.write { db in
+            try db.execute(sql: "UPDATE tag_visual_profiles SET updated_at = ? WHERE tag_id = ?", arguments: [priorRevision, tagID])
+        }
+        let replacement = try context.visualProfiles.upsert(saved)
+        #expect(replacement.updatedAt == priorRevision + 1)
+
         let cleared = try #require(try context.visualProfiles.clearForegroundAsset(tagID: tagID))
         #expect(cleared.foregroundAssetPath == nil)
         #expect(cleared.foregroundScale == 1)
@@ -6422,6 +6505,27 @@ struct SQLiteLibraryBookRepositoryTests {
 
         #expect(blurURL.lastPathComponent == TagVisualAssetService.heroBlurBackgroundFilename)
         #expect(FileManager.default.fileExists(atPath: blurURL.path))
+    }
+
+    @MainActor @Test("character artwork extracts only visible colors and refreshes pixels and palette together")
+    func characterArtworkPalette() async throws {
+        let url = TestRunResources.directory.appendingPathComponent("character-artwork-\(UUID()).png")
+        func request(_ revision: Int64) -> WorkTopicAvatarRequest { .init(url: url, revision: revision, pixels: 96) }
+        let size = NSSize(width: 48, height: 80)
+        try testSparseTransparentPNGData(size: size).write(to: url)
+        let first = try #require(await WorkTopicAvatarCache.characterArtwork(for: request(1)))
+        #expect(first.image.width < 48)
+        #expect(first.palette?.isValid == true)
+        try testPNGData(size: size, color: .blue).write(to: url)
+        let second = try #require(await WorkTopicAvatarCache.characterArtwork(for: request(2)))
+        #expect(second.palette?.sourceHexColors != first.palette?.sourceHexColors)
+        #expect(second.image.width > first.image.width)
+        try testPNGData(size: size, color: .clear).write(to: url)
+        let transparent = await WorkTopicAvatarCache.characterArtwork(for: request(3))
+        #expect(transparent == nil)
+        try Data("damaged picture".utf8).write(to: url)
+        let damaged = await WorkTopicAvatarCache.characterArtwork(for: request(4))
+        #expect(damaged == nil)
     }
 
     @Test("tag visual asset service rebuilds palette cache for legacy png background")

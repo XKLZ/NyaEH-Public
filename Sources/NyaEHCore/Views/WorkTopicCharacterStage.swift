@@ -7,14 +7,12 @@ extension EnvironmentValues {
 }
 
 struct WorkTopicReadableContent: ViewModifier {
-    @Environment(\.workTopicSidebarUnderlap) private var underlap
+    @Environment(\.topicPageGeometry) private var page
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 18)
-            .frame(maxWidth: 1540)
-            .frame(maxWidth: .infinity)
-            .padding(.leading, underlap)
+            .padding(.leading, page.leading)
+            .padding(.trailing, page.margin)
     }
 }
 
@@ -30,18 +28,17 @@ struct WorkTopicStageLayout {
     init(available: CGFloat, underlap: CGFloat) {
         width = max(0, available)
         let sidebar = min(max(0, underlap), width)
-        let safeWidth = width - sidebar
-        let outerMargin = 18 + max(0, (safeWidth - 1540) / 2)
-        panelX = sidebar + outerMargin
-        trailingInset = outerMargin
-        let contentWidth = max(0, safeWidth - 2 * outerMargin)
+        let page = TopicPageGeometry(width: width, sidebar: sidebar, height: 0)
+        panelX = page.leading
+        trailingInset = page.margin
+        let contentWidth = page.readableWidth
         // Keep the first single-row cover fully visible, including in compact detail columns.
         portraitWidth = min(Self.maximumPortraitWidth, contentWidth * 0.29, max(40, contentWidth - 168 - Self.cardInset))
     }
 
     var panelRight: CGFloat { panelX + portraitWidth }
     var firstCoverX: CGFloat { panelRight + Self.cardInset }
-    var usableShelfWidth: CGFloat { max(0, width - panelRight - trailingInset) }
+    var usableShelfWidth: CGFloat { max(0, width - firstCoverX - trailingInset) }
     var backArrowX: CGFloat { panelRight + (usableShelfWidth < 300 ? 12 : 18) }
 
     // A character always occupies one full double-row stage, even beside a single row of books.
