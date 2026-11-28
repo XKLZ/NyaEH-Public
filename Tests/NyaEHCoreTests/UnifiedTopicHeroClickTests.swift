@@ -58,15 +58,18 @@ struct UnifiedTopicHeroClickTests {
     }
 
     @MainActor
-    @Test("A wheel burst settles once and cancelled or out-of-band sessions cannot settle")
+    @Test("A wheel burst settles once and cancelled or out-of-band sessions cannot settle", .timeLimit(.minutes(1)))
     func scrollEndOwnership() async throws {
         let end = UnifiedTopicScrollEnd()
+        let (settlements, settled) = AsyncStream<Int>.makeStream()
+        defer { end.reset(); settled.finish() }
+        var events = settlements.makeAsyncIterator()
         var stops = 0
-        end.noteWheel(nearEndpoint: true) { stops += 1 }
-        end.noteWheel(nearEndpoint: true) { stops += 1 }
+        end.noteWheel(nearEndpoint: true) { stops += 1; settled.yield(stops) }
+        end.noteWheel(nearEndpoint: true) { stops += 1; settled.yield(stops) }
         end.noteUnconfirmedMovement()
         #expect(end.finishNativeTracking() == .none)
-        try await Task.sleep(for: .milliseconds(250))
+        try #require(await events.next() == 1)
         #expect(stops == 1)
         end.noteWheel(nearEndpoint: true) { stops += 1 }
         end.reset()

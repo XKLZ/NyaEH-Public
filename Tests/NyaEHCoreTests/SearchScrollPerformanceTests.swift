@@ -131,13 +131,17 @@ struct SearchScrollPerformanceTests {
         #expect(await probe.snapshot().isEmpty)
     }
 
-    @Test("changing the prefetch layout generation cancels the previous plan")
-    func changingPrefetchLayoutCancelsPreviousPlan() async {
+    @Test("changing the prefetch layout generation cancels the previous plan", .timeLimit(.minutes(1)))
+    func changingPrefetchLayoutCancelsPreviousPlan() async throws {
         let probe = SearchCoverPrefetchProbe()
+        let (publications, publishedRequest) = AsyncStream<CoverPrefetchRequest>.makeStream()
+        defer { publishedRequest.finish() }
+        var events = publications.makeAsyncIterator()
         let prefetcher = SearchCoverPrefetcher { request in
             try? await Task.sleep(for: .milliseconds(80))
             guard !Task.isCancelled else { return }
             await probe.append(request)
+            publishedRequest.yield(request)
         }
         let sessionID = UUID()
         let resultGeneration = UUID()
@@ -182,7 +186,8 @@ struct SearchScrollPerformanceTests {
                 isVisible: true
             )
         }
-        try? await Task.sleep(for: .milliseconds(180))
+        try #require(await events.next() != nil)
+        await prefetcher.cancel(sessionID: sessionID)
 
         let published = await probe.snapshot()
         #expect(!published.isEmpty)

@@ -537,6 +537,9 @@ private struct LibraryContentView: View {
         .editionDeckHost(page: [baseDestination.id] + detailPath.map(\.id))
         .navigationTitle((try? TestRuntime.current.get()).map { $0.name + " · " + currentNavigationTitle } ?? currentNavigationTitle)
         .onChange(of: detailPath) { oldPath, newPath in
+            #if DEBUG
+            reportQANavigation("pathChanged", path: newPath)
+            #endif
             retainTransitionBackingRoutes(from: oldPath, to: newPath)
             deferRouteMountIfNeeded(from: oldPath, to: newPath)
             pruneRouteScrollOffsets(from: oldPath, to: newPath)
@@ -961,6 +964,9 @@ private struct LibraryContentView: View {
     }
 
     private func closeTopRoute() {
+        #if DEBUG
+        reportQANavigation("closeTopRoute", path: detailPath)
+        #endif
         guard !detailPath.isEmpty else {
             return
         }
@@ -969,6 +975,15 @@ private struct LibraryContentView: View {
             updateDetailPath(LibraryNavigationPathReducer.pathAfterGoingBack(from: detailPath))
         }
     }
+
+    #if DEBUG
+    private func reportQANavigation(_ event: String, path: [LibraryRoute]) {
+        guard Bundle.main.object(forInfoDictionaryKey: "NyaEHNativeTopicProbe") != nil,
+              let runtime = try? TestRuntime.current.get(), runtime.profile == "qa" else { return }
+        NotificationCenter.default.post(name: .init("NyaEHQA.topicNavigation"), object: nil,
+                                        userInfo: ["event": event, "stack": [baseDestination.id] + path.map(\.id)])
+    }
+    #endif
 
     private func routeTransition(for route: LibraryRoute) -> AnyTransition {
         switch LibraryRoutePresentation.transitionStyle(for: route) {

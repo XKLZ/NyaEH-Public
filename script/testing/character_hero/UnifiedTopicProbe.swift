@@ -2,6 +2,21 @@ import AppKit
 import GRDB
 @testable import NyaEHCore
 
+/// The Debug core posts synchronously on the main actor. Keep the observer local to
+/// the book round trip, so the subsequent return to the category cannot affect its count.
+@MainActor
+private final class BookBackRouteTrace: NSObject {
+    private(set) var latestStack: [String] = []
+    private(set) var events: [[String: Any]] = []
+
+    @objc func observe(_ notification: Notification) {
+        guard let event = notification.userInfo?["event"] as? String,
+              let stack = notification.userInfo?["stack"] as? [String] else { return }
+        latestStack = stack
+        events.append(["event": event, "stack": stack])
+    }
+}
+
 /// Drives the development entries through the real ContentView in an isolated QA process.
 @MainActor
 final class UnifiedTopicProbe {
@@ -15,6 +30,7 @@ final class UnifiedTopicProbe {
     private var checks: [String] = []
     private var errors: [String] = []
     private var actions: [String] = []
+    private var bookBackDiagnostic: [String: Any]?
 
     init(runtime: TestRuntime, database: DatabaseQueue, catalog: CatalogStore, localizer: AppLocalizer, characterOnly: Bool, scrollSample: Bool) {
         self.runtime = runtime
@@ -116,6 +132,7 @@ final class UnifiedTopicProbe {
     private func writeReport() {
         var report: [String: Any] = ["session": runtime.session, "input": "in-process AppKit",
             "capture": "own window", "checks": checks, "actions": actions, "physicalGestures": "not tested"]
+        report["bookBackDiagnostic"] = bookBackDiagnostic
         if !errors.isEmpty {
             report["error"] = errors.joined(separator: "\n")
             if input != nil {
@@ -497,18 +514,7 @@ final class UnifiedTopicProbe {
                 return (id, f)
             }.first
         }
-        try await activate(bookID)
-        _ = try await control(localizer.string(.fetchMetadata))
-        let back = try await wait("book toolbar returns to selected character") {
-            self.input.elements(self.input.window).first {
-                self.input.isButton($0) && self.input.strings($0).contains("凛")
-                    && self.input.frame($0).midY > self.input.window.frame.maxY - 56
-            }
-        }
-        let backBox = input.frame(back)
-        input.click(at: input.window.convertPoint(fromScreen: .init(x: backBox.midX, y: backBox.midY)))
-        _ = try await control("unified.hero.portrait")
-        await pause(550)
+        try await openBookAndTraceBack(bookID)
         let restoredBook = try await rect(bookID)
         let restored = try await wait("restored formal scroller") { self.input.mainScroll }
         let (reader, avatar) = try await control("unified.hero.portrait")
@@ -518,6 +524,43 @@ final class UnifiedTopicProbe {
                 "offset \(start) -> \(restored.contentView.bounds.minY), book \(box) -> \(restoredBook)")
         try await animateToTop("unified.hero.portrait", deep: true, name: "character-deep")
         try await backToCategory(.character)
+    }
+
+    private func openBookAndTraceBack(_ bookID: String) async throws {
+        let routes = BookBackRouteTrace()
+        NotificationCenter.default.addObserver(routes, selector: #selector(BookBackRouteTrace.observe(_:)),
+                                               name: .init("NyaEHQA.topicNavigation"), object: nil)
+        defer { NotificationCenter.default.removeObserver(routes) }
+        try await activate(bookID)
+        _ = try await control(localizer.string(.fetchMetadata))
+        let back = try await wait("book toolbar returns to selected character") {
+            self.input.elements(self.input.window).first {
+                self.input.isButton($0) && self.input.strings($0).contains("凛")
+                    && self.input.frame($0).midY > self.input.window.frame.maxY - 56
+            }
+        }
+        let backBox = input.frame(back)
+        let point = CGPoint(x: backBox.midX, y: backBox.midY)
+        let before = routes.latestStack
+        let eventStart = routes.events.count
+        let target = input.strings(back)
+        let hit = (input.window.accessibilityHitTest(point) as? NSObject).map(input.strings) ?? []
+        defer {
+            let events = Array(routes.events.dropFirst(eventStart))
+            bookBackDiagnostic = [
+                "book": bookID, "clicksSent": 1, "screenPoint": NSStringFromPoint(point),
+                "target": target, "targetFrame": NSStringFromRect(backBox), "accessibilityHit": hit,
+                "stackBefore": before, "stackAfter": routes.latestStack,
+                "closeTopRouteCalls": events.filter { $0["event"] as? String == "closeTopRoute" }.count,
+                "events": events, "windowTitleAfter": input.window.title,
+                "bookBackVisibleToAX": find("detail.back") != nil,
+                "topicBackVisibleToAX": find("unified.back") != nil,
+                "portraitVisibleToAX": find("unified.hero.portrait") != nil
+            ]
+        }
+        input.click(at: input.window.convertPoint(fromScreen: point))
+        _ = try await control("unified.hero.portrait")
+        await pause(550)
     }
 
     @MainActor private final class MenuTracking {
@@ -958,6 +1001,9 @@ final class UnifiedTopicProbe {
     private func railWheel() async throws {
         try await open("work", id: HeroFixture.atlas)
         try await switchTab("character")
+        // Test event routing away from the Hero's 32-point endpoint snap zone.
+        try await wheel(-120, in: "unified.hero.identity")
+        await pause(250)
         try await activate("unified.peers")
         let peer = try await rect("unified.peer." + String(HeroFixture.b))
         let shortPoint = CGPoint(x: peer.midX, y: peer.midY)
