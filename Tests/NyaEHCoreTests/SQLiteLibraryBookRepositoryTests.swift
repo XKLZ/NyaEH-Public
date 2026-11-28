@@ -5609,11 +5609,14 @@ struct SQLiteLibraryBookRepositoryTests {
         #expect(slot.claim?.source == .indexed)
         #expect(detail.section(for: betaID)?.slots == [slot])
         #expect(Set(detail.unclassifiedBooks.map(\.id)) == Set(pending.map(\.id)))
+        #expect(detail.overviewSlots.count == 6)
+        #expect(detail.overviewSlots.first { $0.id == .versionGroup(groupID) }?.book.id == primary.id)
         #expect(detail.characterCount == 2)
         #expect(detail.totalBookCount == 6)
 
         _ = try add("vol-6", alpha)
         detail = try read()
+        #expect(detail.overviewSlots.count == 7)
         #expect(detail.totalBookCount == 7)
         #expect(detail.section(for: alphaID)?.bookCount == 7)
 

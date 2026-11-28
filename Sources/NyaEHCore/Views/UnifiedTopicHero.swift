@@ -1,0 +1,578 @@
+import SwiftUI
+
+/// The surrounding scroll view owns the expansion distance. Subpage changes only replace
+/// artwork and information inside this surface, keeping the work identity and navigation mounted.
+struct UnifiedTopicHero: View {
+    let work: WorkDetail?
+    let character: CharacterDetail?
+    let artwork: CharacterTopicArtwork?
+    let isCharacter: Bool
+    let expansion: CGFloat
+    let localizer: AppLocalizer
+    let assetURL: (String) -> URL?
+    let onPage: (Bool) -> Void
+    let onPeer: (TagDisplaySummary) -> Void
+    let onToggleExpansion: () -> Void
+    let onUnclassified: () -> Void
+    let onManage: () -> Void
+    let onSearch: () -> Void
+    let onImport: (TagVisualDropImportKind, Data, TagVisualAssetTarget) -> Void
+    let onDropError: (String) -> Void
+    var choosingWork = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var open = Set<Controls>()
+    @State private var pendingClose: [Controls: Task<Void, Never>] = [:]
+    @State private var prefersTitle = false
+    @State private var logo: NSImage?
+
+    private enum Controls: Hashable { case navigation, peers }
+    private var animation: Animation { .easeInOut(duration: reduceMotion ? 0.12 : 0.26) }
+    private var exchange: AnyTransition {
+        reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity)
+    }
+    private var members: [TagDisplaySummary] { work?.characters ?? [] }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let frames = HeroFrames(size: proxy.size, progress: expansion, character: isCharacter)
+            let current = character?.character
+            let peers = isCharacter ? members.filter { $0.id != current?.id } : []
+            let rail = HeroPeerFrames(hero: frames, count: peers.count, open: open.contains(.peers))
+            let navWidth = UnifiedSubpageNavigation.expandedWidth(for: localizer)
+            let navRect = CGRect(x: frames.navX, y: frames.navY - 19,
+                                 width: open.contains(.navigation) ? navWidth : 38, height: 38)
+            let navObscured = open.contains(.peers) && (frames.p == 0 || rail.visible.intersects(navRect))
+            let conflict = frames.p == 0 || rail.expanded.intersects(
+                CGRect(x: frames.navX, y: frames.navY - 19, width: navWidth, height: 38))
+            ZStack(alignment: .topLeading) {
+                surface(frames)
+                identity(frames)
+                if frames.p < 1 {
+                    counts(compact: true)
+                        .opacity(frames.compactInfo)
+                        .heroFrame(frames.compactCounts)
+                        .accessibilityHidden(frames.compactInfo < 0.5)
+                }
+                if frames.expandedInfo > 0 { introduction(frames) }
+                // Clip sliding foreground controls at the window edge. The glass surface
+                // below keeps its ambient shadow outside the rounded card on all sides.
+                ZStack(alignment: .topLeading) {
+                    if !isCharacter, frames.p == 0 { actions(frames).transition(exchange) }
+                    if isCharacter, let current {
+                        if !peers.isEmpty || frames.compactInfo > 0 {
+                            avatarBackplate
+                                .heroFrame(rail.backplate)
+                                .opacity(peers.isEmpty ? frames.compactInfo : 1)
+                                .zIndex(1)
+                                .transition(exchange)
+                        }
+                        currentPortrait(current, frames: frames)
+                            .zIndex(frames.compactInfo > 0 ? (open.contains(.peers) ? 2 : 4) : 0)
+                            .transition(exchange)
+                        if !peers.isEmpty {
+                            peerSelector(peers, frames: frames, rail: rail, conflict: conflict)
+                                .zIndex(3)
+                                .transition(exchange)
+                        }
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                .clipped()
+                .animation(animation, value: frames.p == 0)
+                navigation(frames, conflict: conflict, visible: !navObscured).zIndex(2)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .animation(animation, value: isCharacter)
+            .onChange(of: conflict) { _, value in
+                if value && open.count > 1 { close(.navigation) }
+            }
+        }
+        .task(id: work?.work.foregroundIdentity) {
+            prefersTitle = false
+            logo = nil
+            guard let path = work?.work.visualProfile?.foregroundAssetPath, let url = assetURL(path) else { return }
+            let image = await TagVisualImageCache.shared.image(for: url)
+            guard !Task.isCancelled else { return }
+            logo = image
+        }
+        .onChange(of: isCharacter) { closeControls() }
+        .onChange(of: work?.work.id) { closeControls() }
+        .onDisappear { closeControls() }
+    }
+
+    private var glassCardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+    }
+
+    private func surface(_ frames: HeroFrames) -> some View {
+        ZStack {
+            Color.clear
+            if let work {
+                WorkHeroBackground(work: work.work, assetURL: assetURL)
+                    .opacity(isCharacter ? 0 : frames.p)
+            }
+        }
+        .clipShape(glassCardShape)
+        .glassEffect(.regular, in: glassCardShape)
+        .contentShape(glassCardShape)
+        .onTapGesture(perform: onToggleExpansion)
+        .overlay {
+            if let work, !isCharacter, frames.p > 0.35 {
+                WorkHeroDropCaptureOverlay(detail: work, localizer: localizer, onImportTagImage: onImport, onDropError: onDropError)
+            }
+        }
+        .heroFrame(frames.surface)
+    }
+
+    private func identity(_ frames: HeroFrames) -> some View {
+        let name = work?.work.displayText ?? localizer.string(choosingWork ? .unifiedTopicWorkPicker : .characterDetailUntaggedWork)
+        let actionHint = localizer.string(frames.p < 0.5 ? .workTopicExpandIntroduction : .characterTopicCollapsed)
+        return Button(action: onToggleExpansion) {
+            Group {
+                if let logo, !prefersTitle {
+                    Image(nsImage: logo).resizable().aspectRatio(contentMode: .fit)
+                        .scaleEffect(work?.work.visualProfile?.foregroundScale ?? 1)
+                        .offset(x: (work?.work.visualProfile?.foregroundOffsetX ?? 0) * frames.logo.width,
+                                y: (work?.work.visualProfile?.foregroundOffsetY ?? 0) * frames.logo.height)
+                } else {
+                    Text(name).font(.system(size: frames.titleSize, weight: .bold))
+                        .lineLimit(2).minimumScaleFactor(0.72)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .clipped().contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { if logo != nil { Button(localizer.string(.workTopicSwitchTitle)) { prefersTitle.toggle() } } }
+        .help(name + " · " + actionHint)
+        .accessibilityLabel(name)
+        .accessibilityHint(actionHint)
+        .accessibilityIdentifier("unified.hero.identity")
+        .heroFrame(frames.logo)
+    }
+
+    private func counts(compact: Bool) -> some View {
+        // With no work selected, the compact card describes the character itself.
+        let readsCharacter = (isCharacter && !compact) || work == nil
+        let first = readsCharacter ? localizer.characterDetailWorkCount(character?.workCount ?? 0)
+            : localizer.workDetailCharacterCount(work?.characterCount ?? 0)
+        let books = readsCharacter ? localizer.unifiedLibraryBookCount(character?.totalBookCount ?? 0)
+            : localizer.workDetailBookCount(work?.overviewSlots.count ?? 0)
+        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 14))
+        return layout {
+            Label(first, systemImage: readsCharacter ? "rectangle.stack" : "person.2")
+            Label(books, systemImage: "books.vertical")
+        }
+        .font(.caption.weight(.semibold))
+        .lineLimit(1)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func introduction(_ frames: HeroFrames) -> some View {
+        let tag = isCharacter ? character?.character : work?.work
+        let intro = tag?.translationIntro?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: frames.size.height < 280 ? 5 : 9) {
+                if isCharacter, let tag {
+                    Text(tag.displayText).font(.system(size: frames.size.height < 250 ? 27 : 30, weight: .bold))
+                        .lineLimit(2).minimumScaleFactor(0.8).layoutPriority(1)
+                        .accessibilityIdentifier("unified.hero.characterName")
+                        .help(tag.displayText)
+                    if tag.name != tag.displayText, frames.size.height >= 255 { Text(tag.name).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                counts(compact: false)
+                Text(intro.isEmpty ? localizer.string(isCharacter ? .characterDetailNoIntro : .workDetailNoIntro) : intro)
+                    .font(.body).lineLimit(4).foregroundStyle(.secondary).help(intro)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .clipped().heroFrame(frames.info)
+            .id(tag?.id).transition(.opacity)
+            TopicHeroSearchButton(presentation: WorkTopicHeaderMetrics(viewportHeight: frames.size.height, offset: 0),
+                                 label: localizer.string(.unifiedTopicSearch), systemImage: "arrow.up.right",
+                                 placesIconAfterLabel: true, action: onSearch)
+                .help(localizer.string(isCharacter ? .characterDetailSearchCharacter : .workDetailSearchWork))
+                .accessibilityIdentifier("unified.search")
+                .heroFrame(frames.search)
+        }
+        .frame(width: frames.size.width, height: frames.size.height)
+        .opacity(frames.expandedInfo)
+        .allowsHitTesting(frames.expandedInfo > 0.6)
+        .accessibilityHidden(frames.expandedInfo < 0.6)
+        .animation(animation, value: tag?.id)
+    }
+
+    private func currentPortrait(_ current: TagDisplaySummary, frames: HeroFrames) -> some View {
+        let rect = frames.portrait
+        let shape = RoundedRectangle(cornerRadius: (1 - frames.p) * rect.height / 2, style: .continuous)
+        return ZStack {
+            if frames.p < 1 / 3.0 {
+                Circle().fill(Color(nsColor: .controlBackgroundColor))
+                    .frame(width: frames.diameter, height: frames.diameter)
+                    .opacity(max(0, 1 - 3 * frames.p))
+            }
+            Button(action: onToggleExpansion) {
+                ZStack(alignment: .top) {
+                    if let image = artwork?.image {
+                        let ratio = CGFloat(image.width) / CGFloat(image.height)
+                        let head = CharacterPortraitFraming.headAndShouldersImageSize(in: rect.size, aspect: ratio)
+                        let fit = min(rect.height, rect.width / ratio)
+                        let h = head.height + (fit - head.height) * frames.p
+                        Image(decorative: image, scale: 1).resizable()
+                            .frame(width: h * ratio, height: h)
+                            .offset(y: max(0, rect.height - h) * frames.p)
+                    } else {
+                        ZStack {
+                            Text(String(current.displayText.prefix(1))).font(.title.bold())
+                                .opacity(max(0, 1 - 3 * frames.p))
+                            Label(localizer.string(.characterTopicDropPortrait), systemImage: "person.crop.rectangle.badge.plus")
+                                .font(.callout).foregroundStyle(.secondary).opacity(frames.expandedInfo)
+                        }.frame(width: rect.width, height: rect.height)
+                    }
+                }
+                .frame(width: rect.width, height: rect.height, alignment: .top)
+                .clipShape(shape).contentShape(shape)
+                .id(current.id).transition(.opacity)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(current.displayText)
+            .accessibilityValue(localizer.string(frames.p == 0 ? .characterTopicCollapsed : .characterTopicExpanded))
+            .accessibilityIdentifier("unified.hero.portrait")
+            .help(current.displayText)
+            .overlay {
+                shape.strokeBorder(.primary.opacity(0.35 * frames.compactInfo), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+            .overlay {
+                if frames.p > 0.35 {
+                    Color.clear.tagVisualImageDropTarget(kind: .foreground, localizer: localizer,
+                        hasExistingAsset: { current.visualProfile?.foregroundAssetPath != nil },
+                        onImport: { onImport(.foreground, $0, current.assetTarget) }, onError: onDropError)
+                }
+            }
+        }
+        .heroFrame(rect)
+        .overlay(alignment: .topLeading) {
+            if frames.compactInfo > 0 {
+                PeerName(text: current.displayText, active: open.contains(.peers))
+                    .frame(width: frames.diameter + 12).position(x: rect.midX, y: rect.maxY + 9)
+                    .opacity(frames.compactInfo).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .animation(animation, value: current.id)
+    }
+
+    private var avatarBackplate: some View {
+        glassCardShape
+            .fill(Color(nsColor: .windowBackgroundColor).opacity(reduceTransparency ? 1 : 0.90))
+            .overlay { glassCardShape.strokeBorder(.separator, lineWidth: 1) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private func actions(_ frames: HeroFrames) -> some View {
+        HStack(spacing: 8) {
+            icon(localizer.string(.workTopicUnclassified), "tray", id: "unified.unclassified", action: onUnclassified)
+            icon(localizer.string(.workCharacterManage), "person.2.badge.gearshape", id: "unified.manage", action: onManage)
+        }
+        .frame(width: 90, height: 44, alignment: .trailing)
+        .position(x: frames.size.width - 46, y: frames.size.height / 2)
+    }
+
+    private func navigation(_ frames: HeroFrames, conflict: Bool, visible: Bool) -> some View {
+        UnifiedSubpageNavigation(isCharacter: isCharacter, hasWork: work != nil,
+                                 hasPeers: !members.isEmpty, open: open.contains(.navigation),
+                                 visible: visible, localizer: localizer, onOpen: { activate(.navigation, conflict: conflict) },
+                                 onExit: { scheduleClose(.navigation) },
+                                 onClose: { close(.navigation) }, onPage: onPage)
+            .frame(width: max(1, frames.size.width - frames.navX), alignment: .leading)
+            .position(x: (frames.size.width + frames.navX) / 2, y: frames.navY)
+    }
+
+    private func icon(_ title: String, _ symbol: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).frame(width: 38, height: 38).contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .glassEffect(.clear.interactive(), in: .circle)
+        .accessibilityLabel(title).accessibilityIdentifier(id).help(title)
+    }
+
+    private func peerSelector(_ peers: [TagDisplaySummary], frames: HeroFrames,
+                              rail: HeroPeerFrames, conflict: Bool) -> some View {
+        UnifiedPeerAvatars(peers: peers, open: open.contains(.peers), rail: rail,
+                          localizer: localizer, assetURL: assetURL,
+                          onOpen: { activate(.peers, conflict: conflict) },
+                          onClose: { close(.peers) }, onSelect: onPeer)
+            .background(alignment: .trailing) {
+                if !(conflict && open.contains(.navigation)) {
+                    let extra = frames.p < 0.05 ? max(0, frames.portrait.maxX - rail.visible.maxX) : 0
+                    CharacterPeerHoverArea { inside in
+                        if inside { activate(.peers, conflict: conflict) } else { scheduleClose(.peers) }
+                    } onOutsideClick: { scheduleClose(.peers) } onResignKey: { close(.peers) }
+                        .frame(width: rail.visible.width + extra, height: rail.visible.height)
+                        .offset(x: extra)
+                }
+            }
+            .heroFrame(rail.expanded)
+    }
+
+    private func activate(_ control: Controls, conflict: Bool) {
+        pendingClose.removeValue(forKey: control)?.cancel()
+        guard !open.contains(control) else { return }
+        let other: Controls = control == .peers ? .navigation : .peers
+        if conflict { close(other) }
+        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.31, bounce: 0.10)) {
+            _ = open.insert(control)
+        }
+    }
+
+    private func scheduleClose(_ control: Controls) {
+        guard open.contains(control), pendingClose[control] == nil else { return }
+        pendingClose[control] = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            close(control)
+        }
+    }
+
+    private func close(_ control: Controls) {
+        pendingClose.removeValue(forKey: control)?.cancel()
+        guard open.contains(control) else { return }
+        withAnimation(animation) { _ = open.remove(control) }
+    }
+
+    private func closeControls() {
+        close(.peers)
+        close(.navigation)
+    }
+
+}
+
+private struct HeroFrames {
+    let size: CGSize
+    let p: CGFloat
+    let surface, logo, compactCounts, info, search, portrait: CGRect
+    let titleSize, compactInfo, expandedInfo, navX, navY, diameter, peerRight, peerWidth, peerY: CGFloat
+
+    init(size: CGSize, progress: CGFloat, character: Bool) {
+        self.size = size
+        let t = min(1, max(0, progress))
+        p = t
+        let w = size.width, h = size.height
+        let compactWidth = max(1, min(320, w * 0.44, w - 152))
+        let inset = min(22, max(10, w * 0.027))
+        let textWidth = max(1, w * 0.55 - 2 * inset)
+        let countWidth = min(93, compactWidth * 0.38)
+        let titleWidth = max(1, compactWidth - countWidth - 2 * inset)
+        func blend(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * t }
+        surface = .init(x: 0, y: 0, width: blend(compactWidth, w), height: h)
+        titleSize = blend(17, character ? 19 : 32)
+        // Move the logo below the navigation track before widening it. At every
+        // intermediate frame these controls are separated horizontally or vertically.
+        let lowerLogo = min(1, t / 0.38)
+        let widenLogo = max(0, (t - 0.38) / 0.62)
+        let targetWidth = character ? min(150, textWidth) : textWidth
+        let lowWindow = min(1, max(0, (h - 225) / 55))
+        let logoTop = 57 + lowWindow * 6
+        logo = .init(x: inset, y: 7 + (logoTop - 7) * lowerLogo,
+                     width: titleWidth + (targetWidth - titleWidth) * widenLogo,
+                     height: blend(62, character ? 21 + lowWindow * 15 : min(63, h * 0.22)))
+        compactCounts = .init(x: titleWidth + inset + 6, y: 6, width: countWidth, height: 64)
+        compactInfo = max(0, 1 - t * 4.5)
+        expandedInfo = max(0, min(1, (t - 0.45) / 0.44))
+        navX = blend(compactWidth + 8, inset)
+        navY = blend(38, 31)
+        let infoY = logo.maxY + 8
+        info = .init(x: inset, y: infoY, width: textWidth, height: max(1, h - 59 - infoY))
+        search = .init(x: inset, y: max(0, h - 53), width: min(155, textWidth), height: 36)
+        diameter = min(52, max(30, w * 0.13))
+        let compactRect = CGRect(x: w - diameter - 17, y: 4, width: diameter, height: diameter)
+        let artWidth = max(1, w * 0.43 - inset)
+        portrait = .init(x: blend(compactRect.minX, w - artWidth - inset),
+                         y: blend(compactRect.minY, 8), width: blend(diameter, artWidth),
+                         height: blend(diameter, max(1, h - 16)))
+        peerRight = blend(compactRect.minX + diameter * 0.32, w - inset - 7)
+        let peerDiameter = min(43, diameter * 0.85)
+        peerY = blend(compactRect.midY - peerDiameter / 2,
+                      h - 12 - peerDiameter - CharacterPeerRailLayout.labelHeight)
+        peerWidth = max(1, peerRight - blend(compactWidth + 8, w - artWidth - inset))
+    }
+}
+
+private extension View {
+    func heroFrame(_ rect: CGRect) -> some View {
+        frame(width: rect.width, height: rect.height)
+            .position(x: rect.midX, y: rect.midY)
+    }
+}
+
+
+private struct HeroPeerFrames {
+    let layout: CharacterPeerRailLayout
+    let visible: CGRect
+    let expanded: CGRect
+    let backplate: CGRect
+    let rowWidth: CGFloat
+    let overflows: Bool
+
+    init(hero: HeroFrames, count: Int, open: Bool) {
+        layout = .init(diameter: min(43, hero.diameter * 0.85))
+        rowWidth = layout.rowWidth(count: count)
+        // In the compact stack the front character covers the first peer's edge.
+        // In the portrait column the right anchor is identical in both states.
+        let compactGap = open ? (hero.diameter * 0.32 + 3) * (1 - hero.p) : 0
+        let right = hero.peerRight - compactGap
+        let available = max(1, hero.peerWidth - compactGap)
+        let viewport = min(rowWidth, available)
+        let stack = min(viewport, layout.stackWidth(count: count) + 2 * layout.tileInset)
+        let width = open ? viewport : stack
+        let height = layout.diameter + CharacterPeerRailLayout.labelHeight
+        expanded = CGRect(x: right - viewport, y: hero.peerY, width: viewport, height: height)
+        visible = CGRect(x: right - width, y: hero.peerY, width: width, height: height)
+        overflows = rowWidth > viewport + 1
+
+        // The focused portrait leaves the backplate as it grows into the Hero.
+        // The right edge follows the Hero only. Opening the list moves its left edge.
+        let t = hero.p
+        let trailing = (hero.size.width - 1) * (1 - t) + (hero.peerRight + 8) * t
+        let leading = count > 0 ? max(1, visible.minX - 8) : trailing - hero.diameter - 30
+        let top = max(1, hero.peerY - 7)
+        let labelHeight = CharacterPeerRailLayout.labelHeight
+        let compactHeight = hero.diameter + labelHeight + 4
+        let peerHeight = layout.diameter + (open ? labelHeight : 0) + 12
+        backplate = CGRect(x: leading, y: top, width: max(1, trailing - leading),
+                         height: min(hero.size.height - top - 1, compactHeight * (1 - t) + peerHeight * t))
+    }
+}
+
+private struct UnifiedPeerAvatars: View {
+    let peers: [TagDisplaySummary]
+    let open: Bool
+    let rail: HeroPeerFrames
+    let localizer: AppLocalizer
+    let assetURL: (String) -> URL?
+    let onOpen: () -> Void
+    let onClose: () -> Void
+    let onSelect: (TagDisplaySummary) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focused: Tag.DatabaseID?
+    @State private var hovered: Tag.DatabaseID?
+    @State private var scroll = ScrollPosition(edge: .trailing)
+    @State private var distanceFromTrailing: CGFloat = 0
+    @State private var focusAfterOpening = false
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            ScrollView(.horizontal) {
+                tiles
+                    .background {
+                        if open && rail.overflows { WorkTopicWheelBridge(onWheel: {}) }
+                    }
+            }
+            .defaultScrollAnchor(.trailing)
+            .scrollPosition($scroll)
+            .scrollIndicators(.hidden)
+            .scrollDisabled(!open || !rail.overflows)
+            .allowsHitTesting(open)
+            .onScrollGeometryChange(for: CGFloat.self) { metrics in
+                max(0, metrics.contentSize.width + metrics.contentInsets.trailing
+                    - metrics.containerSize.width - metrics.contentOffset.x)
+            } action: { _, offset in
+                distanceFromTrailing = offset
+            }
+            .mask(alignment: .trailing) { Rectangle().frame(width: rail.visible.width) }
+            if !open {
+                Button {
+                    focusAfterOpening = true
+                    onOpen()
+                } label: { Color.clear.contentShape(.rect) }
+                    .frame(width: rail.visible.width, height: rail.layout.diameter, alignment: .top)
+                    .offset(y: -CharacterPeerRailLayout.labelHeight / 2)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(localizer.string(.characterTopicPeers))
+                    .accessibilityIdentifier("unified.peers")
+                    .help(localizer.string(.characterTopicPeers))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("unified.peers.rail")
+        .onChange(of: open) { _, value in
+            if value && focusAfterOpening && focused == nil { focused = peers.first?.id }
+            focusAfterOpening = false
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            guard !peers.isEmpty else { return .ignored }
+            if !open { onOpen() }
+            let step = press.key == .leftArrow ? 1 : -1
+            let index = focused.flatMap { id in peers.firstIndex { $0.id == id } }
+            let next = min(peers.count - 1, max(0, index.map { $0 + step } ?? 0))
+            let start = rail.rowWidth - rail.layout.tileWidth - CGFloat(next) * rail.layout.stride
+            let left = rail.rowWidth - distanceFromTrailing - rail.expanded.width
+            if start < left { scroll.scrollTo(x: start) }
+            else if start + rail.layout.tileWidth > left + rail.expanded.width {
+                scroll.scrollTo(x: start + rail.layout.tileWidth - rail.expanded.width)
+            }
+            focused = peers[next].id
+            return .handled
+        }
+        .onKeyPress(.escape) { onClose(); return .handled }
+    }
+
+    private var tiles: some View {
+        let layout = rail.layout
+        let slots = layout.mountedSlots(count: peers.count, offset: distanceFromTrailing,
+                                        viewport: rail.expanded.width)
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: rail.rowWidth, height: rail.expanded.height)
+                .accessibilityHidden(true).allowsHitTesting(false)
+            ForEach(Array(peers[slots.range].enumerated()), id: \.element.id) { offset, tag in
+                let index = slots.range.lowerBound + offset
+                let slot = index - slots.preview
+                let inStack = (0..<CharacterPeerRailLayout.previewLimit).contains(slot)
+                let spreadX = rail.rowWidth - layout.tileWidth - CGFloat(index) * layout.stride
+                let stackX = rail.rowWidth - min(distanceFromTrailing, max(0, rail.rowWidth - rail.expanded.width))
+                    - layout.tileWidth - layout.stackOffset(slot)
+                VStack(spacing: 3) {
+                    ZStack {
+                        PeerPortrait(character: tag, diameter: layout.diameter, selected: false,
+                                     loadImage: open || inStack, assetURL: assetURL, usesGlass: false)
+                        if open {
+                            Button { onSelect(tag) } label: { Color.clear.contentShape(.circle) }
+                                .buttonStyle(.plain)
+                                .focused($focused, equals: tag.id)
+                                .onKeyPress(.return) { onSelect(tag); return .handled }
+                                .accessibilityLabel(tag.displayText)
+                                .accessibilityIdentifier("unified.peer.\(tag.id)")
+                                .help(tag.displayText)
+                                .transition(.identity)
+                        }
+                    }
+                    .frame(width: layout.diameter, height: layout.diameter)
+                    if open {
+                        PeerName(text: tag.displayText, active: hovered == tag.id || focused == tag.id)
+                            .contentShape(.rect)
+                            .onTapGesture { onSelect(tag) }
+                            .accessibilityHidden(true)
+                            .accessibilityIdentifier("unified.peer.name.\(tag.id)")
+                    }
+                }
+                .frame(width: layout.tileWidth, height: rail.expanded.height, alignment: .top)
+                .opacity(open || inStack ? 1 : 0)
+                .accessibilityHidden(!open)
+                .animation(reduceMotion ? .easeOut(duration: 0.12) : nil, value: reduceMotion && open)
+                .offset(x: open ? spreadX : stackX)
+                .zIndex(Double(-index))
+                .onHover { inside in
+                    if inside { hovered = tag.id }
+                    else if hovered == tag.id { hovered = nil }
+                }
+            }
+        }
+    }
+}

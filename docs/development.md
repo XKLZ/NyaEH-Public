@@ -33,7 +33,9 @@ Codex Run button 当前指向：
 
 ### 角色 Hero 原生窗口验收
 
-运行 `./script/verify.sh character-hero light` 和 `./script/verify.sh character-hero dark-reduced`，分别验证亮色与启用减少动态效果的暗色场景。每次启动一个全新身份的 QA 宿主，现场生成合成立绘、书封和书库。结果及本窗口截图、动画帧保存到 `.nyaeh-verification/reports/character-hero-<会话 ID>/`。录制三段窗口交互，包括页首缓慢展开并反向、半展开时打开角色名单并切换，以及在第二个作品就地展开再收回。常规全量构建、单测和启动检查另行运行。
+运行 `./script/verify.sh unified-topic light` 和 `./script/verify.sh unified-topic dark-reduced` 检查正式分类路由和调试入口。驱动在隔离书库内操作布局、分页、书籍返回、补标签和搜索，并在同一窗口采集头像列、页脚及点击回顶的过渡画面。结果存于 `.nyaeh-verification/reports/unified-topic-<会话 ID>/`。只检查角色专题可使用 `./script/verify.sh character-hero light` 或 `./script/verify.sh character-hero dark-reduced`。常规构建、单测和启动检查另行运行 `./script/verify.sh`。
+
+只检查专题滚动时可运行 `./script/verify.sh topic-scroll light`。它在同一角色书架记录 Hero 两端的停靠位置，并在预热后采集五段纵向滚动的窗口更新帧间隔和主线程 CPU 时间。对照旧实现时可用 `--reference-products <旧版 SwiftPM Debug 产品目录>`。截图与数据保存在 `.nyaeh-verification/reports/topic-scroll-<会话 ID>/`。
 
 驱动位于 `script/testing/character_hero/`。它通过当前窗口的 AppKit 对象操作控件，帧采集限定当前进程自己的窗口。普通与专题 QA 在启动前检查验收源码和宿主导入符号。鼠标跨应用移动、实体设备手势由人工验证。
 

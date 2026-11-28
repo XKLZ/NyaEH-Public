@@ -1,0 +1,403 @@
+import SwiftUI
+
+enum UnifiedTopicEntry: Hashable {
+    case work(Tag.DatabaseID)
+    case character(Tag.DatabaseID)
+}
+
+/// One visit lives as long as its navigation entry, including while a book covers the page.
+@MainActor @Observable final class UnifiedTopicVisit {
+    let entry: UnifiedTopicEntry
+    var layout = UnifiedTopicResultLayout.card
+    var location: UnifiedTopicLocation?
+    var retainedWork: WorkDetail?
+    var retainedCharacter: CharacterDetail?
+    var artwork: CharacterTopicArtwork?
+    var preparedArt: WorkTopicAvatarRequest?
+    var selectedByWork: [Tag.DatabaseID: Tag.DatabaseID] = [:]
+    var pageByLocation: [UnifiedTopicLocation: Int] = [:]
+    var pageSize = PageSizeOption.defaultValue
+    var expansion: CGFloat = 0
+    let reading = UnifiedTopicReadingMemory()
+
+    init(entry: UnifiedTopicEntry) { self.entry = entry }
+
+    func displayTitle(in catalog: CatalogStore) -> String? {
+        switch location {
+        case .overview(let id): return (catalog.workDetail(tagID: id) ?? retainedWork)?.work.displayText
+        case .character(let id, _): return (catalog.characterDetail(tagID: id) ?? retainedCharacter)?.character.displayText
+        case nil: return nil
+        }
+    }
+}
+
+enum UnifiedWorkScope: Hashable {
+    case choose, unmatched, work(Tag.DatabaseID)
+
+    var workID: Tag.DatabaseID? {
+        if case let .work(id) = self { return id }
+        return nil
+    }
+
+    static func initial(for sections: [CharacterWorkBookSection]) -> Self {
+        let works = sections.compactMap(\.work)
+        if works.count == 1 { return .work(works[0].id) }
+        return works.isEmpty ? .unmatched : .choose
+    }
+}
+
+enum UnifiedTopicLocation: Hashable {
+    case overview(Tag.DatabaseID)
+    case character(Tag.DatabaseID, UnifiedWorkScope)
+
+    var scope: UnifiedWorkScope {
+        switch self {
+        case .overview(let id): .work(id)
+        case .character(_, let scope): scope
+        }
+    }
+
+    func slots(work: WorkDetail?, character: CharacterDetail?) -> [WorkTopicBookSlot]? {
+        switch self {
+        case .overview: return work?.overviewSlots
+        case .character(_, .choose): return []
+        case .character(_, let scope):
+            return character.map { detail in
+                detail.sections.first { $0.work?.id == scope.workID }?.slots ?? []
+            }
+        }
+    }
+
+    var characterID: Tag.DatabaseID? {
+        if case let .character(id, _) = self { return id }
+        return nil
+    }
+}
+
+private struct UnifiedTopicRequest: Equatable {
+    let id = UUID()
+    let entry: UnifiedTopicEntry
+    let scope: UnifiedWorkScope?
+}
+
+struct UnifiedTopicPage: View {
+    @Bindable var visit: UnifiedTopicVisit
+    let store: TagDiscoveryStore
+    let translatesTags: Bool
+    let titleMode: BookTitleDisplayMode
+    let localizer: AppLocalizer
+    let isActive: Bool
+    var onBack: (() -> Void)?
+    let onBook: (LibraryBook) -> Void
+    let onSearch: (TagDisplaySummary) -> Void
+
+    @Environment(\.displayScale) private var scale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pending: UnifiedTopicRequest?
+    @State private var failure: UnifiedTopicRequest?
+    @State private var footerHeight: CGFloat = 78
+    @State private var resultsOpacity = 1.0
+    @State private var toggleID = 0
+    @State private var sheet: WorkSheet?
+
+    private enum WorkSheet: String, Identifiable {
+        case unclassified, management
+        var id: Self { self }
+    }
+
+    private var work: WorkDetail? {
+        guard let id = visit.location?.scope.workID else { return nil }
+        return store.catalog.workDetail(tagID: id) ?? visit.retainedWork
+    }
+
+    private var character: CharacterDetail? {
+        guard let id = visit.location?.characterID else { return nil }
+        return store.catalog.characterDetail(tagID: id) ?? visit.retainedCharacter
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let onBack {
+                HStack {
+                    Button(action: onBack) { Label(localizer.string(.developmentTools), systemImage: "chevron.left") }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("unified.back")
+                    Spacer()
+                }
+                .padding(.horizontal, 20).frame(height: 34)
+            }
+            if let failure, visit.location != nil { retry(failure) }
+            if let location = visit.location {
+                topic(location)
+                    .overlay(alignment: .bottom) {
+                        if location.scope != .choose {
+                            footer(location)
+                        }
+                    }
+            } else if let failure {
+                ContentUnavailableView {
+                    Label(localizer.string(.workDetailUnavailable), systemImage: "exclamationmark.triangle")
+                } actions: { retry(failure) }
+            } else {
+                UnifiedTopicTransitionShell(visit: visit, catalog: store.catalog, localizer: localizer)
+            }
+        }
+        .task(id: isActive) {
+            guard isActive else { pending = nil; return }
+            if visit.location == nil, pending == nil { request(visit.entry) }
+            else { refreshCaches(); resolveCurrentScope() }
+        }
+        .task(id: pending) {
+            if let next = pending { await prepare(next) }
+        }
+        .task(id: visit.location) {
+            guard resultsOpacity < 1 else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: reduceMotion ? 0.12 : 0.22)) { resultsOpacity = 1 }
+        }
+        .onChange(of: store.catalog.workDetailRevision) { _, _ in refreshCaches() }
+        .onChange(of: store.catalog.characterDetailRevision) { _, _ in refreshCaches() }
+        .onChange(of: translatesTags) { _, _ in refreshCaches() }
+        .onChange(of: character?.sections.map(\.id)) { _, _ in resolveCurrentScope() }
+        .task(id: character.flatMap { artworkRequest($0.character) }) {
+            let target = character.flatMap { artworkRequest($0.character) }
+            guard target != visit.preparedArt else { return }
+            let loaded = if let target { try? await WorkTopicAvatarCache.characterArtwork(for: target) } else { nil as CharacterTopicArtwork? }
+            guard !Task.isCancelled else { return }
+            visit.preparedArt = target
+            visit.artwork = loaded
+        }
+        .sheet(item: $sheet) { choice in
+            if let work {
+                switch choice {
+                case .management:
+                    WorkCharacterManagementSheet(store: store, workID: work.work.id,
+                                                 isTagTranslationEnabled: translatesTags, localizer: localizer)
+                case .unclassified:
+                    unclassified(work)
+                }
+            }
+        }
+    }
+
+    private func topic(_ location: UnifiedTopicLocation) -> some View {
+        GeometryReader { viewport in
+            let geometry = UnifiedTopicViewport(size: viewport.size)
+            UnifiedTopicScrollPane(location: location, compact: geometry.compact, expanded: geometry.expanded,
+                                   margin: geometry.margin, expansion: $visit.expansion, toggleID: toggleID,
+                                   layout: visit.layout, page: visit.pageByLocation[location] ?? 1,
+                                   pageSize: visit.pageSize, reading: visit.reading, isActive: isActive,
+                                   canSettle: pending == nil && sheet == nil) {
+                results(location).opacity(resultsOpacity)
+            } hero: {
+                UnifiedTopicHero(work: work, character: character, artwork: visit.artwork,
+                                 isCharacter: location.characterID != nil, expansion: visit.expansion,
+                                 localizer: localizer, assetURL: store.catalog.tagVisualAssetURL(relativePath:),
+                                 onPage: selectPage, onPeer: { request(.character($0.id), scope: location.scope) },
+                                 onToggleExpansion: { toggleID += 1 }, onUnclassified: { sheet = .unclassified },
+                                 onManage: { sheet = .management }, onSearch: {
+                                     if let tag = character?.character ?? work?.work { onSearch(tag) }
+                                 }, onImport: { kind, data, target in
+                                     store.catalog.importDroppedTagImage(kind: kind, imageData: data, tag: target)
+                                 }, onDropError: { store.catalog.loadError = $0 }, choosingWork: location.scope == .choose)
+                    .padding(.horizontal, geometry.margin)
+                    .frame(height: geometry.heroHeight(at: visit.expansion))
+            }
+        }
+        .background { topicBackground }
+    }
+
+    @ViewBuilder private var topicBackground: some View {
+        let palette = TagVisualAssetService.backgroundMeshPalette(
+            palette: character == nil ? nil : visit.artwork?.palette,
+            fallbackHex: character == nil ? work?.work.visualProfile?.backgroundColorHex : nil)
+        let colors = character == nil ? [work?.work.visualProfile?.backgroundColorHex ?? ""] : visit.artwork?.palette?.sourceHexColors ?? []
+        ZStack {
+            WorkDetailMeshBackground(palette: palette)
+                .id(colors)
+                .transition(.opacity)
+        }
+            .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.28), value: colors)
+            .ignoresSafeArea()
+    }
+
+    @ViewBuilder private func results(_ location: UnifiedTopicLocation) -> some View {
+        let isCharacter = location.characterID != nil
+        if isCharacter, case .character = visit.entry, let character, character.sections.count > 1 {
+            workChoices(character, selection: location.scope)
+        }
+        if location.scope != .choose {
+            UnifiedTopicResults(slots: slots(for: location), layout: visit.layout, page: visit.pageByLocation[location] ?? 1,
+                                pageSize: visit.pageSize, catalog: store.catalog, titleDisplayMode: titleMode,
+                                isTagTranslationEnabled: translatesTags, localizer: localizer, onSelectBook: onBook)
+                .padding(.bottom, footerHeight + 8)
+        }
+    }
+
+    private func slots(for location: UnifiedTopicLocation) -> [WorkTopicBookSlot] {
+        location.slots(work: work, character: character) ?? []
+    }
+
+    private func footer(_ location: UnifiedTopicLocation) -> some View {
+        let count = slots(for: location).count
+        let description: String
+        switch location {
+        case .overview: description = localizer.unifiedTotalBookCount(count)
+        case .character(_, .unmatched): description = localizer.unifiedUnmatchedBookCount(count)
+        case .character: description = localizer.unifiedWorkBookCount(count)
+        }
+        return UnifiedTopicFooter(page: Binding(get: { visit.pageByLocation[location] ?? 1 },
+                                                set: { visit.pageByLocation[location] = $0 }),
+                                  pageSize: $visit.pageSize, count: count, countLabel: description, localizer: localizer)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 12)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: {
+                footerHeight = $0
+            }
+    }
+
+    private func workChoices(_ detail: CharacterDetail, selection: UnifiedWorkScope) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(localizer.string(.unifiedTopicWorkPicker))
+                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                .accessibilityIdentifier("unified.scope")
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 8) {
+                    ForEach(detail.sections) { section in
+                        let scope = section.work.map { UnifiedWorkScope.work($0.id) } ?? .unmatched
+                        let title = section.work?.displayText ?? localizer.string(.characterDetailUntaggedWork)
+                        Button { request(.character(detail.character.id), scope: scope) } label: {
+                            HStack(spacing: 4) {
+                                if selection == scope { Image(systemName: "checkmark") }
+                                Text(title).lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .help(title)
+                        .accessibilityLabel(title)
+                        .accessibilityAddTraits(scope == selection ? .isSelected : [])
+                        .accessibilityIdentifier(section.work.map { "unified.scope.work.\($0.id)" } ?? "unified.scope.unmatched")
+                    }
+                }
+                .padding(.vertical, 3)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func unclassified(_ work: WorkDetail) -> some View {
+        VStack {
+            ScrollView {
+                WorkTopicUnclassifiedView(books: work.unclassifiedBooks, characters: work.characters,
+                                          workID: work.work.id, store: store, titleDisplayMode: titleMode,
+                                          isTagTranslationEnabled: translatesTags, localizer: localizer) { book in
+                    sheet = nil
+                    onBook(book)
+                }
+            }
+            if work.unclassifiedBooks.isEmpty { Text(localizer.string(.noBooks)).foregroundStyle(.secondary) }
+            HStack {
+                Spacer()
+                Button(localizer.string(.workCharacterDone)) { sheet = nil }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("unified.unclassified.done")
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 460, minHeight: 320)
+        .workTopicAssignmentFeedback(store: store, workID: work.work.id, localizer: localizer) {
+            sheet = .management
+        }
+    }
+
+    private func selectPage(_ wantsCharacter: Bool) {
+        guard let work else { return }
+        if wantsCharacter {
+            let remembered = visit.selectedByWork[work.work.id].flatMap { work.section(for: $0)?.character }
+            if let next = remembered ?? work.characters.first { request(.character(next.id), scope: .work(work.work.id)) }
+        } else {
+            request(.work(work.work.id))
+        }
+    }
+
+    private func request(_ entry: UnifiedTopicEntry, scope: UnifiedWorkScope? = nil) {
+        failure = nil
+        pending = UnifiedTopicRequest(entry: entry, scope: scope)
+    }
+
+    private func retry(_ previous: UnifiedTopicRequest) -> some View {
+        Button(localizer.string(.characterTopicRetry)) { request(previous.entry, scope: previous.scope) }
+    }
+
+    private func artworkRequest(_ tag: TagDisplaySummary) -> WorkTopicAvatarRequest? {
+        guard let profile = tag.visualProfile, let path = profile.foregroundAssetPath,
+              let url = store.catalog.tagVisualAssetURL(relativePath: path) else { return nil }
+        return .init(url: url, revision: profile.updatedAt, pixels: Int(ceil(640 * scale)))
+    }
+
+    private func prepare(_ next: UnifiedTopicRequest) async {
+        let catalog = store.catalog
+        let language = translatesTags
+        var nextCharacter: CharacterDetail?
+        var nextArt: CharacterTopicArtwork?
+        var artKey: WorkTopicAvatarRequest?
+        let nextLocation: UnifiedTopicLocation
+        switch next.entry {
+        case .work(let id):
+            nextLocation = .overview(id)
+        case .character(let id):
+            guard let detail = await catalog.characterDetailForSwitch(tagID: id, translatesTags: language)
+            else { fail(next); return }
+            let scope = next.scope ?? .initial(for: detail.sections)
+            if let id = scope.workID, !detail.sections.contains(where: { $0.work?.id == id }) { fail(next); return }
+            nextCharacter = detail
+            nextLocation = .character(id, scope)
+            artKey = artworkRequest(detail.character)
+            if let artKey { nextArt = try? await WorkTopicAvatarCache.characterArtwork(for: artKey) }
+        }
+        var nextWork: WorkDetail?
+        if let id = nextLocation.scope.workID {
+            guard let fetched = await catalog.workDetailForSwitch(tagID: id, translatesTags: language)
+            else { fail(next); return }
+            nextWork = fetched
+        }
+        guard !Task.isCancelled, isActive, pending == next else { return }
+        if let nextCharacter, let id = nextWork?.work.id { visit.selectedByWork[id] = nextCharacter.character.id }
+        // The carousel of roles and the glass animate their own properties. Animating
+        // the vertical ScrollView here also animates its content size during restoration.
+        if let location = visit.location, location != nextLocation { resultsOpacity = 0.55 }
+        visit.retainedWork = nextWork
+        visit.retainedCharacter = nextCharacter
+        visit.preparedArt = artKey
+        visit.artwork = nextArt
+        visit.location = nextLocation
+        pending = nil
+    }
+
+    private func fail(_ next: UnifiedTopicRequest) {
+        guard !Task.isCancelled, pending == next else { return }
+        failure = next
+        pending = nil
+    }
+
+    private func resolveCurrentScope() {
+        guard isActive, pending == nil, let character, let location = visit.location,
+              let workID = location.scope.workID,
+              !character.sections.contains(where: { $0.work?.id == workID }) else { return }
+        request(.character(character.character.id))
+    }
+
+    private func refreshCaches() {
+        guard isActive else { return }
+        let catalog = store.catalog
+        if let id = visit.location?.scope.workID, catalog.workDetailTranslationStates[id] != translatesTags,
+           catalog.workDetailError(tagID: id) == nil {
+            catalog.reloadWorkDetail(tagID: id, isTagTranslationEnabled: translatesTags)
+        }
+        if let id = visit.location?.characterID, catalog.characterDetailTranslationStates[id] != translatesTags,
+           catalog.characterDetailError(tagID: id) == nil {
+            catalog.reloadCharacterDetail(tagID: id, isTagTranslationEnabled: translatesTags)
+        }
+    }
+}

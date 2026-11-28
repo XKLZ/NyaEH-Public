@@ -120,7 +120,7 @@ struct SearchCollectionCoverStrip<Content: View>: View {
 struct SearchExpandedBookRow: View {
     let book: LibraryBook
     let isMatched: Bool
-    let store: SearchStore
+    let catalog: CatalogStore
     let isTagTranslationEnabled: Bool
     let title: String
     let localizer: AppLocalizer
@@ -135,7 +135,7 @@ struct SearchExpandedBookRow: View {
         TagRequest(
             bookID: book.id,
             updatedAt: book.updatedAt,
-            revision: store.catalog.tagSummaryRevision,
+            revision: catalog.tagSummaryRevision,
             translates: isTagTranslationEnabled
         )
     }
@@ -231,7 +231,7 @@ struct SearchExpandedBookRow: View {
             }
         }
         .task(id: tagRequest) { [request = tagRequest] in
-            let tags = await store.catalog.searchResultTags(
+            let tags = await catalog.searchResultTags(
                 for: book,
                 isTagTranslationEnabled: request.translates
             )

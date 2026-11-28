@@ -117,6 +117,15 @@ enum L10nKey: String, CaseIterable, Sendable {
     case developmentToolsDescription
     case developmentToolsUnavailable
     case arrivalSearch
+    case unifiedTopicPreview
+    case unifiedTopicFromWork
+    case unifiedTopicFromCharacter
+    case unifiedTopicOverview
+    case unifiedTopicSearch
+    case unifiedTopicNoCharacters
+    case unifiedTopicChooseWork
+    case unifiedTopicWorkPicker
+    case unifiedTopicCovers
     case shelfPreview
     case shelfCurrent
     case shelfRedesign

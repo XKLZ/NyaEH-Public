@@ -31,6 +31,17 @@ struct CharacterPeerRailLayout {
     func stackWidth(count: Int) -> CGFloat {
         count > 0 ? stackOffset(count - 1) + diameter : 0
     }
+    /// Slots visible in a rail, measured from its first peer (leading or trailing).
+    /// Keep the folded stack and a single offscreen neighbour mounted while moving.
+    func mountedSlots(count: Int, offset: CGFloat, viewport: CGFloat) -> (preview: Int, range: Range<Int>) {
+        guard count > 0 else { return (0, 0..<0) }
+        let first = min(count - 1, max(0, Int(offset / stride)))
+        let preview = min(first, max(0, count - Self.previewLimit))
+        let lower = min(preview, max(0, first - 1))
+        let upper = min(count, max(preview + Self.previewLimit, first + Int(ceil(viewport / stride)) + 2))
+        return (preview, lower..<upper)
+    }
+
 }
 
 struct CharacterTopicPeerStrip: View {
@@ -223,11 +234,8 @@ struct CharacterTopicPeerStrip: View {
     private func tiles(_ peers: [TagDisplaySummary]) -> some View {
         // Reserve the native content width, but mount only the open viewport, one neighbour
         // on each side and the folded preview. A long work does not issue offscreen decodes.
-        let first = min(peers.count - 1, max(0, Int(scrollOffset / layout.stride)))
-        let preview = min(first, max(0, peers.count - CharacterPeerRailLayout.previewLimit))
-        let lower = min(preview, max(0, first - 1))
-        let upper = min(peers.count, max(preview + CharacterPeerRailLayout.previewLimit,
-                                         first + Int(ceil(openViewport / layout.stride)) + 2))
+        let slots = layout.mountedSlots(count: peers.count, offset: scrollOffset, viewport: openViewport)
+        let preview = slots.preview, lower = slots.range.lowerBound, upper = slots.range.upperBound
         return ZStack(alignment: .topLeading) {
             Color.clear
                 .frame(width: layout.rowWidth(count: peers.count),
@@ -284,10 +292,14 @@ private struct FoldedPeerShape: Shape {
 }
 
 /// The tracking region spans the space between avatars as they fan out.
-private struct CharacterPeerHoverArea: NSViewRepresentable {
+struct CharacterPeerHoverArea: NSViewRepresentable {
     let onMove: (Bool) -> Void
     let onOutsideClick: () -> Void
     let onResignKey: () -> Void
+    var onPoint: ((CGPoint) -> Void)? = nil
+    var onInsideMouseDown: (() -> Void)? = nil
+    var onFocusedKeyDown: ((NSEvent) -> Bool)? = nil
+    var isEnabled = true
 
     func makeNSView(context: Context) -> Region { Region() }
 
@@ -295,6 +307,10 @@ private struct CharacterPeerHoverArea: NSViewRepresentable {
         region.onMove = onMove
         region.onOutsideClick = onOutsideClick
         region.onResignKey = onResignKey
+        region.onPoint = onPoint
+        region.onInsideMouseDown = onInsideMouseDown
+        region.onFocusedKeyDown = onFocusedKeyDown
+        region.isEnabled = isEnabled
         region.refreshAfterLayout()
     }
 
@@ -305,6 +321,10 @@ private struct CharacterPeerHoverArea: NSViewRepresentable {
         var onMove: ((Bool) -> Void)?
         var onOutsideClick: (() -> Void)?
         var onResignKey: (() -> Void)?
+        var onPoint: ((CGPoint) -> Void)?
+        var onInsideMouseDown: (() -> Void)?
+        var onFocusedKeyDown: ((NSEvent) -> Bool)?
+        var isEnabled = true
         private var monitor: Any?
         private var boundary: NSTrackingArea?
         private weak var boundaryView: NSView?
@@ -313,6 +333,12 @@ private struct CharacterPeerHoverArea: NSViewRepresentable {
         private var refreshScheduled = false
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override var acceptsFirstResponder: Bool { isEnabled && onFocusedKeyDown != nil }
+
+        override func keyDown(with event: NSEvent) {
+            if onFocusedKeyDown?(event) != true { super.keyDown(with: event) }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -344,7 +370,7 @@ private struct CharacterPeerHoverArea: NSViewRepresentable {
             guard let window, event.window === window else { return }
             lastWindowPoint = event.locationInWindow
             Self.windowPoints.setObject(NSValue(point: event.locationInWindow), forKey: window)
-            refresh()
+            refresh(mouseDown: event.type == .leftMouseDown)
             if event.type == .leftMouseDown && inside == false { onOutsideClick?() }
         }
 
@@ -357,7 +383,7 @@ private struct CharacterPeerHoverArea: NSViewRepresentable {
             }
         }
 
-        private func refresh() {
+        private func refresh(mouseDown: Bool = false) {
             guard let window, let lastWindowPoint else { return }
             let point = convert(lastWindowPoint, from: nil)
             // An unclipped AppKit hosting view can have a visibleRect larger than its bounds.
@@ -365,7 +391,15 @@ private struct CharacterPeerHoverArea: NSViewRepresentable {
             let inViewport = enclosingScrollView.map { scroll in
                 scroll.contentView.bounds.contains(scroll.contentView.convert(lastWindowPoint, from: nil))
             } ?? true
-            updateInside(localHit && inViewport && window.isVisible && window.attachedSheet == nil && !isHiddenOrHasHiddenAncestor)
+            let hit = isEnabled && localHit && inViewport && window.isVisible && window.attachedSheet == nil && !isHiddenOrHasHiddenAncestor
+            if hit && mouseDown, let onInsideMouseDown {
+                // Handle a cold click before entry expands/replaces the button under
+                // the pointer. The control's native key responder survives that swap.
+                onInsideMouseDown()
+                if acceptsFirstResponder { window.makeFirstResponder(self) }
+            }
+            updateInside(hit)
+            if hit { onPoint?(point) }
         }
 
         override func mouseExited(with event: NSEvent) {
@@ -423,12 +457,13 @@ private struct PeerTile<Portrait: View>: View {
     }
 }
 
-private struct PeerPortrait: View {
+struct PeerPortrait: View {
     let character: TagDisplaySummary
     let diameter: CGFloat
     let selected: Bool
     let loadImage: Bool
     let assetURL: (String) -> URL?
+    var usesGlass = true
     @Environment(\.displayScale) private var scale
     @State private var image: CGImage?
     @State private var loaded: WorkTopicAvatarRequest?
@@ -443,7 +478,7 @@ private struct PeerPortrait: View {
 
     var body: some View {
         let request = request
-        ZStack(alignment: .top) {
+        let portrait = ZStack(alignment: .top) {
             if let image = loaded == request ? image : nil {
                 let size = CharacterPortraitFraming.headAndShouldersImageSize(
                     in: CGSize(width: diameter, height: diameter), aspect: CGFloat(image.width) / CGFloat(image.height))
@@ -456,7 +491,16 @@ private struct PeerPortrait: View {
         }
         .frame(width: diameter, height: diameter, alignment: .top)
         .clipShape(.circle)
-        .glassEffect(.regular, in: .circle)
+
+        Group {
+            if usesGlass {
+                portrait.glassEffect(.regular, in: .circle)
+            } else {
+                portrait
+                    .background(Color(nsColor: .controlBackgroundColor), in: .circle)
+                    .overlay { Circle().strokeBorder(.separator, lineWidth: 1) }
+            }
+        }
         .overlay { if selected { Circle().strokeBorder(Color.accentColor, lineWidth: 1.5) } }
         .accessibilityHidden(true)
         .task(id: loadImage ? request : nil) {
@@ -470,7 +514,7 @@ private struct PeerPortrait: View {
     }
 }
 
-private struct PeerName: View {
+struct PeerName: View {
     let text: String
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

@@ -7,6 +7,8 @@ enum HeroFixture {
     static let atlas: Int64 = 201
     static let harbor: Int64 = 202
     static let solo: Int64 = 203
+    static let crew: Int64 = 204
+    static let crewMembers = (501...520).map(Int64.init)
     static let a: Int64 = 101
     static let b: Int64 = 102
     static let c: Int64 = 103
@@ -39,12 +41,16 @@ enum HeroFixture {
                                  tagRepo: SQLiteTagRepository, relations: SQLiteWorkCharacterRepository) throws {
         let assets = runtime.dataRoot.appending(path: "TagAssets/CharacterHero")
         try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
-        let tags: [(Int64, String, String, String)] = [
+        var tags: [(Int64, String, String, String)] = [
             (atlas, "parody", "atlas", atlasName), (harbor, "parody", "harbor", "海港手记"),
             (solo, "parody", "solo", "独奏"), (a, "character", "marin", longName),
             (b, "character", "rune", "凛"), (c, "character", "sora", "空"),
             (104, "character", "aki", "秋"), (105, "character", "guest", "旅人")
         ]
+        tags.append((crew, "parody", "crew", "远洋船员录"))
+        for id in crewMembers {
+            tags.append((id, "character", "sailor-\(id)", "船员\(id)"))
+        }
         try db.write { db in
             for (id, namespace, name, translation) in tags {
                 try db.execute(sql: "INSERT INTO tags(id,namespace,name,raw_value,created_at,updated_at) VALUES(?,?,?,?,1,1)",
@@ -56,7 +62,10 @@ enum HeroFixture {
                 try db.execute(sql: "INSERT INTO tag_visual_profiles(tag_id,foreground_asset_path,created_at,updated_at) VALUES(?,?,1,1)",
                                arguments: [id, "TagAssets/CharacterHero/" + path])
             }
+            try db.execute(sql: "INSERT INTO tag_visual_profiles(tag_id,foreground_asset_path,background_asset_path,created_at,updated_at) VALUES(?,?,?,1,1)",
+                           arguments: [atlas, "TagAssets/CharacterHero/logo.png", "TagAssets/CharacterHero/islands.png"])
         }
+        try drawWork(in: assets)
         try drawPortrait(red: false, to: assets.appending(path: "marin.png"))
         try drawPortrait(red: true, to: assets.appending(path: "rune.png"))
         let names = Dictionary(uniqueKeysWithValues: tags.map { ($0.0, $0.2) })
@@ -80,7 +89,38 @@ enum HeroFixture {
                 filepath: source.path, fileCount: 2, date: Int64(9000 - index), tags: tagJSON))
             try tagRepo.rebuildTags(forBookID: book.databaseID!, tagsJSON: tagJSON)
         }
+        for number in 21...36 {
+            let source = runtime.sourceRoot.appending(path: "QA-\(number).cbz")
+            try TestRuntime.validateSourceFile(source)
+            let tags = number == 36 ? ["parody:atlas"] : ["parody:atlas", "character:marin", "character:rune"]
+            let json = String(decoding: try JSONEncoder().encode(tags), as: UTF8.self)
+            let book = try books.insert(LibraryBook(title: "Atlas \(number)", coverPath: covers[number % 4].path,
+                hash: String(format: "%040x", number), filepath: source.path, fileCount: 2,
+                date: Int64(9000 - number), tags: json))
+            try tagRepo.rebuildTags(forBookID: book.databaseID!, tagsJSON: json)
+        }
+        let source = runtime.sourceRoot.appending(path: "QA-37.cbz")
+        try TestRuntime.validateSourceFile(source)
+        let troupeTags = ["parody:crew"] + crewMembers.map { "character:sailor-\($0)" }
+        let json = String(decoding: try JSONEncoder().encode(troupeTags), as: UTF8.self)
+        let book = try books.insert(LibraryBook(title: "Crew Log", coverPath: covers[0].path,
+            hash: String(format: "%040x", 37), filepath: source.path, fileCount: 2, date: 8000, tags: json))
+        try tagRepo.rebuildTags(forBookID: book.databaseID!, tagsJSON: json)
         _ = try relations.rebuildIndex()
+    }
+
+    private static func drawWork(in folder: URL) throws {
+        try png(size: CGSize(width: 420, height: 125), to: folder.appending(path: "logo.png")) { _ in
+            ("✦ 北境群岛图志" as NSString).draw(at: .init(x: 8, y: 22), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 56, weight: .bold), .foregroundColor: NSColor.systemTeal])
+        }
+        try png(size: CGSize(width: 800, height: 400), to: folder.appending(path: "islands.png")) { rect in
+            NSGradient(starting: .systemTeal, ending: .systemIndigo)?.draw(in: rect, angle: 75)
+            for i in 0..<5 {
+                NSColor.white.withAlphaComponent(0.15).setFill()
+                NSBezierPath(ovalIn: CGRect(x: 520 - i * 70, y: 75 + i * 70, width: 460, height: 140)).fill()
+            }
+        }
     }
 
     private static func png(size: CGSize, to url: URL, draw: @escaping (CGRect) -> Void) throws {

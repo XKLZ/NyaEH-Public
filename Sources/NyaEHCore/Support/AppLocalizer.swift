@@ -146,6 +146,45 @@ struct AppLocalizer: Sendable {
         }
     }
 
+    func unifiedWorkBookCount(_ count: Int) -> String {
+        switch language {
+        case .zhHans: "本作 \(count) 本"
+        case .zhHant: "本作 \(count) 本"
+        case .ja: "この作品に \(count) 冊"
+        case .ko: "이 작품 \(count)권"
+        case .en, .system: "\(workDetailBookCount(count)) in this work"
+        }
+    }
+
+    func unifiedTotalBookCount(_ count: Int) -> String {
+        switch language {
+        case .zhHans, .zhHant: "共 \(count) 本"
+        case .ja: "計 \(count) 冊"
+        case .ko: "총 \(count)권"
+        case .en, .system: "\(workDetailBookCount(count)) total"
+        }
+    }
+
+    func unifiedUnmatchedBookCount(_ count: Int) -> String {
+        switch language {
+        case .zhHans: "未匹配 \(count) 本"
+        case .zhHant: "未匹配 \(count) 本"
+        case .ja: "作品未特定 \(count) 冊"
+        case .ko: "작품 미지정 \(count)권"
+        case .en, .system: "\(workDetailBookCount(count)) unmatched"
+        }
+    }
+
+    func unifiedLibraryBookCount(_ count: Int) -> String {
+        switch language {
+        case .zhHans: "全库共 \(count) 本"
+        case .zhHant: "全庫共 \(count) 本"
+        case .ja: "ライブラリ全体で \(count) 冊"
+        case .ko: "전체 라이브러리 \(count)권"
+        case .en, .system: "\(workDetailBookCount(count)) in library"
+        }
+    }
+
     func characterDetailWorkCount(_ count: Int) -> String {
         switch language {
         case .zhHans:
@@ -584,6 +623,15 @@ struct AppLocalizer: Sendable {
             .sampleUnified: "Current",
             .sampleStandardOnly: "Previous Only",
             .sampleUnifiedOnly: "Current Only",
+            .unifiedTopicPreview: "Combined topic preview",
+            .unifiedTopicFromWork: "Enter from a work",
+            .unifiedTopicFromCharacter: "Enter from a character",
+            .unifiedTopicOverview: "Overview",
+            .unifiedTopicSearch: "Go to Search",
+            .unifiedTopicNoCharacters: "No characters to browse",
+            .unifiedTopicChooseWork: "Choose a work to view its overview",
+            .unifiedTopicWorkPicker: "Choose a work",
+            .unifiedTopicCovers: "Covers only",
             .shelfPreview: "Home shelf preview",
             .shelfCurrent: "Previous shelves",
             .arrivalSearch: "View all in Search",
@@ -1320,6 +1368,15 @@ struct AppLocalizer: Sendable {
             .sampleUnified: "新版",
             .sampleStandardOnly: "仅旧版",
             .sampleUnifiedOnly: "仅新版",
+            .unifiedTopicPreview: "合并专题预览",
+            .unifiedTopicFromWork: "从作品进入",
+            .unifiedTopicFromCharacter: "从角色进入",
+            .unifiedTopicOverview: "全览",
+            .unifiedTopicSearch: "跳转至搜索",
+            .unifiedTopicNoCharacters: "暂无可浏览角色",
+            .unifiedTopicChooseWork: "选择作品后可查看全览",
+            .unifiedTopicWorkPicker: "选择作品",
+            .unifiedTopicCovers: "纯封面",
             .shelfPreview: "首页书架预览",
             .shelfCurrent: "旧版书架",
             .arrivalSearch: "在搜索中查看全部",
@@ -2056,6 +2113,15 @@ struct AppLocalizer: Sendable {
             .sampleUnified: "新版",
             .sampleStandardOnly: "僅舊版",
             .sampleUnifiedOnly: "僅新版",
+            .unifiedTopicPreview: "合併專題預覽",
+            .unifiedTopicFromWork: "從作品進入",
+            .unifiedTopicFromCharacter: "從角色進入",
+            .unifiedTopicOverview: "全覽",
+            .unifiedTopicSearch: "跳轉至搜尋",
+            .unifiedTopicNoCharacters: "暫無可瀏覽角色",
+            .unifiedTopicChooseWork: "選擇作品後可查看全覽",
+            .unifiedTopicWorkPicker: "選擇作品",
+            .unifiedTopicCovers: "純封面",
             .shelfPreview: "首頁書架預覽",
             .shelfCurrent: "舊版書架",
             .arrivalSearch: "在搜尋中檢視全部",
@@ -2792,6 +2858,15 @@ struct AppLocalizer: Sendable {
             .sampleUnified: "新版",
             .sampleStandardOnly: "旧版のみ",
             .sampleUnifiedOnly: "新版のみ",
+            .unifiedTopicPreview: "統合特集プレビュー",
+            .unifiedTopicFromWork: "作品から開く",
+            .unifiedTopicFromCharacter: "キャラクターから開く",
+            .unifiedTopicOverview: "全体",
+            .unifiedTopicSearch: "検索に移動",
+            .unifiedTopicNoCharacters: "閲覧できるキャラクターはいません",
+            .unifiedTopicChooseWork: "作品を選ぶと全体を表示できます",
+            .unifiedTopicWorkPicker: "作品を選択",
+            .unifiedTopicCovers: "表紙のみ",
             .shelfPreview: "ホームの本棚プレビュー",
             .shelfCurrent: "以前の本棚",
             .arrivalSearch: "検索ですべて表示",
@@ -3528,6 +3603,15 @@ struct AppLocalizer: Sendable {
             .sampleUnified: "현재",
             .sampleStandardOnly: "이전만",
             .sampleUnifiedOnly: "현재만",
+            .unifiedTopicPreview: "통합 주제 미리보기",
+            .unifiedTopicFromWork: "작품에서 열기",
+            .unifiedTopicFromCharacter: "캐릭터에서 열기",
+            .unifiedTopicOverview: "전체",
+            .unifiedTopicSearch: "검색으로 이동",
+            .unifiedTopicNoCharacters: "볼 수 있는 캐릭터가 없습니다",
+            .unifiedTopicChooseWork: "작품을 선택하면 전체를 볼 수 있습니다",
+            .unifiedTopicWorkPicker: "작품 선택",
+            .unifiedTopicCovers: "표지만",
             .shelfPreview: "홈 책장 미리 보기",
             .shelfCurrent: "이전 책장",
             .arrivalSearch: "검색에서 모두 보기",

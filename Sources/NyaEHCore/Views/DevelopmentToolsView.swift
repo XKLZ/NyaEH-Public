@@ -7,6 +7,13 @@ struct DevelopmentToolsView: View {
     let titleDisplayMode: BookTitleDisplayMode
     let initialCardWidth: Int
     let resolveLibraryRootURL: @MainActor () throws -> URL?
+    @Binding var topicVisit: UnifiedTopicVisit?
+    let topicStore: TagDiscoveryStore
+    let translatesTags: Bool
+    let topicPrivacy: CoverPrivacyRule
+    let topicIsActive: Bool
+    let onTopicBook: (LibraryBook) -> Void
+    let onTopicSearch: (TagDisplaySummary) -> Void
     let onOpenRecentSearch: () -> Void
     let configuration: NyaEHDevelopmentConfiguration
     let localizer: AppLocalizer
@@ -24,9 +31,20 @@ struct DevelopmentToolsView: View {
 
     @State private var shelves: DevelopmentShelfSession?
 
+    @State private var topicPicker: TagCategoryTab?
+
     var body: some View {
         Group {
-            if let gallery {
+            if let visit = topicVisit {
+                UnifiedTopicPage(visit: visit, store: topicStore, translatesTags: translatesTags,
+                                 titleMode: titleDisplayMode, localizer: localizer, isActive: topicIsActive,
+                                 onBack: { if topicVisit === visit { topicVisit = nil } },
+                                 onBook: onTopicBook, onSearch: onTopicSearch)
+                    .id(ObjectIdentifier(visit))
+                    .environment(\.coverPrivacyRule, topicPrivacy)
+                    .accessibilityHidden(!topicIsActive)
+                    .disabled(!topicIsActive)
+            } else if let gallery {
                 VStack(alignment: .leading) {
                     DevelopmentCardGallery(samples: gallery, archive: configuration.readerTestArchiveURL, localizer: localizer) {
                         cancelReaderLaunchAndCloseWindow()
@@ -42,6 +60,12 @@ struct DevelopmentToolsView: View {
                     if case .failed = readerLaunchState { readerStatus.padding(.horizontal) }
                 }
             } else { tools }
+        }
+        .sheet(item: $topicPicker) { tab in
+            UnifiedTopicPicker(tab: tab, store: topicStore, translatesTags: translatesTags, localizer: localizer) { tag in
+                topicVisit = UnifiedTopicVisit(entry: tab == .parody ? .work(tag.id) : .character(tag.id))
+                topicPicker = nil
+            }
         }
         .onDisappear {
             cancelReaderLaunchAndCloseWindow()
@@ -72,6 +96,16 @@ struct DevelopmentToolsView: View {
                     readerLaunchState = .idle
                     shelves = DevelopmentShelfSession(catalog: catalog) { owner, book, fixture in
                         openReader(sample: book, owner: owner, useLibraryArchive: !fixture)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    Label(localizer.string(.unifiedTopicPreview), systemImage: "rectangle.on.rectangle")
+                        .font(.title2.bold())
+                    HStack {
+                        Button(localizer.string(.unifiedTopicFromWork)) { topicPicker = .parody }
+                            .accessibilityIdentifier("unified.entry.work")
+                        Button(localizer.string(.unifiedTopicFromCharacter)) { topicPicker = .character }
+                            .accessibilityIdentifier("unified.entry.character")
                     }
                 }
                 readerTestCard

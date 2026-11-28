@@ -25,7 +25,10 @@ def build(root, products, output, log, run):
 
 
 def finish(session, reports, running):
-    capture = Path(session['data']) / 'character-hero'
+    probe = session.get('topicProbe', 'character-hero')
+    if probe not in ('character-hero', 'unified-topic', 'topic-scroll'):
+        raise ValueError('Unknown topic probe')
+    capture = Path(session['data']) / probe
     marker = capture / 'result.json'
     for tick in range(360):
         if marker.is_file():
@@ -34,11 +37,11 @@ def finish(session, reports, running):
                 raise RuntimeError('Character probe session mismatch')
             if result.get('error'):
                 raise RuntimeError(f"{result['error']} (retained session evidence: {capture})")
-            destination = reports / ('character-hero-' + session['id'])
+            destination = reports / (probe + '-' + session['id'])
             shutil.copytree(capture, destination)
-            print(f'Character Hero interactions and captures: {destination}', flush=True)
+            print(f'{probe} interactions and captures: {destination}', flush=True)
             return
         if tick % 8 == 0 and not running():
-            raise RuntimeError(f'Character Hero window closed before the probe finished; see {capture}')
+            raise RuntimeError(f'{probe} window closed before the probe finished; see {capture}')
         time.sleep(0.5)
-    raise RuntimeError(f'Character Hero probe timed out; see {capture}')
+    raise RuntimeError(f'{probe} probe timed out; see {capture}')

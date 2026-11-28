@@ -22,6 +22,8 @@ struct ContentView: View {
         ? .search
         : .home
     @State private var detailPath: [LibraryRoute] = []
+    @State private var routeScrollOffsetStore = WorkDetailRouteScrollOffsetStore()
+    @State private var developmentTopic: UnifiedTopicVisit?
     @State private var advancedSearchFocusRequest = 0
     @State private var isSearchSyntaxHelpPresented = false
     @State private var routeStateResetToken = 0
@@ -68,6 +70,7 @@ struct ContentView: View {
             LibraryContentView(
                 baseDestination: $baseDestination,
                 detailPath: $detailPath,
+                developmentTopic: $developmentTopic,
                 appModel: appModel,
                 preferences: preferences,
                 metadataConfiguration: preferences.galleryMetadataFetchConfiguration,
@@ -95,7 +98,8 @@ struct ContentView: View {
                 developmentConfiguration: developmentConfiguration,
                 resolveLibraryRootURL: {
                     try preferences.resolvedLibraryRootURL()
-                }
+                },
+                routeScrollOffsetStore: routeScrollOffsetStore
             )
         } actions: {
             mainWindowActions
@@ -115,6 +119,9 @@ struct ContentView: View {
             if let id = cardActions.readerBookID, ids.contains(id) { cardActions.closeReader() }
         }
         .onDisappear { cardActions.closeReader() }
+        .onChange(of: baseDestination) { _, destination in
+            if destination != .developmentTools { developmentTopic = nil }
+        }
         .environment(\.bookCardCatalog, store)
         .environment(\.bookCardFields, preferences.bookCardFields)
         .toolbar(removing: usesImmersiveToolbar || showsTagCategoryToolbar ? .title : nil)
@@ -162,6 +169,11 @@ struct ContentView: View {
             .sharedBackgroundVisibility(.hidden)
 
         } else if !showsTagCategoryToolbar {
+            if let visit = visibleTopicVisit {
+                ToolbarItem(id: "unified-topic-layout", placement: MainWindowToolbarLayout.actionPlacement) {
+                    UnifiedTopicLayoutMenu(visit: visit, localizer: localizer)
+                }
+            }
             ToolbarItem(id: "global-actions", placement: MainWindowToolbarLayout.actionPlacement) {
                 ControlGroup {
                     SettingsToolbarButton(localizer: localizer)
@@ -258,6 +270,11 @@ struct ContentView: View {
             Label(localizer.string(.searchToolbarDisplay), systemImage: "square.grid.3x3")
         }
         .controlGroupStyle(SearchToolbarGlassControlGroupStyle())
+    }
+
+    private var visibleTopicVisit: UnifiedTopicVisit? {
+        if let route = detailPath.last { return routeScrollOffsetStore.topicVisit(for: route) }
+        return baseDestination == .developmentTools ? developmentTopic : nil
     }
 
     private var isSearchBaseVisible: Bool {
@@ -452,6 +469,7 @@ private struct LibraryContentFeedbackPill: View {
 private struct LibraryContentView: View {
     @Binding var baseDestination: LibraryDestination
     @Binding var detailPath: [LibraryRoute]
+    @Binding var developmentTopic: UnifiedTopicVisit?
     let appModel: NyaEHAppModel
     @Bindable var preferences: AppPreferences
     let metadataConfiguration: GalleryMetadataFetchConfiguration
@@ -486,7 +504,7 @@ private struct LibraryContentView: View {
     @State private var transitionBackingClearTask: Task<Void, Never>?
     @State private var routeMountDeferralIDs: Set<LibraryRoute.ID> = []
     @State private var routeMountDeferralClearTask: Task<Void, Never>?
-    @State private var routeScrollOffsetStore = WorkDetailRouteScrollOffsetStore()
+    let routeScrollOffsetStore: WorkDetailRouteScrollOffsetStore
     @State private var transientFeedback: LibraryContentTransientFeedback?
     @State private var transientFeedbackTask: Task<Void, Never>?
     @State private var pendingReaderBookID: LibraryBook.ID?
@@ -577,6 +595,7 @@ private struct LibraryContentView: View {
                         Button(action: closeTopRoute) {
                             Label(backTitle(forRouteAt: index), systemImage: "chevron.left")
                         }
+                        .accessibilityIdentifier(route.coverPrivacyPage == .topic ? "unified.back" : "detail.back")
                     }
                 }
             }
@@ -720,6 +739,16 @@ private struct LibraryContentView: View {
                 DevelopmentToolsView(
                     catalog: store, titleDisplayMode: titleDisplayMode, initialCardWidth: homeCardWidth,
                     resolveLibraryRootURL: resolveLibraryRootURL,
+                    topicVisit: $developmentTopic, topicStore: appModel.tagDiscovery, translatesTags: isTagTranslationEnabled,
+                    topicPrivacy: preferences.coverPrivacy.rule(for: .topic), topicIsActive: detailPath.isEmpty,
+                    onTopicBook: { openBook($0, source: .workDetail) },
+                    onTopicSearch: { tag in
+                        store.searchBooks(matching: tag, isTagTranslationEnabled: isTagTranslationEnabled)
+                        withAnimation(.snappy(duration: 0.28)) {
+                            baseDestination = .search
+                            updateDetailPath(LibraryNavigationPathReducer.pathAfterSelectingBaseDestination())
+                        }
+                    },
                     onOpenRecentSearch: openRecentSearch,
                     configuration: developmentConfiguration,
                     localizer: localizer,
@@ -754,34 +783,8 @@ private struct LibraryContentView: View {
         switch LibraryRouteMountDeferralPolicy.content(for: route, deferredRouteIDs: routeMountDeferralIDs) {
         case .transitionShell:
             switch route {
-            case .workDetail(let tagID):
-                WorkDetailTransitionShell(
-                    detail: store.workDetail(tagID: tagID),
-                    browsing: routeScrollOffsetStore.workState(for: route.id),
-                    fallbackTitle: localizer.string(.detailWorks),
-                    localizer: localizer
-                )
-                .background(.background)
-                .task(id: "work-transition-\(tagID)-\(isTagTranslationEnabled)") {
-                    store.reloadWorkDetail(
-                        tagID: tagID,
-                        isTagTranslationEnabled: isTagTranslationEnabled
-                    )
-                }
-            case .characterDetail(let tagID):
-                CharacterDetailTransitionShell(
-                    detail: store.characterDetail(tagID: tagID),
-                    browsing: routeScrollOffsetStore.characterState(for: route.id),
-                    fallbackTitle: localizer.string(.tagNamespaceCharacter),
-                    localizer: localizer
-                )
-                .background(.background)
-                .task(id: "character-transition-\(tagID)-\(isTagTranslationEnabled)") {
-                    store.reloadCharacterDetail(
-                        tagID: tagID,
-                        isTagTranslationEnabled: isTagTranslationEnabled
-                    )
-                }
+            case .workDetail, .characterDetail:
+                topicTransitionShell(for: route)
             case .bookDetail(let bookID):
                 BookDetailTransitionShell(
                     book: store.selectedBook ?? store.book(id: bookID),
@@ -844,63 +847,24 @@ private struct LibraryContentView: View {
                 onSelect: { book in openBook(book, source: .collectionDetail) }
             )
             .background(.background)
-        case .workDetail(let tagID):
-            WorkDetailView(
-                store: appModel.tagDiscovery,
-                tagID: tagID,
-                isTagTranslationEnabled: isTagTranslationEnabled,
-                titleDisplayMode: titleDisplayMode,
-                browsing: routeScrollOffsetStore.workState(for: route.id),
-                usesExternalTransitionShell: true,
-                localizer: localizer,
-                onSelectBook: { book in openBook(book, source: .workDetail) },
-                onSelectCharacter: { character in openRelatedTopic(.characterDetail(character.id)) },
-                onSearchWork: { tag in
-                    store.searchBooks(
-                        matching: tag,
-                        isTagTranslationEnabled: isTagTranslationEnabled
-                    )
-                    withAnimation(.snappy(duration: 0.28)) {
-                        baseDestination = .search
-                        updateDetailPath(LibraryNavigationPathReducer.pathAfterSelectingBaseDestination())
-                    }
-                }
-            )
-            .background(.background)
-        case .characterDetail(let tagID):
-            CharacterDetailView(
-                store: appModel.tagDiscovery,
-                tagID: tagID,
-                isTagTranslationEnabled: isTagTranslationEnabled,
-                titleDisplayMode: titleDisplayMode,
-                browsing: routeScrollOffsetStore.characterState(for: route.id),
-                usesExternalTransitionShell: true,
-                localizer: localizer,
-                onSelectBook: { book in if detailPath.last == route { openBook(book, source: .characterDetail) } },
-                onSelectWork: { work in openRelatedTopic(.workDetail(work.id)) },
-                onSearchCharacter: { tag in
-                    store.searchBooks(
-                        matching: tag,
-                        isTagTranslationEnabled: isTagTranslationEnabled
-                    )
-                    withAnimation(.snappy(duration: 0.28)) {
-                        baseDestination = .search
-                        updateDetailPath(LibraryNavigationPathReducer.pathAfterSelectingBaseDestination())
-                    }
-                },
-                onSwitchCharacter: { character in
-                    guard detailPath.last == route else { return false }
-                    let contains: Bool?
-                    if case let .workDetail(sourceID) = detailPath.dropLast().last {
-                        contains = store.workDetail(tagID: sourceID).map { $0.section(for: character) != nil }
-                    } else { contains = false }
-                    let path = routeScrollOffsetStore.switchingCharacter(in: detailPath, from: tagID, to: character,
-                                                                          sourceWorkContainsCharacter: contains)
-                    updateDetailPath(path)
-                    return true
-                }
-            )
-            .background(.background)
+        case .workDetail, .characterDetail:
+            if let visit = routeScrollOffsetStore.topicVisit(for: route) {
+                UnifiedTopicPage(visit: visit, store: appModel.tagDiscovery, translatesTags: isTagTranslationEnabled,
+                                 titleMode: titleDisplayMode, localizer: localizer, isActive: detailPath.last == route,
+                                 onBook: { book in
+                                     guard detailPath.last == route else { return }
+                                     openBook(book, source: visit.location?.characterID == nil ? .workDetail : .characterDetail)
+                                 }, onSearch: openSearch)
+                    .background(.background)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func topicTransitionShell(for route: LibraryRoute) -> some View {
+        if let visit = routeScrollOffsetStore.topicVisit(for: route) {
+            UnifiedTopicTransitionShell(visit: visit, catalog: store, localizer: localizer)
+                .background(.background)
         }
     }
 
@@ -920,20 +884,8 @@ private struct LibraryContentView: View {
                 bookCount: collection.map { store.displayBooks(in: $0).count } ?? 0,
                 localizer: localizer
             )
-        case .workDetail(let tagID):
-            WorkDetailTransitionShell(
-                detail: store.workDetail(tagID: tagID),
-                browsing: routeScrollOffsetStore.workState(for: route.id),
-                fallbackTitle: localizer.string(.detailWorks),
-                localizer: localizer
-            )
-        case .characterDetail(let tagID):
-            CharacterDetailTransitionShell(
-                detail: store.characterDetail(tagID: tagID),
-                browsing: routeScrollOffsetStore.characterState(for: route.id),
-                fallbackTitle: localizer.string(.tagNamespaceCharacter),
-                localizer: localizer
-            )
+        case .workDetail, .characterDetail:
+            topicTransitionShell(for: route)
         }
     }
 
@@ -1060,6 +1012,8 @@ private struct LibraryContentView: View {
     }
 
     private func title(for route: LibraryRoute) -> String {
+        if let visit = routeScrollOffsetStore.topicVisit(for: route),
+           let title = visit.displayTitle(in: store) { return title }
         switch route {
         case .bookDetail(let bookID):
             let book = store.selectedBook ?? store.book(id: bookID)
@@ -1115,12 +1069,6 @@ private struct LibraryContentView: View {
     private func openCharacter(_ tag: TagDisplaySummary) {
         withAnimation(.snappy(duration: 0.35)) {
             updateDetailPath([.characterDetail(tag.id)])
-        }
-    }
-
-    private func openRelatedTopic(_ route: LibraryRoute) {
-        withAnimation(.snappy(duration: 0.35)) {
-            updateDetailPath(LibraryNavigationPathReducer.pathAfterOpeningTopic(route, currentPath: detailPath))
         }
     }
 

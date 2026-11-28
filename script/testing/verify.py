@@ -151,10 +151,13 @@ def info_for(s, profile='qa'):
             'NyaEHTestSourceRoot': s['source'], 'NyaEHTestDefaultsSuite': s['suite'], 'NyaEHTestHost': s['host']}
 
 
-def stage_swiftpm(s, profile='qa'):
+def stage_swiftpm(s, profile='qa', products=None):
     log = s['log']
-    run(['swift', 'build', '--product', 'NyaEHDevRunner'], log)
-    binpath = subprocess.check_output(['swift', 'build', '--show-bin-path'], cwd=ROOT, text=True).strip()
+    reference_build = products is not None
+    if products is None:
+        run(['swift', 'build', '--product', 'NyaEHDevRunner'], log)
+        products = subprocess.check_output(['swift', 'build', '--show-bin-path'], cwd=ROOT, text=True).strip()
+    binpath = Path(products)
     app = Path(s['app']); (app / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
     executable = 'NyaEHDev' if profile == 'development' else 'NyaEHQA'
     executable_path = app / 'Contents/MacOS' / executable
@@ -178,6 +181,9 @@ def stage_swiftpm(s, profile='qa'):
     info = info_for(s, profile)
     if 'characterHeroAppearance' in s:
         info['NyaEHCharacterHeroAppearance'] = s['characterHeroAppearance']
+        info['NyaEHNativeTopicProbe'] = s.get('topicProbe', 'character-hero')
+        if info['NyaEHNativeTopicProbe'] == 'topic-scroll':
+            info['NyaEHCheckScrollSettlement'] = not reference_build
     info.update(CFBundleExecutable=executable, CFBundlePackageType='APPL', LSMinimumSystemVersion='26.0', NSPrincipalClass='NSApplication')
     (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
 
@@ -622,16 +628,20 @@ def main():
             expire()
         return owned_runs.scratch(BASE, ROOT, sys.argv[3:])
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', nargs='?', default='run', choices=['run', 'character-hero', 'dev', 'status', 'finish', 'restart', 'cleanup'])
+    parser.add_argument('command', nargs='?', default='run', choices=['run', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
     parser.add_argument('value', nargs='?')
     parser.add_argument('--ui', action='store_true'); parser.add_argument('--sandbox', action='store_true')
     parser.add_argument('--startup-only', action='store_true'); parser.add_argument('--expired', action='store_true')
+    parser.add_argument('--reference-products', type=Path, help='Use a frozen SwiftPM Debug build for a native scroll comparison')
     result = parser.add_mutually_exclusive_group(); result.add_argument('--passed', action='store_true'); result.add_argument('--failed', action='store_true')
     args = parser.parse_args()
-    is_character_hero = args.command == 'character-hero'
-    if is_character_hero and (args.value not in (None, 'light', 'dark-reduced') or args.sandbox or args.ui):
-        parser.error('usage: verify.sh character-hero [light|dark-reduced]')
-    if args.command in ('run', 'character-hero', 'restart'):
+    topic_fixtures = {'character-hero': 37, 'unified-topic': 37, 'topic-scroll': 37}
+    if args.reference_products and args.command != 'topic-scroll':
+        parser.error('--reference-products requires topic-scroll')
+    is_topic_probe = args.command in topic_fixtures
+    if is_topic_probe and (args.value not in (None, 'light', 'dark-reduced') or args.sandbox or args.ui):
+        parser.error(f'usage: verify.sh {args.command} [light|dark-reduced]')
+    if args.command in ('run', *topic_fixtures, 'restart'):
         qa_input.check_sources()
     with lock() as workspace_lock:
         ensure_helper(); SESSIONS.mkdir(exist_ok=True); REPORTS.mkdir(exist_ok=True)
@@ -668,12 +678,12 @@ def main():
                 if s['cleanup'] != 'complete': raise RuntimeError('Cleanup incomplete; see session report')
             else: report(s)
             return
-        s = new_session(args.sandbox, fixture_count=20 if is_character_hero else 2)
+        s = new_session(args.sandbox, fixture_count=topic_fixtures.get(args.command, 2))
         try:
-            if is_character_hero:
-                s.update(characterHeroAppearance=args.value or 'light', ui='running')
+            if is_topic_probe:
+                s.update(topicProbe=args.command, characterHeroAppearance=args.value or 'light', ui='running')
                 save(s)
-            if not args.startup_only and not is_character_hero:
+            if not args.startup_only and not is_topic_probe:
                 run(['swift', 'build'], s['log'], environment(s)); s['build'] = 'passed'; save(s)
                 s['tests'] = 'running'; save(s)
                 run(['swift', 'test'], s['log'], environment(s), pass_fds=(workspace_lock.fileno(),))
@@ -684,10 +694,10 @@ def main():
                 s['testSummary'] = summaries[-1] if summaries else 'swift test exited successfully'; save(s)
                 run([sys.executable, '-m', 'unittest', 'discover', '-s', 'script/testing', '-p', 'test_*.py'], s['log']); save(s)
             if args.sandbox: stage_sandbox(s)
-            else: stage_swiftpm(s)
+            else: stage_swiftpm(s, products=args.reference_products)
             s['build'] = 'passed'; save(s)
             launch(s)
-            if is_character_hero:
+            if is_topic_probe:
                 character_hero.finish(s, REPORTS, lambda: apps(s))
                 s['ui'] = 'passed'
             if args.ui:
@@ -698,7 +708,7 @@ def main():
                 print(f'Session {s["id"]}: passed; cleanup {s["cleanup"]}')
                 if s['cleanup'] != 'complete': raise RuntimeError('Cleanup incomplete; see session report')
         except BaseException as error:
-            if is_character_hero:
+            if is_topic_probe:
                 s['ui'] = 'failed'
             issues = list(s.get('issues', []))
             if str(error) not in issues:

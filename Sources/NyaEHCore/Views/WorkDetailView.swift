@@ -425,15 +425,26 @@ private struct WorkDetailHero: View {
 struct TopicHeroSearchButton: View {
     let presentation: WorkTopicHeaderMetrics
     let label: String
+    var systemImage = "magnifyingglass"
+    var placesIconAfterLabel = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            WorkTopicSearchLabel(fraction: presentation.searchLabelSpace) {
-                Image(systemName: "magnifyingglass")
-                Text(label)
-                    .fixedSize()
-                    .opacity(presentation.searchLabelOpacity)
+            Group {
+                if placesIconAfterLabel {
+                    HStack(spacing: 7) {
+                        Text(label).lineLimit(1)
+                        Image(systemName: systemImage)
+                    }
+                } else {
+                    WorkTopicSearchLabel(fraction: presentation.searchLabelSpace) {
+                        Image(systemName: systemImage)
+                        Text(label)
+                            .fixedSize()
+                            .opacity(presentation.searchLabelOpacity)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -557,7 +568,7 @@ extension TagDisplaySummary {
     }
 }
 
-private struct WorkHeroDropCaptureOverlay: View {
+struct WorkHeroDropCaptureOverlay: View {
     let detail: WorkDetail
     let localizer: AppLocalizer
     let onImportTagImage: (TagVisualDropImportKind, Data, TagVisualAssetTarget) -> Void
@@ -1025,7 +1036,7 @@ enum WorkDetailSurfaceRole: Equatable {
 
 }
 
-private struct WorkHeroBackground: View {
+struct WorkHeroBackground: View {
     let work: TagDisplaySummary
     let assetURL: (String) -> URL?
     @State private var image: NSImage?

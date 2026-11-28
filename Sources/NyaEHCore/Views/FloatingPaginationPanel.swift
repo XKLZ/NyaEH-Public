@@ -2,8 +2,13 @@
 
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var floatingPanelsOverArtwork = false
+}
+
 struct FloatingGlassPanel<Content: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.floatingPanelsOverArtwork) private var overArtwork
 
     let cornerRadius: CGFloat
     let horizontalPadding: CGFloat
@@ -23,9 +28,22 @@ struct FloatingGlassPanel<Content: View>: View {
     }
 
     var body: some View {
-        if #available(macOS 26.0, *) {
+        if overArtwork && reduceTransparency {
+            paddedContent
+                .background(Color(nsColor: .windowBackgroundColor), in: panelShape)
+                .overlay { panelShape.strokeBorder(.separator, lineWidth: 1) }
+        } else if #available(macOS 26.0, *) {
             GlassEffectContainer(spacing: 0) {
                 paddedContent
+                    .background {
+                        if overArtwork {
+                            // Leave the refractive rim exposed while shielding small
+                            // controls from cover lettering passing directly behind them.
+                            panelShape.inset(by: 1.5)
+                                .fill(Color(nsColor: .windowBackgroundColor).opacity(0.83))
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .glassEffect(.regular, in: panelShape)
             }
         } else if reduceTransparency {
@@ -141,6 +159,7 @@ struct FloatingPaginationDock<LeadingContent: View, TrailingContent: View, Compa
     let showsLeadingPanel: Bool
     let showsTrailingPanel: Bool
     let showsCompactMenu: Bool
+    let keepsLeadingStatusVisible: Bool
     let localizer: AppLocalizer
     var allowedPageSizes = PageSizeOption.allowedValues
     var resetsPageOnPageSizeChange: Bool
@@ -156,6 +175,7 @@ struct FloatingPaginationDock<LeadingContent: View, TrailingContent: View, Compa
         showsLeadingPanel: Bool = true,
         showsTrailingPanel: Bool = true,
         showsCompactMenu: Bool = true,
+        keepsLeadingStatusVisible: Bool = false,
         localizer: AppLocalizer,
         allowedPageSizes: [Int] = PageSizeOption.allowedValues,
         resetsPageOnPageSizeChange: Bool = true,
@@ -170,6 +190,7 @@ struct FloatingPaginationDock<LeadingContent: View, TrailingContent: View, Compa
         self.showsLeadingPanel = showsLeadingPanel
         self.showsTrailingPanel = showsTrailingPanel
         self.showsCompactMenu = showsCompactMenu
+        self.keepsLeadingStatusVisible = keepsLeadingStatusVisible
         self.localizer = localizer
         self.allowedPageSizes = allowedPageSizes
         self.resetsPageOnPageSizeChange = resetsPageOnPageSizeChange
@@ -216,12 +237,29 @@ struct FloatingPaginationDock<LeadingContent: View, TrailingContent: View, Compa
                     trailingContent
                 }
                 .fixedSize(horizontal: true, vertical: true)
+            } else if keepsLeadingStatusVisible && showsLeadingPanel && showsPagination {
+                // Balance the visible leading panel to center the page controls on the viewport.
+                FloatingGlassPanel { leadingContent }
+                    .fixedSize(horizontal: true, vertical: true)
+                    .hidden()
+                    .accessibilityHidden(true)
             }
         }
     }
 
     @ViewBuilder
     private var compactLayout: some View {
+        if keepsLeadingStatusVisible && showsLeadingPanel {
+            VStack(alignment: .leading, spacing: 4) {
+                compactControls
+                FloatingGlassPanel { leadingContent }
+            }
+        } else {
+            compactControls
+        }
+    }
+
+    private var compactControls: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 0)
 

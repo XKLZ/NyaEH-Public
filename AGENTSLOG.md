@@ -13,3 +13,7 @@
 - Character topics use the same edition-level evidence and visible-primary slots across their work shelves. Portrait pixels and palette share a revision, and visual-profile writes advance that revision even within one clock tick.
 - One character visit owns a stable presentation host across peer changes. Route identity follows the last prepared character while shared works retain their local layout and anchor.
 - Character Hero UI verification uses the repository-owned window-local driver and checks QA inputs before launch. Each work plaque hosts its character stack. One route-local introduction expands from the selected panel’s current portrait and retains its progress across handoffs.
+- The development-only merged topic preview reuses both detail snapshots. Its overview folds visible editions once across all sections. The shared Hero and each subpage’s reading position belong to the preview visit. The `unified-topic` verification entry exercises both debug entry points in a synthetic library.
+
+- Formal work and character routes now open the same merged browser as the development pickers. The navigation visit retains browsing state while a book covers the topic and releases it when the topic leaves the path.
+- The opt-in `topic-scroll` QA scenario measures endpoint settling and changed-frame intervals in the topic window. A frozen SwiftPM Debug build can use the same input sequence for a before-and-after comparison.

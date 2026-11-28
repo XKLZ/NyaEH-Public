@@ -9,6 +9,8 @@ struct CharacterHeroApp: App {
     let preferences: AppPreferences
     let database: DatabaseQueue
     let reduced: Bool
+    let unified: Bool
+    let scrollSample: Bool
     let freshSession: Bool
     @State private var started = false
 
@@ -19,7 +21,11 @@ struct CharacterHeroApp: App {
                   ["light", "dark-reduced"].contains(mode) else {
                 throw TestRuntime.failure("Start this host through verify.sh character-hero")
             }
+            let probe = Bundle.main.object(forInfoDictionaryKey: "NyaEHNativeTopicProbe") as? String ?? "character-hero"
+            guard ["character-hero", "unified-topic", "topic-scroll"].contains(probe) else { throw TestRuntime.failure("Unknown topic probe") }
             self.runtime = runtime
+            unified = probe == "unified-topic"
+            scrollSample = probe == "topic-scroll"
             reduced = mode == "dark-reduced"
             freshSession = !FileManager.default.fileExists(atPath: runtime.dataRoot.appending(path: "NyaEH.sqlite").path)
             (model, database) = try HeroFixture.make(runtime: runtime, seed: freshSession)
@@ -38,8 +44,9 @@ struct CharacterHeroApp: App {
     }
 
     var body: some Scene {
-        Window("角色 Hero · 原生验收", id: "verification") {
-            ContentView(appModel: model, preferences: preferences, developmentConfiguration: nil)
+        Window(unified ? "合并专题 · 原生验收" : "角色 Hero · 原生验收", id: "verification") {
+            ContentView(appModel: model, preferences: preferences, developmentConfiguration: unified
+                ? .init(readerTestArchiveURL: runtime.sourceRoot.appending(path: "QA-1.cbz")) : nil)
                 .managedFocusAppearance()
                 .background { TestWindowIdentity(name: runtime.name) }
                 .toolbar {
@@ -58,7 +65,8 @@ struct CharacterHeroApp: App {
                         catch { FileHandle.standardError.write(Data("\(error)\n".utf8)) }
                         return
                     }
-                    await HeroProbe(runtime: runtime, database: database, catalog: model.catalog, localizer: preferences.localizer).run()
+                    await UnifiedTopicProbe(runtime: runtime, database: database, catalog: model.catalog,
+                                            localizer: preferences.localizer, characterOnly: !unified, scrollSample: scrollSample).run()
                 }
         }
         .defaultSize(width: 1120, height: 790)

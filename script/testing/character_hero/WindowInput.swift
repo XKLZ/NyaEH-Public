@@ -104,6 +104,44 @@ struct WindowInput {
         view.scrollWheel(with: NSEvent(cgEvent: payload)!)
     }
 
+    /// Use a window-addressed event envelope so AppKit chooses the scroll responder
+    /// underneath this point, including local monitors and SwiftUI's pinned header.
+    func wheel(at screen: CGPoint, vertical: Int32 = 0, horizontal: Int32 = 0, lines: Bool = false) throws {
+        let local = window.convertPoint(fromScreen: screen)
+        guard let root = window.contentView,
+              root.hitTest(root.superview?.convert(local, from: nil) ?? local)?.window === window,
+              let envelope = NSEvent.mouseEvent(with: .mouseMoved, location: local, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: Self.probeMotion, clickCount: 0, pressure: 0)?.cgEvent?.copy(),
+              let wheel = CGEvent(scrollWheelEvent2Source: nil, units: lines ? .line : .pixel, wheelCount: 2,
+                wheel1: vertical, wheel2: horizontal, wheel3: 0) else {
+            throw NSError(domain: "WindowInput", code: 1, userInfo: [NSLocalizedDescriptionKey: "No window hit at \(screen)"])
+        }
+        envelope.type = .scrollWheel
+        for field: CGEventField in [.scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
+                                     .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2,
+                                     .scrollWheelEventFixedPtDeltaAxis1, .scrollWheelEventFixedPtDeltaAxis2] {
+            envelope.setIntegerValueField(field, value: wheel.getIntegerValueField(field))
+        }
+        envelope.setIntegerValueField(.scrollWheelEventIsContinuous, value: lines ? 0 : 1)
+        guard let event = NSEvent(cgEvent: envelope), event.window === window,
+              hypot(event.locationInWindow.x - local.x, event.locationInWindow.y - local.y) < 2 else {
+            throw NSError(domain: "WindowInput", code: 2, userInfo: [NSLocalizedDescriptionKey: "Wheel lost window or location at \(local)"])
+        }
+        NSApp.sendEvent(event)
+    }
+
+    func hitScrollViews(at screen: CGPoint) -> [NSScrollView] {
+        guard let content = window.contentView, let parent = content.superview else { return [] }
+        var view = content.hitTest(parent.convert(window.convertPoint(fromScreen: screen), from: nil))
+        var result: [NSScrollView] = []
+        while let current = view {
+            if let scroll = current as? NSScrollView { result.append(scroll) }
+            view = current.superview
+        }
+        return result
+    }
+
     func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
     var mainScroll: NSScrollView? {
         guard let root = window.contentView else { return nil }

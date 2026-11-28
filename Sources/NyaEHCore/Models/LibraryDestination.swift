@@ -384,6 +384,21 @@ enum WorkTopicSelection: Equatable {
 }
 
 @MainActor final class WorkDetailRouteScrollOffsetStore {
+    private var topicVisits: [LibraryRoute.ID: UnifiedTopicVisit] = [:]
+
+    func topicVisit(for route: LibraryRoute) -> UnifiedTopicVisit? {
+        if let visit = topicVisits[route.id] { return visit }
+        let entry: UnifiedTopicEntry
+        switch route {
+        case .workDetail(let id): entry = .work(id)
+        case .characterDetail(let id): entry = .character(id)
+        case .bookDetail, .collectionDetail: return nil
+        }
+        let visit = UnifiedTopicVisit(entry: entry)
+        topicVisits[route.id] = visit
+        return visit
+    }
+
     private var workStates: [LibraryRoute.ID: WorkTopicBrowsingState] = [:]
 
     func workState(for routeID: LibraryRoute.ID) -> WorkTopicBrowsingState {
@@ -433,12 +448,14 @@ enum WorkTopicSelection: Equatable {
     }
 
     func clearAfterBaseDestinationChange() {
+        topicVisits.removeAll()
         workStates.removeAll()
         characterStates.removeAll()
     }
 
     func pruneAfterPathChange(oldPath: [LibraryRoute], newPath: [LibraryRoute]) {
         let retained = Set(newPath.map(\.id))
+        topicVisits = topicVisits.filter { retained.contains($0.key) }
         workStates = workStates.filter { retained.contains($0.key) }
         characterStates = characterStates.filter { retained.contains($0.key) }
     }

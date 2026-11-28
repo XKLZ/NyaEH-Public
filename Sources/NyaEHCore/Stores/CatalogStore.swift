@@ -1138,6 +1138,20 @@ final class CatalogStore: BookCardLibrary {
         characterDetailCache[tagID]
     }
 
+    /// The preview prepares the destination before replacing the visible work and its books.
+    func workDetailForSwitch(tagID: Tag.DatabaseID, translatesTags: Bool) async -> WorkDetail? {
+        guard !Task.isCancelled else { return nil }
+        if let existing = workDetailLoadTasks[tagID] { await existing.value }
+        guard !Task.isCancelled else { return nil }
+        if let cached = workDetailCache[tagID], workDetailTranslationStates[tagID] == translatesTags,
+           workDetailErrors[tagID] == nil { return cached }
+        reloadWorkDetail(tagID: tagID, isTagTranslationEnabled: translatesTags, forceReload: true)
+        await workDetailLoadTasks[tagID]?.value
+        guard !Task.isCancelled, workDetailTranslationStates[tagID] == translatesTags,
+              workDetailErrors[tagID] == nil else { return nil }
+        return workDetailCache[tagID]
+    }
+
     /// Join any store-owned read; cancelling a page selection must not cancel other consumers.
     func characterDetailForSwitch(tagID: Tag.DatabaseID, translatesTags: Bool) async -> CharacterDetail? {
         guard !Task.isCancelled else { return nil }

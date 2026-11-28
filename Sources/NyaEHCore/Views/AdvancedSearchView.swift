@@ -1966,7 +1966,7 @@ private struct SearchResultsView<TopContent: View>: View {
                 SearchExpandedBookRow(
                     book: book,
                     isMatched: showsMatchContext && isMatched,
-                    store: store,
+                    catalog: store.catalog,
                     isTagTranslationEnabled: isTagTranslationEnabled,
                     title: title,
                     localizer: localizer,
@@ -2197,7 +2197,7 @@ private extension View {
     }
 }
 
-private enum SearchCompactRowMetrics {
+enum SearchCompactRowMetrics {
     static let height: CGFloat = 36
     static let inset: CGFloat = 10
     static let childIndent: CGFloat = 22
@@ -2206,7 +2206,7 @@ private enum SearchCompactRowMetrics {
     static let fullMetadataWidth: CGFloat = 520
 }
 
-private struct SearchCompactResultRow<Actions: View>: View {
+struct SearchCompactResultRow<Actions: View>: View {
     let target: SearchPreviewTarget
     let focus: FocusState<SearchPreviewTarget?>.Binding
     let title: String
@@ -2348,7 +2348,7 @@ private struct SearchFavoriteButtonStyle: ButtonStyle {
     }
 }
 
-private struct SearchResultBookMetadataStrip: View {
+struct SearchResultBookMetadataStrip: View {
     let book: LibraryBook
     let showsDateAndRating: Bool
     let localizer: AppLocalizer

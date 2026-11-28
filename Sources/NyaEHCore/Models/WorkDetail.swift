@@ -22,6 +22,7 @@ struct WorkDetail: Equatable, Sendable {
     }
 
     var totalBookCount: Int { overview.totalBookCount }
+    var overviewSlots: [WorkTopicBookSlot] { overview.slots }
     var characterCount: Int { overview.characters.count }
     var characters: [TagDisplaySummary] { overview.characters }
     var unclassifiedBooks: [LibraryBook] { overview.unclassifiedIndex.map { overview.sections[$0].books } ?? [] }
@@ -45,6 +46,7 @@ struct WorkDetail: Equatable, Sendable {
     private struct Overview: Equatable, Sendable {
         var sections: [WorkCharacterBookSection]
         let totalBookCount: Int
+        let slots: [WorkTopicBookSlot]
         var bookIDs: Set<LibraryBook.ID>
         var groupIDs: Set<BookVersionGroup.DatabaseID> = []
         var characters: [TagDisplaySummary] = []
@@ -55,15 +57,22 @@ struct WorkDetail: Equatable, Sendable {
             self.sections = sections
             bookIDs = Set(primaryVersions.values.map(\.id))
             var primaries = primaryVersions
+            var editions: [LibraryBook.ID: LibraryBook] = [:]
             for section in sections {
                 for book in section.books {
                     bookIDs.insert(book.id)
+                    editions[book.id] = book
                     if let group = book.versionGroupID {
                         groupIDs.insert(group)
                         if book.isPrimaryVersion { primaries[group] = book }
                     }
                 }
             }
+            // Character order can change after tagging a book. Choose fallback editions in
+            // overview order and sort the representatives actually displayed.
+            slots = WorkTopicBookSlot.fold(Array(editions.values), claims: [:], primaries: primaries,
+                                           fallbackOrder: Self.precedes)
+                .sorted { Self.precedes($0.book, $1.book) }
             var logicalIDs: Set<WorkTopicBookSlot.ID> = []
             for (i, section) in sections.enumerated() {
                 if let character = section.character {
@@ -79,6 +88,14 @@ struct WorkDetail: Equatable, Sendable {
                 }
             }
             totalBookCount = logicalIDs.count
+        }
+
+        private static func precedes(_ lhs: LibraryBook, _ rhs: LibraryBook) -> Bool {
+            if lhs.date != rhs.date { return lhs.date > rhs.date }
+            if lhs.title != rhs.title { return lhs.title < rhs.title }
+            if let left = lhs.databaseID, let right = rhs.databaseID { return left < right }
+            if (lhs.databaseID == nil) != (rhs.databaseID == nil) { return lhs.databaseID != nil }
+            return lhs.id < rhs.id
         }
     }
 }
@@ -115,7 +132,8 @@ struct WorkTopicBookSlot: Identifiable, Equatable, Sendable {
     }
 
     fileprivate static func fold(_ books: [LibraryBook], claims: [LibraryBook.DatabaseID: WorkCharacterClaim],
-                                primaries: [BookVersionGroup.DatabaseID: LibraryBook]) -> [Self] {
+                                 primaries: [BookVersionGroup.DatabaseID: LibraryBook],
+                                 fallbackOrder: ((LibraryBook, LibraryBook) -> Bool)? = nil) -> [Self] {
         let matches = Dictionary(grouping: books, by: ID.init)
         var seen: Set<ID> = []
         var slots: [Self] = []
@@ -123,8 +141,16 @@ struct WorkTopicBookSlot: Identifiable, Equatable, Sendable {
             let id = ID(book)
             guard seen.insert(id).inserted, let editions = matches[id] else { continue }
             let primary = book.versionGroupID.flatMap { primaries[$0] }
-            guard let representative = primary.flatMap({ $0.isUserHidden ? nil : $0 })
-                    ?? editions.first(where: { !$0.isUserHidden }) else { continue }
+            let visibleEditions = editions.lazy.filter { !$0.isUserHidden }
+            let representative: LibraryBook?
+            if let primary, !primary.isUserHidden {
+                representative = primary
+            } else if let fallbackOrder {
+                representative = visibleEditions.min(by: fallbackOrder)
+            } else {
+                representative = visibleEditions.first
+            }
+            guard let representative else { continue }
             let evidence = editions.compactMap { edition in edition.databaseID.flatMap { claims[$0] } }
             slots.append(Self(id: id, book: representative, claim: evidence.first { $0.source != .automatic } ?? evidence.first))
         }
