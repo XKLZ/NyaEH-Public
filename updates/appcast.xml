@@ -6,6 +6,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/XKLZ/NyaEH-Public/releases</link>
     <description>Signed updates for the public edition of NyaEH.</description>
     <item>
+      <title>NyaEH 1.6.2</title>
+      <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.2</link>
+      <description>修复 GitHub API 预检阻止更新的问题；新增智能导入整批元数据审核与持久任务历史。数据库升级至 v25，升级前建议导出备份。需要 macOS 26 或更新版本及 Apple 芯片。本版未经过 Apple 公证。</description>
+      <pubDate>Thu, 03 Dec 2026 15:44:23 +0000</pubDate>
+      <sparkle:version>162</sparkle:version>
+      <sparkle:shortVersionString>1.6.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/XKLZ/NyaEH-Public/releases/download/1.6.2/NyaEH-Public-1.6.2-162.app.zip" length="9824887" type="application/octet-stream" sparkle:edSignature="2A+ECxmt5Po1DE/IE1gh3evuLJ0mmOGoCvBX0Ehwc1gGbJ/cD7iqBeNsavHfkcHoZzr9wE905WJ8ex0GlrXBCg=="></enclosure>
+    </item>
+    <item>
       <title>NyaEH 1.6.1</title>
       <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.1</link>
       <description>统一作品与角色专题浏览，改进介绍卡、角色导航、布局分页、浏览位置恢复和版本展示。需要 macOS 26 或更新版本及 Apple 芯片。本版未经过 Apple 公证。</description>
@@ -39,6 +50,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 5rRvvT9mWs46db/MqkhE/0NX5N4LbRNU3ADo6rSxJ8oTLlBn2Os0xd/C8eus31FG0NzTkj+IWR1N7rgFpqtPAQ==
-length: 3341
+edSignature: sB3ctf9gESat73tYEyVK3DsyVzXBlFxszorHLZwWFlWNRjCNKUAoeWhZkRB3rt+xitXNaiSs0nlPpb3rCe3DAw==
+length: 4357
 -->
