@@ -11,45 +11,48 @@ final class SQLiteTagRepository: TagRepository {
     }
 
     func rebuildTags(forBookID bookID: LibraryBook.DatabaseID, tagsJSON: String) throws {
+        try dbQueue.write { db in
+            try Self.rebuildTags(forBookID: bookID, tagsJSON: tagsJSON, in: db)
+        }
+    }
+
+    static func rebuildTags(forBookID bookID: Int64, tagsJSON: String, in db: Database) throws {
         let tags = TagParser.parseJSON(tagsJSON)
         let derived = TagParser.derivedState(from: tags)
+        try db.execute(sql: "DELETE FROM book_tags WHERE book_id = ?", arguments: [bookID])
 
-        try dbQueue.write { db in
-            try db.execute(sql: "DELETE FROM book_tags WHERE book_id = ?", arguments: [bookID])
-
-            for tag in tags {
-                let tagID = try upsert(tag: tag, in: db)
-                try db.execute(
-                    sql: """
-                        INSERT OR IGNORE INTO book_tags (book_id, tag_id)
-                        VALUES (?, ?)
-                        """,
-                    arguments: [bookID, tagID]
-                )
-            }
-
+        for tag in tags {
+            let tagID = try Self.upsert(tag: tag, in: db)
             try db.execute(
                 sql: """
-                    UPDATE library_books
-                    SET language_code = ?,
-                        is_translated = ?,
-                        is_full_color = ?,
-                        censorship = ?,
-                        has_extraneous_ads = ?,
-                        updated_at = ?
-                    WHERE id = ?
+                    INSERT OR IGNORE INTO book_tags (book_id, tag_id)
+                    VALUES (?, ?)
                     """,
-                arguments: [
-                    derived.languageCode,
-                    derived.isTranslated ? 1 : 0,
-                    derived.isFullColor ? 1 : 0,
-                    derived.censorship,
-                    derived.hasExtraneousAds ? 1 : 0,
-                    Timestamp.nowMilliseconds(),
-                    bookID
-                ]
+                arguments: [bookID, tagID]
             )
         }
+
+        try db.execute(
+            sql: """
+                UPDATE library_books
+                SET language_code = ?,
+                    is_translated = ?,
+                    is_full_color = ?,
+                    censorship = ?,
+                    has_extraneous_ads = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+            arguments: [
+                derived.languageCode,
+                derived.isTranslated ? 1 : 0,
+                derived.isFullColor ? 1 : 0,
+                derived.censorship,
+                derived.hasExtraneousAds ? 1 : 0,
+                Timestamp.nowMilliseconds(),
+                bookID
+            ]
+        )
     }
 
     func rebuildAllTags(from books: [LibraryBook]) throws {
@@ -68,7 +71,7 @@ final class SQLiteTagRepository: TagRepository {
                 let derived = TagParser.derivedState(from: tags)
 
                 for tag in tags {
-                    let tagID = try upsert(tag: tag, in: db)
+                    let tagID = try Self.upsert(tag: tag, in: db)
                     try db.execute(
                         sql: """
                             INSERT OR IGNORE INTO book_tags (book_id, tag_id)
@@ -401,7 +404,7 @@ final class SQLiteTagRepository: TagRepository {
         }
     }
 
-    private func upsert(tag: Tag, in db: Database) throws -> Tag.DatabaseID {
+    private static func upsert(tag: Tag, in db: Database) throws -> Tag.DatabaseID {
         let now = Timestamp.nowMilliseconds()
         try db.execute(
             sql: """

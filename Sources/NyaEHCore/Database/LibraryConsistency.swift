@@ -126,6 +126,9 @@ enum LibraryConsistency {
                     review_count = ?, failed_count = (SELECT COUNT(*) FROM import_pipeline_items WHERE batch_id = ? AND stage = 'sourceNeedsAttention')
                 WHERE id = ?
                 """, arguments: [id, id, ["versionReview", "collectionReview"].contains(stage) ? reviews : 0, id, id])
+            if stage == ImportPipelineBatchStage.metadata.rawValue, try db.tableExists("import_review_members") {
+                try SQLiteImportPipelineRepository.refreshDraftCounts(db, batchID: id)
+            }
             if count == 0 {
                 try db.execute(sql: "UPDATE import_pipeline_batches SET status = 'completed', stage = 'completed', review_count = 0, completed_at = ?, updated_at = ? WHERE id = ?", arguments: [Timestamp.nowMilliseconds(), Timestamp.nowMilliseconds(), id])
             }
@@ -142,7 +145,12 @@ enum LibraryConsistency {
                 WHERE status = 'pending' AND (id IN (SELECT recommendation_id FROM \(table)_recommendation_members WHERE book_id = ?) OR \(target) = ?)
                 """, arguments: [Timestamp.nowMilliseconds(), id, table == "version" ? groupID : collectionID])
         }
-        try db.execute(sql: "UPDATE import_pipeline_batches SET deleted_count = deleted_count + 1 WHERE id IN (SELECT batch_id FROM import_pipeline_items WHERE book_id = ?)", arguments: [id])
+        try db.execute(sql: """
+            UPDATE import_pipeline_batches SET deleted_count = deleted_count + 1 WHERE id IN (
+                SELECT batch_id FROM import_pipeline_items WHERE book_id = ?
+                UNION SELECT batch_id FROM import_review_members WHERE book_id = ? AND deleted = 0
+            )
+            """, arguments: [id, id])
         try db.execute(sql: "DELETE FROM library_books WHERE id = ?", arguments: [id])
         if let groupID { try normalizeGroup(db, id: groupID) }
         if let collectionID {

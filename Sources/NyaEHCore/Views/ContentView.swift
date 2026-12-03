@@ -389,11 +389,11 @@ struct TaskCenterToolbarButton: View {
         } label: {
             Label(
                 localizer.string(.taskCenter),
-                systemImage: store.catalog.taskCenterSnapshots(localizer: localizer).isEmpty
-                    ? "checkmark.circle" : "progress.indicator"
+                systemImage: store.catalog.hasRunningTasks ? "progress.indicator" : "checkmark.circle"
             )
         }
         .help(localizer.string(.taskCenter))
+        .accessibilityIdentifier("task-center-button")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             TaskCenterView(store: store, localizer: localizer)
                 .buttonStyle(.automatic)

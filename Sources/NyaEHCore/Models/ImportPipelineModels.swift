@@ -39,6 +39,7 @@ enum ImportMetadataSource: String, Codable, Sendable {
     case galleryURL
     case localCache
     case hashSearch
+    case keywordSearch
     case manual
     case skipped
 }

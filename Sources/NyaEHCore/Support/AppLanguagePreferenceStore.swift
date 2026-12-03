@@ -6,8 +6,8 @@ struct AppLanguagePreferenceStore {
     static let legacyKey = LegacyNaming.languagePreference
     static let appleLanguagesKey = "AppleLanguages"
 
-    let legacyDefaults: UserDefaults
-    let applicationDefaults: UserDefaults
+    let legacyDefaults: any PreferenceStorage
+    let applicationDefaults: any PreferenceStorage
     let applicationDomain: String
 
     struct StartupState {

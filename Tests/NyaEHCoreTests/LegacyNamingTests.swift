@@ -72,7 +72,7 @@ struct LegacyNamingTests {
             let domain = TestRunResources.newDefaultsDomain()
             let defaults = try #require(UserDefaults(suiteName: domain))
             defer { defaults.removePersistentDomain(forName: domain) }
-            let bookmark = try LibraryBookmarkService.bookmarkData(for: root)
+            let bookmark = try LibraryBookmarkService.securityScoped.bookmarkData(for: root)
             defaults.set(bookmark, forKey: "TreeC.libraryRootBookmarkData")
             defaults.set(1.75, forKey: "TreeC.reader.display.zoom")
             defaults.set(1.25, forKey: "NyaEH.reader.display.zoom")

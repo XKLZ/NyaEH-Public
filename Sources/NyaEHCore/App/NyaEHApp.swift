@@ -5,12 +5,13 @@ import Combine
 @MainActor
 private final class NyaEHSceneDependencies {
     let appModel = NyaEHAppModel()
-    let preferences = AppPreferences()
+    let preferences: AppPreferences
     let localHighlightServer = LocalHighlightServerController()
     private var volumeWatcher: AnyCancellable?
     let updateManager: UpdateManager?
 
-    init(runtime: TestRuntime?) {
+    init(runtime: TestRuntime?, preferences: AppPreferences) {
+        self.preferences = preferences
         volumeWatcher = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)
             .receive(on: RunLoop.main)
             .sink { [weak appModel] _ in appModel?.catalog.reconcileBackups() }
@@ -33,8 +34,9 @@ public struct NyaEHScene: Scene {
             if developmentConfiguration != nil && runtime == nil {
                 throw TestRuntime.failure("开发宿主必须通过项目脚本启动。")
             }
+            let preferences = try AppPreferences.forHost(runtime)
+            _dependencies = State(initialValue: NyaEHSceneDependencies(runtime: runtime, preferences: preferences))
             startupError = nil
-            _dependencies = State(initialValue: NyaEHSceneDependencies(runtime: runtime))
         } catch {
             startupError = error.localizedDescription
             _dependencies = State(initialValue: nil)

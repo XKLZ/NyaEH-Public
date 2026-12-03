@@ -24,6 +24,62 @@ struct TestRuntimeTests {
         #expect(unwritable is FileCredentialStore)
     }
 
+    @Test @MainActor func importTestPersistsBookmarkAndSettingsInProject() throws {
+        let (root, _, _) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent(".nyaeh-dev/import-test")
+        let data = folder.appendingPathComponent("Data")
+        let source = folder.appendingPathComponent("Comics")
+        let selected = root.appendingPathComponent("selected-comics")
+        for url in [data, source, selected] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        let id = "dev.gazelee.NyaEH.import-test"
+        let env = ["NYAEH_APP_SUPPORT_DIR": data.path, "NYAEH_USER_DEFAULTS_SUITE": id,
+                   "NYAEH_CREDENTIAL_STORE": "developmentPlaintext", "NYAEH_TEST_SESSION": "import-test", "NYAEH_TEST_SOURCE_ROOT": source.path]
+        let info: [String: Any] = ["NyaEHTestProfile": "import-test", "NyaEHTestDataRoot": data.path, "NyaEHTestSourceRoot": source.path,
+                                   "NyaEHTestDefaultsSuite": id, "NyaEHTestSession": "import-test", "NyaEHTestHost": "swiftpm", "CFBundleDisplayName": "导入测试版"]
+        let runtime = try #require(try TestRuntime.resolve(environment: env, info: info, bundleID: id))
+        #expect(throws: (any Error).self) { try TestRuntime.resolve(environment: env, info: info, bundleID: "dev.gazelee.NyaEH") }
+        let preferences = try AppPreferences.forHost(runtime)
+        #expect(preferences.libraryRootURL == nil)
+        try preferences.setLibraryRoot(url: selected)
+        preferences.proxyPort = 8443
+        preferences.selectLanguage(.en)
+        preferences.exhentaiIgneous = "synthetic-import-test"
+
+        let reopened = try AppPreferences.forHost(runtime)
+        #expect(try reopened.resolvedLibraryRootURL()?.path == selected.path)
+        #expect(reopened.proxyPort == 8443)
+        #expect(reopened.language == .en)
+        #expect(reopened.exhentaiIgneous == "synthetic-import-test")
+        let file = folder.appendingPathComponent("Preferences.plist")
+        let plist = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any])
+        #expect(plist["NyaEH.libraryRootBookmarkData"] as? Data == reopened.libraryRootBookmarkData)
+        #expect(plist["AppleLanguages"] as? [String] == ["en"])
+        #expect(!plist.keys.contains(where: { $0.hasPrefix("NyaEH.exhentai.") }))
+        #expect(FileManager.default.fileExists(atPath: data.appendingPathComponent("Credentials/credentials.json").path))
+
+        // Older import-test builds could save an ordinary Foundation bookmark.
+        let oldBookmark = try selected.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        reopened.libraryRootBookmarkData = oldBookmark
+        let savedFile = try Data(contentsOf: file)
+        let restored = try AppPreferences.forHost(runtime)
+        #expect(try restored.resolvedLibraryRootURL()?.path == selected.path)
+        #expect(try Data(contentsOf: file) == savedFile)
+
+        let brokenBookmark = Data("invalid bookmark".utf8)
+        restored.libraryRootBookmarkData = brokenBookmark
+        let damaged = try AppPreferences.forHost(runtime)
+        #expect(throws: (any Error).self) { try damaged.resolvedLibraryRootURL() }
+        #expect(damaged.libraryRootPath == selected.path && damaged.libraryRootBookmarkData == brokenBookmark)
+
+        let corrupt = Data("damaged preferences".utf8)
+        try corrupt.write(to: file)
+        #expect(throws: (any Error).self) { try AppPreferences.forHost(runtime) }
+        #expect(try Data(contentsOf: file) == corrupt)
+    }
+
     @Test func productionHasNoTestProfile() throws {
         #expect(try TestRuntime.resolve(environment: [:], info: [:], bundleID: "com.gazelee.NyaEH") == nil)
     }

@@ -72,7 +72,7 @@ final class CatalogStore: BookCardLibrary {
     var workCharacterIndexMessage: String?
     var backupMessage: String?
     var dataHealthReport: DataHealthReport?
-    var lastTaskFailure: LibraryTaskFailure?
+    let taskHistory: LibraryTaskHistory
     var coverDistanceReport: String?
     var importProgress = ExternalLibraryImportProgress(phase: "", completed: 0, total: 1)
     var coverVectorProgress = CoverVectorIndexProgress.idle
@@ -106,6 +106,10 @@ final class CatalogStore: BookCardLibrary {
     var characterDetailRevision = 0
     var metadataBatchProgress = MetadataBatchProgress()
     var importPipelineSnapshot = ImportPipelineSnapshot.empty
+    private(set) var importReviewMembers: [ImportReviewMember] = []
+    private(set) var importReviewHistory: [ImportPipelineBatch] = []
+    @ObservationIgnored private var searchingReviewMemberID: Int64?
+    private(set) var processingImportBookID: Int64?
     var isProcessingImportPipeline = false
     var importPipelineMessage: String?
     var bootstrapError: String?
@@ -177,8 +181,6 @@ final class CatalogStore: BookCardLibrary {
     @ObservationIgnored private var mutationTaskGenerations: [String: UUID] = [:]
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var importTask: Task<Void, Never>?
-    @ObservationIgnored private var lastScanRootURL: URL?
-    @ObservationIgnored private var lastImportFolderURL: URL?
     @ObservationIgnored private var manualMetadataTask: Task<LibraryBook, Error>?
     @ObservationIgnored private var metadataBatchTask: Task<Void, Never>?
     @ObservationIgnored private var importPipelineTask: Task<Void, Never>?
@@ -236,6 +238,7 @@ final class CatalogStore: BookCardLibrary {
         }
     ) {
         self.service = service
+        taskHistory = LibraryTaskHistory(service: service)
         organizationWorker = OrganizationMutationWorker(service: service, beforeExecute: organizationBeforeExecute)
         self.changeBus = changeBus
         self.sleep = sleep
@@ -1628,10 +1631,11 @@ final class CatalogStore: BookCardLibrary {
             if !didRecoverImportPipeline {
                 try service.recoverLibraryDeletions()
                 try service.recoverImportPipeline()
+                taskHistory.recover()
                 didRecoverImportPipeline = true
             }
             books = try service.loadBooks()
-            importPipelineSnapshot = try service.loadImportPipelineSnapshot()
+            try readImportReviewState()
             readingStates = Dictionary(uniqueKeysWithValues: try service.loadReadingStates().map { ($0.bookID, $0) })
             collections = try service.loadCollections()
             versionGroups = try service.loadVersionGroups()
@@ -1685,6 +1689,7 @@ final class CatalogStore: BookCardLibrary {
             return
         }
 
+        let run = taskHistory.begin(.tagTranslations)
         isUpdatingTagTranslations = true
         tagTranslationMessage = localizer.string(.tagTranslationsUpdating)
         defer {
@@ -1693,11 +1698,20 @@ final class CatalogStore: BookCardLibrary {
 
         do {
             let result = try await service.updateTagTranslations(proxySettings: proxySettings)
+            try Task.checkCancellation()
             tagTranslationManifest = try? service.cachedTagTranslationManifest()
             tagTranslationMessage = localizer.tagTranslationUpdateSummary(result)
+            taskHistory.transition(.tagTranslations, id: run, to: .completed, detail: tagTranslationMessage, fraction: 1)
             invalidateTagSummaries()
             loadError = nil
+        } catch is CancellationError {
+            taskHistory.transition(.tagTranslations, id: run, to: .cancelled)
         } catch {
+            if Task.isCancelled {
+                taskHistory.transition(.tagTranslations, id: run, to: .cancelled)
+                return
+            }
+            taskHistory.transition(.tagTranslations, id: run, to: .failed, detail: error.localizedDescription)
             tagTranslationMessage = error.localizedDescription
             loadError = error.localizedDescription
             refreshTagTranslationStatus()
@@ -1732,92 +1746,6 @@ final class CatalogStore: BookCardLibrary {
     func readingState(for book: LibraryBook) -> BookReadingState? {
         guard let bookID = book.databaseID else { return nil }
         return readingStates[bookID]
-    }
-
-    func taskCenterSnapshots(localizer: AppLocalizer) -> [LibraryTaskSnapshot] {
-        var snapshots: [LibraryTaskSnapshot] = []
-        if isScanning {
-            snapshots.append(.init(
-                kind: .scan,
-                title: localizer.string(.scanLibrary),
-                detail: scanProgress.phase,
-                state: .running,
-                fractionCompleted: scanProgress.fractionCompleted,
-                canCancel: true
-            ))
-        }
-        if metadataBatchProgress.isActive || metadataBatchProgress.state == .completed {
-            let total = max(metadataBatchProgress.total, 1)
-            snapshots.append(.init(
-                kind: .metadata,
-                title: localizer.string(.metadataBatch),
-                detail: metadataBatchProgress.lastError ?? metadataBatchProgress.currentTitle,
-                state: metadataBatchProgress.state == .paused ? .paused : (metadataBatchProgress.state == .completed ? .completed : .running),
-                fractionCompleted: Double(metadataBatchProgress.processed) / Double(total),
-                canPause: metadataBatchProgress.state == .running,
-                canResume: metadataBatchProgress.state == .paused,
-                canCancel: metadataBatchProgress.isActive
-            ))
-        }
-        if let batch = importPipelineSnapshot.activeBatch {
-            let state: LibraryTaskRunState = switch batch.status {
-            case .running: .running
-            case .waitingForReview, .paused: .paused
-            case .completed: .completed
-            }
-            let processed = min(batch.readyCount + batch.deferredCount + batch.failedCount, batch.totalCount)
-            snapshots.append(.init(
-                kind: .importPipeline,
-                title: localizer.string(.importLibrary),
-                detail: importPipelineMessage ?? batch.pauseReason,
-                state: state,
-                fractionCompleted: batch.stage == .metadata && batch.totalCount > 0
-                    ? Double(processed) / Double(batch.totalCount)
-                    : nil,
-                canPause: isProcessingImportPipeline,
-                canCancel: isProcessingImportPipeline
-            ))
-        }
-        if isImporting {
-            snapshots.append(.init(kind: .externalImport, title: localizer.string(.importExternalLibrary), detail: importProgress.phase, state: .running, fractionCompleted: importProgress.fractionCompleted, canCancel: true))
-        }
-        if isUpdatingWorkCharacterIndex {
-            snapshots.append(.init(kind: .workCharacterIndex, title: localizer.string(.workCharacterIndex), detail: workCharacterIndexMessage, state: .running, fractionCompleted: nil, canCancel: true))
-        }
-        if isRefreshingCollectionRecommendations {
-            snapshots.append(.init(kind: .collectionRecommendations, title: localizer.string(.collectionRecommendationsRebuild), detail: collectionRecommendationRefreshProgress.phase, state: .running, fractionCompleted: collectionRecommendationRefreshProgress.fractionCompleted, canCancel: true))
-        }
-        if isRefreshingVersionRecommendations {
-            snapshots.append(.init(kind: .versionRecommendations, title: localizer.string(.versionRecommendationsRebuild), detail: versionRecommendationRefreshProgress.phase, state: .running, fractionCompleted: versionRecommendationRefreshProgress.fractionCompleted, canCancel: true))
-        }
-        if isUpdatingCoverVectors {
-            snapshots.append(.init(kind: .coverVectors, title: localizer.string(.coverVectors), detail: coverVectorProgress.phase, state: .running, fractionCompleted: coverVectorProgress.fractionCompleted, canCancel: true))
-        }
-        if isUpdatingSemanticTitleVectors {
-            snapshots.append(.init(
-                kind: .semanticTitleVectors,
-                title: localizer.string(.semanticSeriesRecommendations),
-                detail: semanticTitleVectorProgress.phase,
-                state: .running,
-                fractionCompleted: semanticTitleVectorProgress.fractionCompleted,
-                canCancel: true
-            ))
-        }
-        if isUpdatingTagTranslations {
-            snapshots.append(.init(kind: .tagTranslations, title: localizer.string(.tagTranslations), detail: tagTranslationMessage, state: .running, fractionCompleted: nil))
-        }
-        if let failure = lastTaskFailure,
-           !snapshots.contains(where: { $0.kind == failure.kind }) {
-            snapshots.append(.init(
-                kind: failure.kind,
-                title: failure.title,
-                detail: failure.detail,
-                state: .failed,
-                fractionCompleted: nil,
-                canResume: failure.canRetry
-            ))
-        }
-        return snapshots
     }
 
     var backups: LibraryBackupService? { service.backupService }
@@ -2455,6 +2383,7 @@ final class CatalogStore: BookCardLibrary {
             phase: collectionRecommendationMessage ?? "",
             fractionCompleted: 0
         )
+        let run = taskHistory.begin(.collectionRecommendations)
         let taskGeneration = UUID()
         mutationTaskGenerations["collectionRecommendationRefreshTask"] = taskGeneration
         let service = service
@@ -2479,12 +2408,14 @@ final class CatalogStore: BookCardLibrary {
                 }
                 reloadCollectionRecommendations()
                 collectionRecommendationMessage = phases.completed
+                taskHistory.transition(.collectionRecommendations, id: run, to: .completed, detail: collectionRecommendationMessage, fraction: 1)
             } catch {
                 guard !Task.isCancelled else {
                     return
                 }
                 loadError = error.localizedDescription
                 collectionRecommendationMessage = error.localizedDescription
+                taskHistory.transition(.collectionRecommendations, id: run, to: .failed, detail: error.localizedDescription)
             }
             isRefreshingCollectionRecommendations = false
         }
@@ -2506,6 +2437,7 @@ final class CatalogStore: BookCardLibrary {
             phase: collectionRecommendationMessage ?? "",
             fractionCompleted: 0
         )
+        let run = taskHistory.begin(.collectionRecommendations)
         let taskGeneration = UUID()
         mutationTaskGenerations["collectionRecommendationRefreshTask"] = taskGeneration
         let service = service
@@ -2533,12 +2465,14 @@ final class CatalogStore: BookCardLibrary {
                 collectionRecommendationMessage = didUpdate
                     ? phases.completed
                     : (localizer?.string(.recommendationsNoIncrementalChanges) ?? phases.completed)
+                taskHistory.transition(.collectionRecommendations, id: run, to: .completed, detail: collectionRecommendationMessage, fraction: 1)
             } catch {
                 guard !Task.isCancelled else {
                     return
                 }
                 loadError = error.localizedDescription
                 collectionRecommendationMessage = error.localizedDescription
+                taskHistory.transition(.collectionRecommendations, id: run, to: .failed, detail: error.localizedDescription)
             }
             isRefreshingCollectionRecommendations = false
         }
@@ -2586,6 +2520,7 @@ final class CatalogStore: BookCardLibrary {
 
         isUpdatingWorkCharacterIndex = true
         workCharacterIndexMessage = phase
+        let run = taskHistory.begin(.workCharacterIndex)
         let taskGeneration = UUID()
         mutationTaskGenerations["workCharacterIndexTask"] = taskGeneration
         let service = service
@@ -2608,11 +2543,13 @@ final class CatalogStore: BookCardLibrary {
                     : localizer.string(.workCharacterIndexNoChanges)
                 if result.didChange { invalidateWorkDetails() }
                 loadError = nil
+                taskHistory.transition(.workCharacterIndex, id: run, to: .completed, detail: workCharacterIndexMessage, fraction: 1)
             } catch {
                 guard !Task.isCancelled else {
                     return
                 }
                 workCharacterIndexMessage = error.localizedDescription
+                taskHistory.transition(.workCharacterIndex, id: run, to: .failed, detail: error.localizedDescription)
                 loadError = error.localizedDescription
             }
         }
@@ -2678,6 +2615,7 @@ final class CatalogStore: BookCardLibrary {
             phase: versionRecommendationMessage ?? "",
             fractionCompleted: 0
         )
+        let run = taskHistory.begin(.versionRecommendations)
         let taskGeneration = UUID()
         mutationTaskGenerations["versionRecommendationRefreshTask"] = taskGeneration
         let service = service
@@ -2703,12 +2641,14 @@ final class CatalogStore: BookCardLibrary {
                 }
                 reloadVersionRecommendations()
                 versionRecommendationMessage = phases.completed
+                taskHistory.transition(.versionRecommendations, id: run, to: .completed, detail: versionRecommendationMessage, fraction: 1)
             } catch {
                 guard !Task.isCancelled else {
                     return
                 }
                 loadError = error.localizedDescription
                 versionRecommendationMessage = error.localizedDescription
+                taskHistory.transition(.versionRecommendations, id: run, to: .failed, detail: error.localizedDescription)
             }
             isRefreshingVersionRecommendations = false
         }
@@ -2730,6 +2670,7 @@ final class CatalogStore: BookCardLibrary {
             phase: versionRecommendationMessage ?? "",
             fractionCompleted: 0
         )
+        let run = taskHistory.begin(.versionRecommendations)
         let taskGeneration = UUID()
         mutationTaskGenerations["versionRecommendationRefreshTask"] = taskGeneration
         let service = service
@@ -2757,12 +2698,14 @@ final class CatalogStore: BookCardLibrary {
                 versionRecommendationMessage = didUpdate
                     ? phases.completed
                     : (localizer?.string(.recommendationsNoIncrementalChanges) ?? phases.completed)
+                taskHistory.transition(.versionRecommendations, id: run, to: .completed, detail: versionRecommendationMessage, fraction: 1)
             } catch {
                 guard !Task.isCancelled else {
                     return
                 }
                 loadError = error.localizedDescription
                 versionRecommendationMessage = error.localizedDescription
+                taskHistory.transition(.versionRecommendations, id: run, to: .failed, detail: error.localizedDescription)
             }
             isRefreshingVersionRecommendations = false
         }
@@ -2893,6 +2836,7 @@ final class CatalogStore: BookCardLibrary {
         isUpdatingSemanticTitleVectors = true
         semanticTitleVectorMessage = phase
         semanticTitleVectorProgress = .init(phase: phase, completed: 0, total: 1, failed: 0)
+        let run = taskHistory.begin(.semanticTitleVectors)
         let taskGeneration = UUID()
         mutationTaskGenerations["semanticTitleVectorIndexTask"] = taskGeneration
         let service = service
@@ -2906,7 +2850,8 @@ final class CatalogStore: BookCardLibrary {
             do {
                 let stats = try await operation(service, phase) { progress in
                     Task { @MainActor in
-                        guard self.mutationTaskGenerations["semanticTitleVectorIndexTask"] == taskGeneration, !self.isDeletingBook else { return }
+                        guard self.mutationTaskGenerations["semanticTitleVectorIndexTask"] == taskGeneration,
+                              self.isUpdatingSemanticTitleVectors, !self.isDeletingBook else { return }
                         self.semanticTitleVectorProgress = progress
                     }
                 }
@@ -2915,11 +2860,15 @@ final class CatalogStore: BookCardLibrary {
                 }
                 semanticTitleVectorStats = stats
                 semanticTitleVectorMessage = successMessage
+                taskHistory.transition(.semanticTitleVectors, id: run, to: .completed, detail: semanticTitleVectorMessage, fraction: 1)
             } catch is CancellationError {
                 guard mutationTaskGenerations["semanticTitleVectorIndexTask"] == taskGeneration else { return }
+                taskHistory.transition(.semanticTitleVectors, id: run, to: .cancelled)
                 semanticTitleVectorMessage = localizer.string(.semanticSeriesIndexCancelled)
             } catch {
+                guard !Task.isCancelled else { return }
                 semanticTitleVectorMessage = error.localizedDescription
+                taskHistory.transition(.semanticTitleVectors, id: run, to: .failed, detail: error.localizedDescription)
             }
         }
     }
@@ -3001,6 +2950,7 @@ final class CatalogStore: BookCardLibrary {
         isUpdatingCoverVectors = true
         coverVectorMessage = phase
         coverVectorProgress = CoverVectorIndexProgress(phase: phase, completed: 0, total: 1, failed: 0)
+        let run = taskHistory.begin(.coverVectors)
         let taskGeneration = UUID()
         mutationTaskGenerations["coverVectorIndexTask"] = taskGeneration
         let service = service
@@ -3021,11 +2971,13 @@ final class CatalogStore: BookCardLibrary {
                 coverVectorStats = stats
                 coverVectorMessage = successMessage
                 completion?(true)
+                taskHistory.transition(.coverVectors, id: run, to: .completed, detail: coverVectorMessage, fraction: 1)
             } catch {
                 guard !Task.isCancelled else {
                     return
                 }
                 coverVectorMessage = error.localizedDescription
+                taskHistory.transition(.coverVectors, id: run, to: .failed, detail: error.localizedDescription)
                 completion?(false)
             }
             isUpdatingCoverVectors = false
@@ -3486,7 +3438,9 @@ final class CatalogStore: BookCardLibrary {
         }
 
         isScanning = true
-        lastScanRootURL = rootURL
+        let run = taskHistory.begin(.scan) { [weak self] strings in
+            self?.scanLibrary(rootURL: rootURL, localizer: strings, onCompletion: onCompletion)
+        }
         let taskGeneration = UUID()
         mutationTaskGenerations["scanTask"] = taskGeneration
         let service = service
@@ -3524,23 +3478,20 @@ final class CatalogStore: BookCardLibrary {
                 reloadImportPipeline()
                 updateWorkCharacterIndexIfNeeded(localizer: localizer)
                 updateMissingCoverVectors(localizer: localizer)
-                if lastTaskFailure?.kind == .scan { lastTaskFailure = nil }
+                taskHistory.transition(.scan, id: run, to: .completed, detail: scanSummary, fraction: 1)
             } catch {
                 guard !Task.isCancelled else {
                     return
                 }
                 loadError = error.localizedDescription
-                lastTaskFailure = .init(
-                    kind: .scan,
-                    title: localizer.string(.scanLibrary),
-                    detail: error.localizedDescription,
-                    canRetry: true
-                )
+                taskHistory.transition(.scan, id: run, to: .failed, detail: error.localizedDescription)
             }
         }
     }
 
     func cancelLibraryScan() {
+        taskHistory.transition(.scan, id: taskHistory.owners[.scan], to: .cancelled)
+        mutationTaskGenerations["scanTask"] = UUID()
         retireMutationTask(scanTask)
         scanTask = nil
         isScanning = false
@@ -3553,7 +3504,6 @@ final class CatalogStore: BookCardLibrary {
         }
 
         isImporting = true
-        lastImportFolderURL = folderURL
         importSummary = nil
         importBackupPath = nil
         importProgress = ExternalLibraryImportProgress(
@@ -3561,6 +3511,9 @@ final class CatalogStore: BookCardLibrary {
             completed: 0,
             total: 7
         )
+        let run = taskHistory.begin(.externalImport) { [weak self] strings in
+            self?.importExhentaiMangaManager(from: folderURL, localizer: strings)
+        }
         let taskGeneration = UUID()
         mutationTaskGenerations["importTask"] = taskGeneration
         let service = service
@@ -3590,66 +3543,62 @@ final class CatalogStore: BookCardLibrary {
                 updateWorkCharacterIndexIfNeeded(localizer: localizer)
                 updateMissingCoverVectors(localizer: localizer)
                 loadError = nil
-                if lastTaskFailure?.kind == .externalImport { lastTaskFailure = nil }
+                taskHistory.transition(.externalImport, id: run, to: .completed, detail: importSummary, fraction: 1)
             } catch is CancellationError {
+                self?.taskHistory.transition(.externalImport, id: run, to: .cancelled)
                 return
             } catch {
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 loadError = error.localizedDescription
                 importSummary = error.localizedDescription
-                lastTaskFailure = .init(
-                    kind: .externalImport,
-                    title: localizer.string(.importExternalLibrary),
-                    detail: error.localizedDescription,
-                    canRetry: true
-                )
+                taskHistory.transition(.externalImport, id: run, to: .failed, detail: error.localizedDescription)
             }
         }
     }
 
     func cancelImport() {
+        taskHistory.transition(.externalImport, id: taskHistory.owners[.externalImport], to: .cancelled)
+        mutationTaskGenerations["importTask"] = UUID()
         retireMutationTask(importTask)
         importTask = nil
         isImporting = false
     }
 
-    func retryLastFailedTask(localizer: AppLocalizer) {
-        guard let failure = lastTaskFailure else { return }
-        switch failure.kind {
-        case .scan:
-            if let lastScanRootURL { scanLibrary(rootURL: lastScanRootURL, localizer: localizer) }
-        case .externalImport:
-            if let lastImportFolderURL { importExhentaiMangaManager(from: lastImportFolderURL, localizer: localizer) }
-        case .metadata:
-            resumeMetadataBatch(localizer: localizer)
-        case .importPipeline, .workCharacterIndex, .collectionRecommendations, .versionRecommendations,
-             .coverVectors, .semanticTitleVectors, .tagTranslations, .lastFailure:
-            break
-        }
-    }
-
     func cancelCoverVectorTask() {
+        taskHistory.transition(.coverVectors, id: taskHistory.owners[.coverVectors], to: .cancelled)
+        mutationTaskGenerations["coverVectorIndexTask"] = UUID()
         retireMutationTask(coverVectorIndexTask)
         coverVectorIndexTask = nil
         isUpdatingCoverVectors = false
     }
 
     func cancelSemanticTitleVectorTask() {
+        taskHistory.transition(.semanticTitleVectors, id: taskHistory.owners[.semanticTitleVectors], to: .cancelled)
         retireMutationTask(semanticTitleVectorIndexTask)
         semanticTitleVectorIndexTask = nil
         isUpdatingSemanticTitleVectors = false
     }
 
-    func cancelRecommendationTasks() {
-        retireMutationTask(collectionRecommendationRefreshTask)
-        retireMutationTask(versionRecommendationRefreshTask)
-        collectionRecommendationRefreshTask = nil
-        versionRecommendationRefreshTask = nil
-        isRefreshingCollectionRecommendations = false
-        isRefreshingVersionRecommendations = false
+    func cancelRecommendationTask(_ kind: LibraryTaskKind) {
+        switch kind {
+        case .collectionRecommendations:
+            mutationTaskGenerations["collectionRecommendationRefreshTask"] = UUID()
+            retireMutationTask(collectionRecommendationRefreshTask)
+            collectionRecommendationRefreshTask = nil
+            isRefreshingCollectionRecommendations = false
+        case .versionRecommendations:
+            mutationTaskGenerations["versionRecommendationRefreshTask"] = UUID()
+            retireMutationTask(versionRecommendationRefreshTask)
+            versionRecommendationRefreshTask = nil
+            isRefreshingVersionRecommendations = false
+        default: return
+        }
+        taskHistory.transition(kind, id: taskHistory.owners[kind], to: .cancelled)
     }
 
     func cancelWorkCharacterIndexTask() {
+        taskHistory.transition(.workCharacterIndex, id: taskHistory.owners[.workCharacterIndex], to: .cancelled)
+        mutationTaskGenerations["workCharacterIndexTask"] = UUID()
         retireMutationTask(workCharacterIndexTask)
         workCharacterIndexTask = nil
         isUpdatingWorkCharacterIndex = false
@@ -3842,13 +3791,20 @@ final class CatalogStore: BookCardLibrary {
             .compactMap { $0 } + Array(retiredMutationTasks.values)
         let metadataTask = manualMetadataTask
         metadataTask?.cancel()
+        for (kind, id) in taskHistory.owners where kind != .tagTranslations {
+            if kind == .metadata {
+                taskHistory.transition(kind, id: id, to: .paused, fraction: metadataTaskFraction)
+            } else {
+                taskHistory.transition(kind, id: id, to: .cancelled)
+            }
+        }
         tasks.forEach { $0.cancel() }
         _ = try? await metadataTask?.value
         for task in tasks { await task.value }
         await organizationTail?.value
         if var batch = try? service.loadImportPipelineSnapshot().activeBatch, batch.status == .running {
             batch.status = .paused
-            try? service.updateImportPipelineBatch(batch)
+            try? persistImportBatch(batch)
         }
         isRefreshingVersionRecommendations = false
         isRefreshingCollectionRecommendations = false
@@ -3888,10 +3844,64 @@ final class CatalogStore: BookCardLibrary {
     func reloadImportPipeline() {
         do {
             try service.reconcileImportPipeline(books: books)
-            importPipelineSnapshot = try service.loadImportPipelineSnapshot()
+            try readImportReviewState()
         } catch {
             importPipelineMessage = error.localizedDescription
             loadError = error.localizedDescription
+        }
+    }
+
+    private func persistImportBatch(_ batch: ImportPipelineBatch) throws {
+        try service.updateImportPipelineBatch(batch)
+        importPipelineSnapshot.activeBatch = batch.status == .completed ? nil : batch
+        taskHistory.reload()
+    }
+
+    private func readImportReviewState() throws {
+        importPipelineSnapshot = try service.loadImportPipelineSnapshot()
+        importReviewHistory = try service.importReviewHistory()
+        importReviewMembers = try importPipelineSnapshot.activeBatch.map { try historyMembers(batchID: $0.id) } ?? []
+        taskHistory.reload()
+    }
+
+    func historyMembers(batchID: Int64) throws -> [ImportReviewMember] {
+        try service.importReviewMembers(batchID: batchID)
+    }
+
+    // One owner for network work and confirmation. A replacement cannot publish an
+    // older result or restart analysis while its predecessor is still unwinding.
+    private func launchImportWork(bookID: Int64? = nil, _ operation: @escaping @MainActor () async throws -> Void) {
+        let generation = UUID()
+        mutationTaskGenerations["importPipelineTask"] = generation
+        retireMutationTask(importPipelineTask)
+        let predecessors = Array(retiredMutationTasks.values)
+        searchingReviewMemberID = bookID
+        processingImportBookID = bookID
+        isProcessingImportPipeline = true
+        importPipelineTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if mutationTaskGenerations["importPipelineTask"] == generation {
+                    searchingReviewMemberID = nil
+                    processingImportBookID = nil
+                    isProcessingImportPipeline = false
+                    importPipelineTask = nil
+                    reloadImportPipeline()
+                }
+            }
+            do {
+                for predecessor in predecessors { await predecessor.value }
+                try Task.checkCancellation()
+                try await operation()
+            } catch {
+                guard !Task.isCancelled, mutationTaskGenerations["importPipelineTask"] == generation else { return }
+                importPipelineMessage = error.localizedDescription
+                if var batch = try? service.loadImportPipelineSnapshot().activeBatch {
+                    batch.status = .paused
+                    batch.pauseReason = error.localizedDescription
+                    try? persistImportBatch(batch)
+                }
+            }
         }
     }
 
@@ -3903,75 +3913,45 @@ final class CatalogStore: BookCardLibrary {
         maximumCoverDistance: Double,
         localizer: AppLocalizer
     ) {
-        guard !isDeletingBook else { return }
-        guard !isProcessingImportPipeline, !metadataBatchProgress.isActive else { return }
+        guard !isDeletingBook, !isProcessingImportPipeline, !metadataBatchProgress.isActive else { return }
         reloadImportPipeline()
         importPipelineUsesSemanticSeries = useSemanticSeriesSimilarity
-        isProcessingImportPipeline = true
         importPipelineMessage = localizer.string(.starting)
-        let taskGeneration = UUID()
-        mutationTaskGenerations["importPipelineTask"] = taskGeneration
-        retireMutationTask(importPipelineTask)
-        let predecessors = Array(retiredMutationTasks.values)
-        importPipelineTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                if self.mutationTaskGenerations["importPipelineTask"] == taskGeneration {
-                    isProcessingImportPipeline = false
-                    importPipelineTask = nil
-                    reloadImportPipeline()
-                }
-            }
-            do {
-                // A quick pause/resume must finish the old item's cancellation bookkeeping
-                // before reading the batch snapshot for the replacement run.
-                for predecessor in predecessors { await predecessor.value }
-                try Task.checkCancellation()
-                guard var batch = try service.createImportPipelineBatch() else {
-                    importPipelineMessage = localizer.string(.metadataBatchNoEligibleBooks)
-                    return
-                }
-                if batch.stage == .metadata, batch.status == .paused {
-                    try prepareImportPipelineMetadataResume(batchID: batch.id)
-                }
-                batch.status = .running
-                batch.pauseReason = nil
-                try service.updateImportPipelineBatch(batch)
-                try await runImportPipeline(
-                    batch: batch,
-                    securityScopedRootURL: securityScopedRootURL,
-                    configuration: configuration,
-                    useCoverSimilarity: useCoverSimilarity,
-                    maximumCoverDistance: maximumCoverDistance,
-                    localizer: localizer
-                )
-            } catch is CancellationError {
+        launchImportWork { [self] in
+            guard var batch = try service.createImportPipelineBatch() else {
+                importPipelineMessage = localizer.string(.metadataBatchNoEligibleBooks)
                 return
-            } catch {
-                importPipelineMessage = error.localizedDescription
-                loadError = error.localizedDescription
-                if var batch = try? service.loadImportPipelineSnapshot().activeBatch {
-                    batch.status = .paused
-                    batch.pauseReason = error.localizedDescription
-                    try? service.updateImportPipelineBatch(batch)
-                }
             }
+            batch.status = .running
+            batch.pauseReason = nil
+            try persistImportBatch(batch)
+            try readImportReviewState()
+            try await runImportPipeline(batch: batch, securityScopedRootURL: securityScopedRootURL,
+                configuration: configuration, useCoverSimilarity: useCoverSimilarity,
+                maximumCoverDistance: maximumCoverDistance)
         }
     }
 
     func pauseImportPipeline() {
+        mutationTaskGenerations["importPipelineTask"] = UUID()
+        searchingReviewMemberID = nil
+        processingImportBookID = nil
         retireMutationTask(importPipelineTask)
         importPipelineTask = nil
         isProcessingImportPipeline = false
-        if var batch = importPipelineSnapshot.activeBatch {
+        if var batch = try? service.loadImportPipelineSnapshot().activeBatch {
             batch.status = .paused
             batch.pauseReason = "Paused by user."
-            try? service.updateImportPipelineBatch(batch)
+            try? persistImportBatch(batch)
         }
         reloadImportPipeline()
     }
 
     func retryImportPipelineItem(_ item: ImportPipelineItem, preferredGalleryURL: String? = nil) {
+        if importPipelineSnapshot.activeBatch?.id == item.batchID, item.batchID != nil {
+            // The review page owns retries for a live batch.
+            return
+        }
         var updated = item
         updated.batchID = nil
         updated.stage = .metadataPending
@@ -3990,6 +3970,10 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func skipImportPipelineMetadata(_ item: ImportPipelineItem) {
+        if let member = importReviewMembers.first(where: { $0.bookID == item.bookID }) {
+            setImportDecision(member, decision: .localOnly)
+            return
+        }
         var updated = item
         updated.stage = .completedMetadataSkipped
         updated.metadataSource = .skipped
@@ -4009,6 +3993,7 @@ final class CatalogStore: BookCardLibrary {
         do {
             try service.resetDismissedRecommendations(for: book)
             if book.status == .correct,
+               !importReviewMembers.contains(where: { $0.bookID == book.databaseID }),
                let bookID = book.databaseID,
                var item = try service.importPipelineItem(bookID: bookID) {
                 item.batchID = nil
@@ -4028,52 +4013,28 @@ final class CatalogStore: BookCardLibrary {
         guard !isDeletingBook else { return }
         guard !isProcessingImportPipeline,
               let initialBatch = (try? service.loadImportPipelineSnapshot())?.activeBatch,
-              initialBatch.status == .waitingForReview else {
+              initialBatch.status == .waitingForReview,
+              initialBatch.stage == .versionReview || initialBatch.stage == .collectionReview else {
             return
         }
 
-        isProcessingImportPipeline = true
-        let taskGeneration = UUID()
-        mutationTaskGenerations["importPipelineTask"] = taskGeneration
-        retireMutationTask(importPipelineTask)
-        importPipelineTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                if self.mutationTaskGenerations["importPipelineTask"] == taskGeneration {
-                    isProcessingImportPipeline = false
-                    importPipelineTask = nil
-                    reloadImportPipeline()
-                }
-            }
-            do {
-                var batch = initialBatch
-                switch batch.stage {
-                case .versionReview:
-                    let focus = try pipelineFocusBookIDs(batchID: batch.id, stages: [.versionReviewPending])
-                    guard try service.pendingVersionRecommendationCount(involving: focus) == 0 else { return }
-                    try movePipelineItems(
-                        batchID: batch.id,
-                        from: .versionReviewPending,
-                        to: .collectionAnalysisPending
-                    )
-                    batch.stage = .collectionAnalysis
-                    batch.status = .running
-                    batch.reviewCount = 0
-                    try service.updateImportPipelineBatch(batch)
-                    try await runImportCollectionAnalysis(
-                        batch: &batch,
-                        useSemanticSimilarity: importPipelineUsesSemanticSeries
-                    )
-                case .collectionReview:
-                    let focus = try pipelineCollectionFocusBookIDs(batchID: batch.id)
-                    guard try service.pendingCollectionRecommendationCount(involving: focus) == 0 else { return }
-                    try completeImportPipelineBatch(&batch)
-                default:
-                    return
-                }
-            } catch {
-                importPipelineMessage = error.localizedDescription
-                loadError = error.localizedDescription
+        launchImportWork { [self] in
+            var batch = initialBatch
+            switch batch.stage {
+            case .versionReview:
+                let focus = try pipelineFocusBookIDs(batchID: batch.id, stages: [.versionReviewPending])
+                guard try service.pendingVersionRecommendationCount(involving: focus) == 0 else { return }
+                batch.stage = .collectionAnalysis
+                batch.status = .running
+                batch.reviewCount = 0
+                try persistImportBatch(batch)
+                try await runImportCollectionAnalysis(batch: &batch, useSemanticSimilarity: importPipelineUsesSemanticSeries)
+            case .collectionReview:
+                let focus = try pipelineCollectionFocusBookIDs(batchID: batch.id)
+                guard try service.pendingCollectionRecommendationCount(involving: focus) == 0 else { return }
+                try completeImportPipelineBatch(&batch)
+            default:
+                return
             }
         }
     }
@@ -4083,30 +4044,27 @@ final class CatalogStore: BookCardLibrary {
         securityScopedRootURL: URL,
         configuration: MetadataBatchConfiguration,
         useCoverSimilarity: Bool,
-        maximumCoverDistance: Double,
-        localizer: AppLocalizer
+        maximumCoverDistance: Double
     ) async throws {
         var batch = initialBatch
         if batch.stage == .metadata {
             try await runImportMetadataStage(
                 batch: &batch,
                 securityScopedRootURL: securityScopedRootURL,
-                configuration: configuration,
-                localizer: localizer
+                configuration: configuration
             )
-            guard batch.status == .running else { return }
+            return
         }
         if batch.stage == .versionReview {
             let focus = try pipelineFocusBookIDs(batchID: batch.id, stages: [.versionReviewPending])
             if try service.pendingVersionRecommendationCount(involving: focus) > 0 {
                 batch.status = .waitingForReview
-                try service.updateImportPipelineBatch(batch)
+                try persistImportBatch(batch)
                 return
             }
-            try movePipelineItems(batchID: batch.id, from: .versionReviewPending, to: .collectionAnalysisPending)
             batch.stage = .collectionAnalysis
             batch.status = .running
-            try service.updateImportPipelineBatch(batch)
+            try persistImportBatch(batch)
         }
         if batch.stage == .versionAnalysis {
             try await runImportVersionAnalysis(
@@ -4120,7 +4078,7 @@ final class CatalogStore: BookCardLibrary {
             let focus = try pipelineCollectionFocusBookIDs(batchID: batch.id)
             if try service.pendingCollectionRecommendationCount(involving: focus) > 0 {
                 batch.status = .waitingForReview
-                try service.updateImportPipelineBatch(batch)
+                try persistImportBatch(batch)
                 return
             }
             try completeImportPipelineBatch(&batch)
@@ -4134,202 +4092,198 @@ final class CatalogStore: BookCardLibrary {
         }
     }
 
-    private func prepareImportPipelineMetadataResume(batchID: ImportPipelineBatch.ID) throws {
-        for var item in try service.importPipelineItems(batchID: batchID)
-            where item.stage == .metadataDeferred && item.retryAfter != nil {
-            item.stage = .metadataPending
-            item.retryAfter = nil
-            try service.updateImportPipelineItem(item)
-        }
-    }
-
-    private func updateImportPipelineCounts(_ batch: inout ImportPipelineBatch) throws {
-        let items = try service.importPipelineItems(batchID: batch.id)
-        batch.readyCount = items.count(where: {
-            $0.stage == .versionAnalysisPending
-                || $0.stage == .versionReviewPending
-                || $0.stage == .collectionAnalysisPending
-                || $0.stage == .collectionReviewPending
-                || $0.stage == .completed
-        })
-        batch.deferredCount = items.count(where: {
-            $0.stage == .metadataDeferred || $0.stage == .sourceNeedsAttention
-        })
-        try service.updateImportPipelineBatch(batch)
-        importPipelineSnapshot = try service.loadImportPipelineSnapshot()
-    }
-
     private func runImportMetadataStage(
-        batch: inout ImportPipelineBatch,
-        securityScopedRootURL: URL,
-        configuration: MetadataBatchConfiguration,
-        localizer: AppLocalizer
+        batch: inout ImportPipelineBatch, securityScopedRootURL: URL,
+        configuration: MetadataBatchConfiguration
     ) async throws {
-        var items = try service.importPipelineItems(batchID: batch.id)
-        let persistedBooks = try service.loadBooks()
-        var consecutiveTransientFailures = 0
-        for index in items.indices where items[index].stage == .metadataPending {
+        let work = importReviewMembers.filter { !$0.isReady && ($0.search == nil || $0.search?.isComplete == false && $0.search?.error != nil) }
+        let items = Dictionary(uniqueKeysWithValues: try service.importPipelineItems(batchID: batch.id).map { ($0.bookID, $0) })
+        var consecutiveFailures = 0
+        importPipelineMessage = nil
+        for member in work {
             try Task.checkCancellation()
-            guard let book = books.first(where: { $0.databaseID == items[index].bookID })
-                ?? persistedBooks.first(where: { $0.databaseID == items[index].bookID }) else {
-                items[index].stage = .sourceNeedsAttention
-                items[index].lastErrorKind = "missingBook"
-                items[index].lastErrorMessage = "The library record no longer exists."
-                try service.updateImportPipelineItem(items[index])
-                try updateImportPipelineCounts(&batch)
-                continue
-            }
-            guard book.exist, book.status != .broken, book.status != .missing else {
-                items[index].stage = .sourceNeedsAttention
-                items[index].lastErrorKind = "sourceUnavailable"
-                items[index].lastErrorMessage = "The source archive is missing or broken."
-                try service.updateImportPipelineItem(items[index])
-                try updateImportPipelineCounts(&batch)
-                continue
-            }
-
-            items[index].stage = .metadataRunning
-            items[index].attemptCount += 1
-            try service.updateImportPipelineItem(items[index])
-            importPipelineMessage = BookTitleFormatter.displayTitle(for: book, mode: metadataBatchTitleDisplayMode)
-
-            let result = await fetchImportPipelineMetadata(
-                book: book,
-                item: items[index],
-                securityScopedRootURL: securityScopedRootURL,
-                configuration: configuration
-            )
-            switch result {
-            case .success(let updatedBook, let source, let usedRemote):
-                consecutiveTransientFailures = 0
-                items[index].stage = .versionAnalysisPending
-                items[index].metadataSource = source
-                items[index].lastErrorKind = nil
-                items[index].lastErrorMessage = nil
-                items[index].retryAfter = nil
-                try service.updateImportPipelineItem(items[index])
-                applyBookUpdatesIncrementally([updatedBook])
-                try updateImportPipelineCounts(&batch)
-                if usedRemote, items[index].id != items.last?.id {
-                    try await waitForImportPipeline(seconds: configuration.nextDelaySeconds())
+            processingImportBookID = member.bookID
+            do {
+                try await discoverImportMember(member, rootURL: securityScopedRootURL, configuration: configuration,
+                    preferredURL: items[member.bookID]?.preferredGalleryURL, keyword: nil)
+                consecutiveFailures = 0
+            } catch let failure as ImportCandidateSearchFailure {
+                try Task.checkCancellation()
+                consecutiveFailures = Self.isTransientMetadataError(failure.underlying) ? consecutiveFailures + 1 : 0
+                if Self.isImportPipelineBlockingMetadataError(failure.underlying) || consecutiveFailures >= 3 {
+                    throw failure.underlying
                 }
-            case .deferred(let kind, let message, let transient):
-                if transient { consecutiveTransientFailures += 1 } else { consecutiveTransientFailures = 0 }
-                items[index].stage = .metadataDeferred
-                items[index].lastErrorKind = kind
-                items[index].lastErrorMessage = message
-                items[index].retryAfter = transient
-                    ? Timestamp.nowMilliseconds() + 60_000
-                    : nil
-                try service.updateImportPipelineItem(items[index])
-                try updateImportPipelineCounts(&batch)
-                if consecutiveTransientFailures >= 3 {
-                    batch.status = .paused
-                    batch.pauseReason = message
-                    try service.updateImportPipelineBatch(batch)
-                    importPipelineMessage = message
-                    return
-                }
-            case .pause(let kind, let message):
-                items[index].stage = .metadataPending
-                items[index].lastErrorKind = kind
-                items[index].lastErrorMessage = message
-                try service.updateImportPipelineItem(items[index])
-                batch.status = .paused
-                batch.pauseReason = message
-                try service.updateImportPipelineBatch(batch)
-                importPipelineMessage = message
-                return
-            case .cancelled:
-                items[index].stage = .metadataPending
-                try service.updateImportPipelineItem(items[index])
-                throw CancellationError()
             }
         }
-
-        items = try service.importPipelineItems(batchID: batch.id)
-        batch.readyCount = items.count(where: { $0.stage == .versionAnalysisPending })
-        batch.deferredCount = items.count(where: {
-            $0.stage == .metadataDeferred || $0.stage == .sourceNeedsAttention
-        })
-        batch.failedCount = 0
-        batch.stage = .versionAnalysis
-        batch.status = .running
-        try service.updateImportPipelineBatch(batch)
-        invalidateTagSummaries()
-        refresh()
-        updateWorkCharacterIndexIfNeeded(localizer: localizer)
+        try Task.checkCancellation()
+        batch.status = .waitingForReview
+        batch.pauseReason = nil
+        try persistImportBatch(batch)
+        importPipelineMessage = nil
     }
 
-    private func fetchImportPipelineMetadata(
-        book: LibraryBook,
-        item: ImportPipelineItem,
-        securityScopedRootURL: URL,
-        configuration: MetadataBatchConfiguration
-    ) async -> ImportPipelineMetadataResult {
-        do {
-            let galleryURL: URL?
-            if let preferred = item.preferredGalleryURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !preferred.isEmpty {
-                guard let url = URL(string: preferred), GalleryMetadataFetchService.isSupportedGalleryURL(url) else {
-                    return .deferred("invalidGalleryURL", BookMetadataEditError.invalidGalleryURL.localizedDescription, false)
+    private func discoverImportMember(
+        _ original: ImportReviewMember, rootURL: URL, configuration: MetadataBatchConfiguration,
+        preferredURL: String?, keyword: String?
+    ) async throws {
+        var member = original
+        var retries = 0
+        while true {
+            try Task.checkCancellation()
+            let result: ImportCandidateSearch
+            do {
+                result = try await service.discoverImportCandidates(for: member.book, rootURL: rootURL,
+                    configuration: configuration, preferredURL: preferredURL, keyword: keyword)
+            } catch {
+                try Task.checkCancellation()
+                let failure = error as? ImportCandidateSearchFailure
+                let cause = failure?.underlying ?? error
+                if !Self.isImportPipelineBlockingMetadataError(cause), Self.isTransientMetadataError(cause),
+                   retries < configuration.retryCount {
+                    if let partial = failure?.partial {
+                        member.recordSearch(partial)
+                        member = try saveImportDraft(member)
+                    }
+                    retries += 1
+                    try await waitForImportPipeline(seconds: 60 * retries + Int.random(in: 0...10))
+                    continue
                 }
-                galleryURL = url
-            } else {
-                let archiveURL = URL(fileURLWithPath: book.filepath)
-                galleryURL = try await Task.detached(priority: .utility) {
-                    try ArchiveWebInfoReader().galleryURL(
-                        in: archiveURL,
-                        securityScopedRootURL: securityScopedRootURL
-                    )
-                }.cancellableValue
+                let partial = failure?.partial ?? ImportCandidateSearch(queries: [preferredURL ?? keyword ?? member.book.hash],
+                    error: cause.localizedDescription, isComplete: false)
+                member.recordSearch(partial)
+                try saveImportDraft(member)
+                throw ImportCandidateSearchFailure(partial: partial, underlying: cause)
             }
-            if galleryURL == nil {
-                guard book.hash.range(of: #"^[A-Fa-f0-9]{40}$"#, options: .regularExpression) != nil else {
-                    return .deferred("invalidSHA1", "The source record does not contain a valid SHA1 hash.", false)
-                }
-                if let cached = try service.applyCachedMetadata(for: book) {
-                    return .success(cached, .localCache, false)
-                }
-            }
+            try Task.checkCancellation()
+            member.recordSearch(result)
+            try saveImportDraft(member)
+            return
+        }
+    }
 
-            var attempt = 0
-            while true {
-                do {
-                    let updated: LibraryBook
-                    let source: ImportMetadataSource
-                    if let galleryURL {
-                        updated = try await service.fetchMetadata(
-                            for: book,
-                            galleryURL: galleryURL,
-                            configuration: configuration.fetchConfiguration
-                        )
-                        source = .galleryURL
-                    } else {
-                        updated = try await service.fetchMetadata(for: book, configuration: configuration.fetchConfiguration)
-                        source = .hashSearch
-                    }
-                    return .success(updated, source, true)
-                } catch {
-                    if Task.isCancelled { return .cancelled }
-                    if Self.isImportPipelineBlockingMetadataError(error) {
-                        return .pause(String(describing: error), error.localizedDescription)
-                    }
-                    if Self.isTransientMetadataError(error), attempt < configuration.retryCount {
-                        attempt += 1
-                        try await waitForImportPipeline(seconds: 60 * attempt + Int.random(in: 0...10))
-                        continue
-                    }
-                    return .deferred(
-                        String(describing: error),
-                        error.localizedDescription,
-                        Self.isTransientMetadataError(error)
-                    )
+    @discardableResult
+    private func saveImportDraft(_ member: ImportReviewMember) throws -> ImportReviewMember {
+        let saved = try service.saveImportReviewMember(member)
+        if let index = importReviewMembers.firstIndex(where: { $0.bookID == member.bookID && $0.batchID == member.batchID }) {
+            let wasReady = importReviewMembers[index].isReady
+            if wasReady != saved.isReady {
+                let change = saved.isReady ? 1 : -1
+                importPipelineSnapshot.activeBatch?.readyCount += change
+                if let batchIndex = importReviewHistory.firstIndex(where: { $0.id == member.batchID }) {
+                    importReviewHistory[batchIndex].readyCount += change
                 }
             }
+            importReviewMembers[index] = saved
+        }
+        return saved
+    }
+
+    func searchImportMember(_ member: ImportReviewMember, keyword: String?, preferredURL: String?,
+                            rootURL: URL, configuration: MetadataBatchConfiguration) {
+        guard !isDeletingBook, !member.isDeleted,
+              !isProcessingImportPipeline || searchingReviewMemberID == member.bookID,
+              let batch = importPipelineSnapshot.activeBatch, batch.stage == .metadata, batch.id == member.batchID else { return }
+        launchImportWork(bookID: member.bookID) { [self] in
+            let current = try service.prepareImportReviewRescan(batchID: batch.id, bookID: member.bookID, revision: member.revision)
+            if let index = importReviewMembers.firstIndex(where: { $0.bookID == current.bookID }) {
+                importReviewMembers[index] = current
+            }
+            try await discoverImportMember(current, rootURL: rootURL, configuration: configuration,
+                preferredURL: preferredURL, keyword: keyword)
+            importPipelineMessage = nil
+        }
+    }
+
+    func previewImportCandidate(_ candidate: ImportGalleryCandidate, member: ImportReviewMember,
+                                configuration: MetadataBatchConfiguration) {
+        guard !isDeletingBook, !isProcessingImportPipeline, !member.isDeleted,
+              let batch = importPipelineSnapshot.activeBatch, batch.stage == .metadata, batch.id == member.batchID,
+              let index = member.search?.candidates.firstIndex(where: { $0.id == candidate.id }) else { return }
+        launchImportWork(bookID: member.bookID) { [self] in
+            var updated = member
+            do {
+                let detail = try await service.previewImportCandidate(candidate, for: member.book, configuration: configuration)
+                try Task.checkCancellation()
+                guard detail != candidate else { return }
+                updated.search?.candidates[index] = detail
+                if let prior = member.search, prior.error != nil, prior.interruptedDiscoveryError == nil,
+                   updated.search?.candidates.allSatisfy({ $0.metadataForCommit != nil }) == true {
+                    updated.previousSearches.append(prior)
+                    updated.search?.error = nil
+                }
+            } catch {
+                try Task.checkCancellation()
+                updated.search?.error = error.localizedDescription
+                try saveImportDraft(updated)
+                throw error
+            }
+            try saveImportDraft(updated)
+        }
+    }
+
+    func loadMoreImportCandidates(_ member: ImportReviewMember, configuration: MetadataBatchConfiguration,
+                                  continuationURL: URL? = nil) {
+        guard !isDeletingBook, !isProcessingImportPipeline, !member.isDeleted,
+              let batch = importPipelineSnapshot.activeBatch, batch.stage == .metadata, batch.id == member.batchID,
+              let search = member.search, let next = continuationURL ?? search.continuationURLs?.first,
+              search.continuationURLs?.contains(next) == true else { return }
+        launchImportWork(bookID: member.bookID) { [self] in
+            var updated = member
+            do {
+                updated.search = try await service.loadMoreImportCandidates(for: member.book, search: search,
+                    continuationURL: next, configuration: configuration)
+            } catch let failure as ImportCandidateSearchFailure {
+                try Task.checkCancellation()
+                updated.search = failure.partial
+                try saveImportDraft(updated)
+                throw failure
+            }
+            try Task.checkCancellation()
+            if search.error != nil, search.error != updated.search?.error { updated.previousSearches.append(search) }
+            try saveImportDraft(updated)
+        }
+    }
+
+    func setImportDecision(_ member: ImportReviewMember, decision: ImportReviewDecision) {
+        guard !isDeletingBook, !isProcessingImportPipeline, !member.isDeleted,
+              let batch = importPipelineSnapshot.activeBatch, batch.stage == .metadata, batch.id == member.batchID else { return }
+        if let id = decision.candidateID,
+           member.search?.candidates.first(where: { $0.id == id })?.metadata == nil { return }
+        var updated = member
+        updated.decision = decision
+        updated.confirmationSource = decision.isDecided ? .individual : nil
+        do {
+            try saveImportDraft(updated)
         } catch {
-            if Task.isCancelled { return .cancelled }
-            return .deferred(String(describing: error), error.localizedDescription, false)
+            reloadImportPipeline()
+            importPipelineMessage = error.localizedDescription
+        }
+    }
+
+    func confirmImportReview(rootURL: URL, configuration: MetadataBatchConfiguration, useCoverSimilarity: Bool,
+                             useSemanticSeriesSimilarity: Bool, maximumCoverDistance: Double, localizer: AppLocalizer) {
+        guard !isDeletingBook, !isProcessingImportPipeline, !metadataBatchProgress.isActive,
+              let batch = importPipelineSnapshot.activeBatch, batch.stage == .metadata,
+              !importReviewMembers.isEmpty, importReviewMembers.allSatisfy(\.isReady) else { return }
+        importPipelineUsesSemanticSeries = useSemanticSeriesSimilarity
+        let members = importReviewMembers
+        let library = service
+        launchImportWork { [self] in
+            try await Task.detached(priority: .userInitiated) {
+                try ImportSourceValidation.validate(members: members, rootURL: rootURL)
+                try Task.checkCancellation()
+                let revisions = Dictionary(uniqueKeysWithValues: members.map { ($0.bookID, $0.revision) })
+                try library.commitImportReview(batchID: batch.id, expectedRevisions: revisions)
+            }.cancellableValue
+            try Task.checkCancellation()
+            invalidateTagSummaries()
+            refresh()
+            updateWorkCharacterIndexIfNeeded(localizer: localizer)
+            guard let committed = importPipelineSnapshot.activeBatch, committed.id == batch.id,
+                  committed.stage == .versionAnalysis else { return }
+            try await runImportPipeline(batch: committed, securityScopedRootURL: rootURL,
+                configuration: configuration, useCoverSimilarity: useCoverSimilarity,
+                maximumCoverDistance: maximumCoverDistance)
         }
     }
 
@@ -4360,22 +4314,21 @@ final class CatalogStore: BookCardLibrary {
                 focusBookIDs: focus
             )
         }.cancellableValue
+        try Task.checkCancellation()
         reloadVersionRecommendations()
         let pending = try service.pendingVersionRecommendationCount(involving: focus)
         if pending > 0 {
-            try movePipelineItems(batchID: batch.id, from: .versionAnalysisPending, to: .versionReviewPending)
             batch.stage = .versionReview
             batch.status = .waitingForReview
             batch.reviewCount = pending
-            try service.updateImportPipelineBatch(batch)
+            try persistImportBatch(batch)
             importPipelineMessage = "Version recommendations need review."
             return
         }
-        try movePipelineItems(batchID: batch.id, from: .versionAnalysisPending, to: .collectionAnalysisPending)
         batch.stage = .collectionAnalysis
         batch.status = .running
         batch.reviewCount = 0
-        try service.updateImportPipelineBatch(batch)
+        try persistImportBatch(batch)
         try await runImportCollectionAnalysis(
             batch: &batch,
             useSemanticSimilarity: importPipelineUsesSemanticSeries
@@ -4403,6 +4356,7 @@ final class CatalogStore: BookCardLibrary {
                 )
                 semanticConfiguration = .precisionFirst
             } catch {
+                try Task.checkCancellation()
                 // 系统模型资产和可重建索引不是导入硬依赖；失败时继续现有标题规则。
                 importPipelineMessage = "Semantic title model unavailable; using standard series rules."
             }
@@ -4413,14 +4367,14 @@ final class CatalogStore: BookCardLibrary {
                 semanticConfiguration: semanticConfiguration
             )
         }.cancellableValue
+        try Task.checkCancellation()
         reloadCollectionRecommendations()
         let pending = try service.pendingCollectionRecommendationCount(involving: focus)
         if pending > 0 {
-            try movePipelineItems(batchID: batch.id, from: .collectionAnalysisPending, to: .collectionReviewPending)
             batch.stage = .collectionReview
             batch.status = .waitingForReview
             batch.reviewCount = pending
-            try service.updateImportPipelineBatch(batch)
+            try persistImportBatch(batch)
             importPipelineMessage = "Collection recommendations need review."
             return
         }
@@ -4452,43 +4406,20 @@ final class CatalogStore: BookCardLibrary {
         })
     }
 
-    private func movePipelineItems(
-        batchID: ImportPipelineBatch.ID,
-        from source: ImportPipelineItemStage,
-        to destination: ImportPipelineItemStage
-    ) throws {
-        for var item in try service.importPipelineItems(batchID: batchID) where item.stage == source {
-            item.stage = destination
-            item.lastErrorKind = nil
-            item.lastErrorMessage = nil
-            try service.updateImportPipelineItem(item)
-        }
-    }
-
     private func completeImportPipelineBatch(_ batch: inout ImportPipelineBatch) throws {
         let now = Timestamp.nowMilliseconds()
-        for var item in try service.importPipelineItems(batchID: batch.id) {
-            switch item.stage {
-            case .versionAnalysisPending, .versionReviewPending, .collectionAnalysisPending, .collectionReviewPending:
-                item.stage = .completed
-                item.completedAt = now
-                try service.updateImportPipelineItem(item)
-            default:
-                break
-            }
-        }
         batch.stage = .completed
         batch.status = .completed
         batch.reviewCount = 0
         batch.completedAt = now
-        try service.updateImportPipelineBatch(batch)
-        importPipelineMessage = "Import batch completed."
+        try persistImportBatch(batch)
+        importPipelineMessage = nil
     }
 
     private static func isImportPipelineBlockingMetadataError(_ error: Error) -> Bool {
         guard let fetchError = error as? GalleryMetadataFetchError else { return false }
         switch fetchError {
-        case .ipBanned, .exHentaiAccessDenied, .missingExHentaiCookies, .httpStatus(429):
+        case .ipBanned, .exHentaiAccessDenied, .missingExHentaiCookies, .httpStatus(401), .httpStatus(403), .httpStatus(429):
             return true
         default:
             return false
@@ -4515,6 +4446,7 @@ final class CatalogStore: BookCardLibrary {
             return
         }
 
+        if metadataBatchProgress.state == .paused { cancelMetadataBatch() }
         let taskGeneration = UUID()
         mutationTaskGenerations["metadataBatchTask"] = taskGeneration
         retireMutationTask(metadataBatchTask)
@@ -4532,6 +4464,7 @@ final class CatalogStore: BookCardLibrary {
             return
         }
 
+        taskHistory.begin(.metadata)
         metadataBatchQueue = limitedBooks
         metadataBatchIndex = 0
         metadataBatchConfiguration = configuration
@@ -4555,6 +4488,7 @@ final class CatalogStore: BookCardLibrary {
 
         retireMutationTask(metadataBatchTask)
         metadataBatchTask = nil
+        taskHistory.transition(.metadata, id: taskHistory.owners[.metadata], to: .paused, fraction: metadataTaskFraction)
         metadataBatchProgress.state = .paused
         metadataBatchProgress.currentTitle = nil
         metadataBatchProgress.nextRequestAt = nil
@@ -4569,6 +4503,7 @@ final class CatalogStore: BookCardLibrary {
             return
         }
 
+        taskHistory.transition(.metadata, id: taskHistory.owners[.metadata], to: .running, fraction: metadataTaskFraction)
         metadataBatchProgress.state = .running
         let taskGeneration = UUID()
         mutationTaskGenerations["metadataBatchTask"] = taskGeneration
@@ -4578,6 +4513,8 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func cancelMetadataBatch() {
+        taskHistory.transition(.metadata, id: taskHistory.owners[.metadata], to: .cancelled, fraction: metadataTaskFraction)
+        mutationTaskGenerations["metadataBatchTask"] = UUID()
         retireMutationTask(metadataBatchTask)
         metadataBatchTask = nil
         metadataBatchQueue = []
@@ -4590,6 +4527,7 @@ final class CatalogStore: BookCardLibrary {
     }
 
     private func runMetadataBatch(localizer: AppLocalizer, generation: UUID) async {
+        guard !Task.isCancelled, mutationTaskGenerations["metadataBatchTask"] == generation else { return }
         guard let configuration = metadataBatchConfiguration else {
             metadataBatchProgress.state = .idle
             return
@@ -4663,6 +4601,11 @@ final class CatalogStore: BookCardLibrary {
             }
         }
 
+        guard !Task.isCancelled, mutationTaskGenerations["metadataBatchTask"] == generation else { return }
+        let finalError = metadataBatchProgress.failed > 0 ? metadataBatchProgress.lastError : nil
+        let result = ["\(metadataBatchProgress.processed)/\(metadataBatchProgress.total)", finalError].compactMap { $0 }.joined(separator: " · ")
+        taskHistory.transition(.metadata, id: taskHistory.owners[.metadata],
+                               to: metadataBatchProgress.failed == 0 ? .completed : .failed, detail: result, fraction: metadataTaskFraction)
         metadataBatchTask = nil
         metadataBatchConfiguration = nil
         metadataBatchProgress.state = .completed
@@ -4723,10 +4666,12 @@ final class CatalogStore: BookCardLibrary {
 
         metadataBatchProgress.nextRequestAt = Date().addingTimeInterval(TimeInterval(seconds))
         try await sleep(UInt64(seconds) * 1_000_000_000)
+        try Task.checkCancellation()
         metadataBatchProgress.nextRequestAt = nil
     }
 
     private func pauseMetadataBatch(with message: String) {
+        taskHistory.transition(.metadata, id: taskHistory.owners[.metadata], to: .paused, detail: message, fraction: metadataTaskFraction)
         retireMutationTask(metadataBatchTask)
         metadataBatchTask = nil
         metadataBatchProgress.state = .paused
@@ -5635,13 +5580,6 @@ private struct CoverImageSearchEntityAccumulator {
     var representativeBook: LibraryBook
     var matchedBookIDs: Set<LibraryBook.ID>
     var distance: Double
-}
-
-private enum ImportPipelineMetadataResult {
-    case success(LibraryBook, ImportMetadataSource, Bool)
-    case deferred(String, String, Bool)
-    case pause(String, String)
-    case cancelled
 }
 
 private final class InMemoryGalleryMetadataRepository: GalleryMetadataRepository {

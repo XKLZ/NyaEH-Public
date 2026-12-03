@@ -36,9 +36,15 @@ struct NetworkProxySettings: Codable, Equatable, Sendable {
     }
 }
 
+extension URLSession {
+    static let nyaehShared: URLSession = (try? TestRuntime.current.get())?.isImportTest == true
+        ? URLSession(configuration: .ephemeral) : .shared
+}
+
 extension URLSessionConfiguration {
     static func nyaehDefault(proxySettings: NetworkProxySettings = NetworkProxySettings()) -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.default
+        let configuration: URLSessionConfiguration = (try? TestRuntime.current.get())?.isImportTest == true
+            ? .ephemeral : .default
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 30
         configuration.connectionProxyDictionary = proxySettings.connectionProxyDictionary

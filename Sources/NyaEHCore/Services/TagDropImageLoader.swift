@@ -22,7 +22,7 @@ enum TagDropImageLoader {
 
     static func imageData(from providers: [NSItemProvider]) async throws -> Data {
         try await imageData(from: providers) { url in
-            try await URLSession.shared.data(from: url)
+            try await URLSession.nyaehShared.data(from: url)
         }
     }
 
@@ -239,7 +239,7 @@ enum TagPasteboardImageLoader {
 
     static func imageData(from pasteboard: NSPasteboard) async throws -> Data {
         try await imageData(from: pasteboard) { url in
-            try await URLSession.shared.data(from: url)
+            try await URLSession.nyaehShared.data(from: url)
         }
     }
 

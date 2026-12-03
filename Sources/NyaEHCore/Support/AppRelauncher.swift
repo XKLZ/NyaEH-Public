@@ -27,7 +27,7 @@ enum AppRelauncher {
     ) async throws {
         guard bundleURL.pathExtension == "app" else { throw RelaunchError.noApplicationBundle }
         if launch == nil, let runtime = try TestRuntime.current.get() {
-            guard runtime.profile == "development" else { throw RelaunchError.testHostRequiresLauncher }
+            guard runtime.profile == "development" || runtime.profile == "import-test" else { throw RelaunchError.testHostRequiresLauncher }
             try await restartDevelopmentHost(bundleURL: bundleURL, runtime: runtime)
             return // The script stops this exact instance after staging its replacement.
         }
@@ -56,14 +56,18 @@ enum AppRelauncher {
     private static func restartDevelopmentHost(bundleURL: URL, runtime: TestRuntime) async throws {
         let bundle = bundleURL.standardizedFileURL
         let root = bundle.deletingLastPathComponent().deletingLastPathComponent()
-        guard bundle == root.appendingPathComponent("dist/NyaEHDev.app"),
+        let importTest = runtime.profile == "import-test"
+        let appName = importTest ? "dist/NyaEHImportTest.app" : "dist/NyaEHDev.app"
+        let data = importTest ? ".nyaeh-dev/import-test/Data" : ".nyaeh-dev/Application Support/NyaEH"
+        let source = importTest ? ".nyaeh-dev/import-test/Comics" : ".nyaeh-dev/comic"
+        guard bundle == root.appendingPathComponent(appName),
               bundle.resolvingSymlinksInPath() == bundle,
-              runtime.dataRoot == root.appendingPathComponent(".nyaeh-dev/Application Support/NyaEH"),
-              runtime.sourceRoot == root.appendingPathComponent(".nyaeh-dev/comic") else {
+              runtime.dataRoot.path == root.appendingPathComponent(data).path,
+              runtime.sourceRoot.path == root.appendingPathComponent(source).path else {
             throw RelaunchError.invalidDevelopmentBundle
         }
         let script = root.appendingPathComponent("script/build_and_run.sh")
-        let log = root.appendingPathComponent(".nyaeh-dev/restart.log")
+        let log = root.appendingPathComponent(importTest ? ".nyaeh-dev/import-test/Logs/restart.log" : ".nyaeh-dev/restart.log")
         if !FileManager.default.fileExists(atPath: log.path) {
             _ = FileManager.default.createFile(atPath: log.path, contents: nil)
         }
@@ -71,6 +75,7 @@ enum AppRelauncher {
         try output.seekToEnd()
         let process = Process()
         process.executableURL = script
+        if importTest { process.arguments = ["--import-test"] }
         process.currentDirectoryURL = root
         process.standardOutput = output
         process.standardError = output

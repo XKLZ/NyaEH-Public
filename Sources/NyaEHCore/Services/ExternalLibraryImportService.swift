@@ -117,7 +117,7 @@ final class ExternalLibraryImportService {
                 }
 
                 let metadata = metadataByHash[hash]
-                try upsertGalleryMetadata(metadata: metadata, manga: manga, hash: hash, in: db)
+                try upsertGalleryMetadata(metadata: metadata, manga: manga, hash: hash, bookID: bookID, in: db)
                 metadataImported += 1
 
                 if merge(manga: manga, metadata: metadata, into: &book) {
@@ -238,52 +238,50 @@ final class ExternalLibraryImportService {
         metadata: ExternalMetadata?,
         manga: ExternalManga,
         hash: String,
+        bookID: LibraryBook.DatabaseID,
         in db: Database
     ) throws {
+        // A previously shared hash may still have a cache for a different edition.
+        // Merge into the metadata this particular book was displaying at import time.
+        let binding = try Row.fetchOne(db, sql: """
+            SELECT b.metadata, b.kind FROM book_gallery_bindings b
+            JOIN library_books l ON l.id = b.book_id AND l.hash = b.source_hash
+            WHERE b.book_id = ?
+            """, arguments: [bookID])
+        let previous: GalleryMetadata?
+        if let binding {
+            let data: Data? = binding["metadata"]
+            previous = try data.map { try JSONDecoder().decode(GalleryMetadata.self, from: $0) }
+        } else {
+            previous = try Row.fetchOne(db, sql: "SELECT * FROM gallery_metadata WHERE hash = ?", arguments: [hash])
+                .map(SQLiteGalleryMetadataRepository.metadata(from:))
+        }
+
         let source = metadata.map(ExternalMetadataOrManga.metadata) ?? .manga(manga)
         let gallery = galleryParts(from: source.url)
         let now = Timestamp.nowMilliseconds()
-        try db.execute(
-            sql: """
-                INSERT INTO gallery_metadata (
-                    hash, gallery_id, gallery_token, title, title_jpn, status,
-                    rating, tags, pages, posted, filesize, category, url,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(hash) DO UPDATE SET
-                    gallery_id = COALESCE(gallery_metadata.gallery_id, excluded.gallery_id),
-                    gallery_token = COALESCE(gallery_metadata.gallery_token, excluded.gallery_token),
-                    title = COALESCE(NULLIF(gallery_metadata.title, ''), excluded.title),
-                    title_jpn = COALESCE(NULLIF(gallery_metadata.title_jpn, ''), excluded.title_jpn),
-                    status = CASE WHEN gallery_metadata.status = ? THEN excluded.status ELSE gallery_metadata.status END,
-                    rating = COALESCE(gallery_metadata.rating, excluded.rating),
-                    tags = CASE WHEN gallery_metadata.tags = '[]' OR gallery_metadata.tags = '' THEN excluded.tags ELSE gallery_metadata.tags END,
-                    pages = COALESCE(gallery_metadata.pages, excluded.pages),
-                    posted = COALESCE(gallery_metadata.posted, excluded.posted),
-                    filesize = COALESCE(gallery_metadata.filesize, excluded.filesize),
-                    category = COALESCE(NULLIF(gallery_metadata.category, ''), excluded.category),
-                    url = COALESCE(NULLIF(gallery_metadata.url, ''), excluded.url),
-                    updated_at = excluded.updated_at
-                """,
-            arguments: [
-                hash,
-                gallery.id,
-                gallery.token,
-                source.title,
-                source.titleJpn,
-                status(from: source.status).rawValue,
-                source.rating,
-                normalizedTagsJSON(from: source.tags),
-                source.filecount,
-                source.posted,
-                source.filesize,
-                source.category,
-                source.url,
-                source.createdAtMilliseconds ?? now,
-                now,
-                BookStatus.unscanned.rawValue
-            ]
-        )
+        var merged = previous ?? GalleryMetadata(hash: hash, createdAt: source.createdAtMilliseconds ?? now, updatedAt: now)
+        merged.hash = hash
+        merged.galleryID = merged.galleryID ?? gallery.id
+        merged.galleryToken = merged.galleryToken ?? gallery.token
+        if merged.title?.isEmpty != false { merged.title = source.title }
+        if merged.titleJpn?.isEmpty != false { merged.titleJpn = source.titleJpn }
+        if merged.status == .unscanned { merged.status = status(from: source.status) }
+        merged.rating = merged.rating ?? source.rating
+        if merged.tags.isEmpty || merged.tags == "[]" { merged.tags = normalizedTagsJSON(from: source.tags) }
+        merged.pages = merged.pages ?? source.filecount
+        merged.posted = merged.posted ?? source.posted
+        merged.filesize = merged.filesize ?? source.filesize
+        if merged.category?.isEmpty != false { merged.category = source.category }
+        if merged.url?.isEmpty != false { merged.url = source.url }
+
+        let saved = try SQLiteGalleryMetadataRepository.upsert(merged, in: db)
+        if let binding {
+            let previousKind: String = binding["kind"]
+            let kind = saved.status == .correct ? "gallery" : previousKind
+            try db.execute(sql: "UPDATE book_gallery_bindings SET metadata = ?, kind = ? WHERE book_id = ?",
+                           arguments: [try JSONEncoder().encode(saved), kind, bookID])
+        }
     }
 
     private func merge(manga: ExternalManga, metadata: ExternalMetadata?, into book: inout LibraryBook) -> Bool {

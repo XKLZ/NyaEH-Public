@@ -71,6 +71,71 @@ struct ImportLibraryPresentationTests {
         #expect(ImportLibraryPresentation.matchesFilter(sample, item: nil, filter: .pending))
     }
 
+    @Test("locating the current book only clears the search or filter that hides it")
+    func locateProcessingBook() throws {
+        let inbox = (1...8).map { book(id: Int64($0), title: "Volume \($0)", status: .unscanned) }
+        let members = Dictionary(uniqueKeysWithValues: inbox.enumerated().map { index, book in
+            let id = Int64(index + 1)
+            return (id, ImportReviewMember(batchID: 1, bookID: id, book: book))
+        })
+        func locate(_ query: String, _ filter: ImportInboxFilter) throws -> (String, ImportInboxFilter, Int) {
+            try #require(ImportLibraryPresentation.location(of: 7, in: inbox, itemsByBookID: [:], query: query,
+                                                            filter: filter, reviewMembers: members, pageSize: 5))
+        }
+        let preserved = try locate("Volume", .review)
+        #expect(preserved == ("Volume", .review, 2))
+        let hiddenBySearch = try locate("missing title", .review)
+        #expect(hiddenBySearch == ("", .review, 2))
+        let hiddenByFilter = try locate("Volume 7", .attention)
+        #expect(hiddenByFilter == ("Volume 7", .pending, 1))
+        let hiddenByBoth = try locate("missing title", .attention)
+        #expect(hiddenByBoth == ("", .pending, 2))
+    }
+
+    @MainActor @Test("local candidate paging and unsubmitted text stay with each book until the batch changes")
+    func reviewDraftLifetime() {
+        let sample = book(id: 1, title: "Volume", status: .unscanned)
+        var member = ImportReviewMember(batchID: 1, bookID: 1, book: sample)
+        let drafts = ImportInlineReviewDrafts()
+        let draft = drafts.draft(for: member)
+        draft.input = "unsent"
+        draft.candidatePage = 2
+        var second = member
+        second.bookID = 2
+        #expect(drafts.draft(for: second).input.isEmpty)
+        #expect(drafts.draft(for: member) === draft)
+        #expect(draft.input == "unsent" && draft.candidatePage == 2)
+
+        let candidate = ImportGalleryCandidate(id: "1/token", title: "Volume",
+            url: URL(string: "https://example.test/g/1/token/")!)
+        #expect(draft.rankedCandidates(for: member).isEmpty)
+        member.search = ImportCandidateSearch(candidates: [candidate])
+        member.revision += 1
+        #expect(draft.rankedCandidates(for: member) == [candidate])
+        member.batchID = 2
+        let newDraft = drafts.draft(for: member)
+        #expect(newDraft !== draft)
+        #expect(newDraft.input.isEmpty && newDraft.candidatePage == 1)
+    }
+
+    @Test("live draft decisions determine which inbox rows require review or attention")
+    func reviewDraftFilters() {
+        let sample = book(id: 1, title: "Sample", status: .unscanned)
+        let item = pipelineItem(id: 1, bookID: 1, stage: .metadataPending)
+        var member = ImportReviewMember(batchID: 7, bookID: 1, book: sample,
+                                        search: ImportCandidateSearch(candidates: [], queries: ["sample"]))
+        func rows(_ filter: ImportInboxFilter) -> [LibraryBook] {
+            ImportLibraryPresentation.filteredBooks([sample], itemsByBookID: [1: item], query: "",
+                                                    filter: filter, reviewMembers: [1: member])
+        }
+        #expect(rows(.review) == [sample])
+        #expect(rows(.attention) == [sample])
+        member.decision = .localOnly
+        #expect(rows(.review).isEmpty)
+        #expect(rows(.attention).isEmpty)
+        #expect(rows(.all) == [sample])
+    }
+
     @Test("search and status filtering happen before pagination")
     func filteringProducesThePaginationInput() {
         let books = (1...12).map { id in
@@ -133,6 +198,10 @@ struct ImportLibraryPresentationTests {
         #expect(running[.metadata] == .running)
         #expect(running.primaryAction == .pause)
 
+        let metadataReview = presentation(batch: batch(status: .waitingForReview, stage: .metadata))
+        #expect(metadataReview[.metadata] == .waitingForReview)
+        #expect(metadataReview.primaryAction == .confirmMetadataReview)
+
         let review = presentation(batch: batch(status: .waitingForReview, stage: .versionReview))
         #expect(review[.metadata] == .completed)
         #expect(review[.version] == .waitingForReview)
@@ -155,6 +224,50 @@ struct ImportLibraryPresentationTests {
         )
         #expect(completed.primaryAction == .none)
         #expect(completed.progressFraction == 1)
+    }
+
+    @Test("only running workflow icons rotate, and reduce motion freezes them")
+    func workflowIconMotion() {
+        #expect(ImportWorkflowPhaseState.running.rotatesIcon(reduceMotion: false))
+        for state in [ImportWorkflowPhaseState.pending, .running, .waitingForReview, .paused, .needsAttention, .completed] {
+            #expect(!state.rotatesIcon(reduceMotion: true))
+            if state != .running { #expect(!state.rotatesIcon(reduceMotion: false)) }
+        }
+    }
+
+    @Test("batch history follows creation time and preserves an available selection before falling back")
+    func historyTimeline() {
+        var recent = batch(status: .completed, stage: .completed)
+        recent.id = 4
+        recent.createdAt = 9
+        var active = batch(status: .waitingForReview, stage: .metadata)
+        active.id = 7
+        active.createdAt = 2
+        var oldest = batch(status: .completed, stage: .completed)
+        oldest.id = 6
+        oldest.createdAt = 2
+        let timeline = ImportHistoryTimeline([recent, active, oldest])
+        #expect(timeline.batches.map(\.id) == [6, 7, 4])
+        #expect(timeline.selection(remembered: 6, active: 7)?.id == 6)
+        #expect(timeline.selection(remembered: 82, active: 7)?.id == 7)
+        #expect(timeline.selection(remembered: nil, active: nil)?.id == 4)
+        #expect(ImportHistoryTimeline([]).selection(remembered: 7, active: 9) == nil)
+    }
+
+    @Test("history shows known confirmation sources and keeps deleted and legacy states explicit")
+    func readOnlyHistoryDecision() {
+        let book = book(id: 6, title: "History", status: .correct)
+        var member = ImportReviewMember(batchID: 5, bookID: 6, book: book, decision: .accepted("7/abc"))
+        #expect(member.historyStatusKey == .reviewConfirmationUnrecorded)
+        member.confirmationSource = .automaticBatch
+        #expect(member.historyStatusKey == .reviewAutomaticallyAdopted)
+        member.confirmationSource = .individual
+        #expect(member.historyStatusKey == .reviewIndividuallyConfirmed)
+        member.isDeleted = true
+        #expect(member.historyStatusKey == .reviewDeleted)
+        member.isDeleted = false
+        member.decision = .legacyApplied
+        #expect(member.historyStatusKey == .reviewLegacy)
     }
 
     private func presentation(

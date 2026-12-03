@@ -55,7 +55,8 @@ enum SeriesMembership {
                           arguments: [collectionID]) ?? -1) + 1
     }
 
-    static func write(_ db: Database, members: [Member], collectionID: Int64?, order: Int?) throws {
+    static func write(_ db: Database, members: [Member], collectionID: Int64?, order: Int?,
+                      acceptingRecommendationID: Int64? = nil) throws {
         let now = Timestamp.nowMilliseconds()
         for member in members {
             let hidden = collectionID != nil || (member.groupID != nil && !member.isPrimary)
@@ -67,17 +68,19 @@ enum SeriesMembership {
             if collectionID != nil && member.collectionID != collectionID {
                 try db.execute(sql: """
                     UPDATE collection_recommendations SET status = 'stale', updated_at = ?
-                    WHERE status = 'pending' AND id IN (
+                    WHERE status = 'pending' AND id IS NOT ? AND id IN (
                         SELECT recommendation_id FROM collection_recommendation_members WHERE book_id = ?
                     )
-                    """, arguments: [now, member.id])
+                    """, arguments: [now, acceptingRecommendationID, member.id])
             }
         }
     }
 
-    static func assign(_ db: Database, members: [Member], to collectionID: Int64, order: Int? = nil) throws {
+    static func assign(_ db: Database, members: [Member], to collectionID: Int64, order: Int? = nil,
+                       acceptingRecommendationID: Int64? = nil) throws {
         let resolvedOrder = try order ?? existingOrder(in: collectionID, members: members) ?? nextOrder(db, collectionID: collectionID)
-        try write(db, members: members, collectionID: collectionID, order: resolvedOrder)
+        try write(db, members: members, collectionID: collectionID, order: resolvedOrder,
+                  acceptingRecommendationID: acceptingRecommendationID)
     }
 
     static func reconcile(_ db: Database, members: [Member]) throws {

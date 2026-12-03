@@ -18,3 +18,9 @@
 
 - Formal work and character routes now open the same merged browser as the development pickers. The navigation visit retains browsing state while a book covers the topic and releases it when the topic leaves the path.
 - The opt-in `topic-scroll` QA scenario measures endpoint settling and changed-frame intervals in the topic window. A frozen SwiftPM Debug build can use the same input sequence for a before-and-after comparison.
+- v24 adds fixed smart-import member snapshots, durable candidate review, per-book gallery choices and organization review history. Explicit confirmation commits the entire batch before version analysis.
+- The SwiftPM import-test launcher owns a persistent project-local data root and plist preferences. The manual host accepts user-selected archives and uses its own process identity for restart.
+- Smart-import confirmation checks the revisions of the whole fixed batch and applies eligible page-checked preselections atomically. History distinguishes individual and whole-batch choices.
+- Project-plist import testing creates, resolves and renews ordinary directory bookmarks. Its restart probe reuses the first process's bookmark and checks draft preservation on resolution failure.
+- Smart import keeps independent request intervals for search pages and gallery details across books. Search continuations belong to the review draft and advance only on request. Candidate display order and whole-batch automatic eligibility are independent.
+- v25 persists per-execution task history with a 50-ended-run retention window. Smart-import cards follow their original batch transactions and keep the full import history independent. Keyword requests normalize their outgoing text to NFC while review evidence retains the original input.

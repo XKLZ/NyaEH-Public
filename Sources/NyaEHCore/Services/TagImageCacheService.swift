@@ -12,7 +12,7 @@ actor TagImageCacheService {
 
     init(
         fileManager: FileManager = .default,
-        urlSession: URLSession = .shared,
+        urlSession: URLSession = .nyaehShared,
         rootURLProvider: @escaping @Sendable () throws -> URL = {
             try AppDataDirectory.rootURL()
                 .appendingPathComponent("TagImageCache", isDirectory: true)

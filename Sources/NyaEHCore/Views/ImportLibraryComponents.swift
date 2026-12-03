@@ -5,6 +5,10 @@ import SwiftUI
 struct ImportWorkflowCard: View {
     let presentation: ImportWorkflowPresentation
     let batch: ImportPipelineBatch?
+    let reviewMembers: [ImportReviewMember]?
+    let onShowPending: () -> Void
+    let processingBookID: Int64?
+    let onLocateProcessing: () -> Void
     let pipelineMessage: String?
     let localizer: AppLocalizer
     let onPrimaryAction: (ImportPipelinePrimaryAction) -> Void
@@ -16,11 +20,32 @@ struct ImportWorkflowCard: View {
             ProgressView(value: presentation.progressFraction)
                 .accessibilityLabel(localizer.string(.importProgress))
 
-            if let batch {
+            if let members = reviewMembers, let batch {
+                let automatic = members.count { $0.automaticCandidate != nil }
+                let pending = members.count { !$0.isReady }
+                HStack(spacing: 10) {
+                    Text(String(format: localizer.string(.reviewBatchCounts), batch.totalCount, automatic))
+                    Button(String(format: localizer.string(.reviewPendingCount), pending), action: onShowPending)
+                        .disabled(pending == 0)
+                        .accessibilityIdentifier("import-show-pending")
+                    if processingBookID != nil {
+                        Button(action: onLocateProcessing) {
+                            Label(localizer.string(.inlineLocateProcessing), systemImage: "scope")
+                        }
+                        .accessibilityIdentifier("import-locate-processing")
+                    }
+                }
+                .font(.callout.monospacedDigit())
+            } else if let batch {
                 batchMetrics(batch)
             }
 
-            if let message = pipelineMessage, !message.isEmpty {
+            if batch?.status == .paused {
+                Label(localizer.string(.importWorkflowPaused), systemImage: "pause.circle")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if let message = batch?.status == .paused ? batch?.pauseReason ?? pipelineMessage : pipelineMessage,
+               !message.isEmpty {
                 Label(message, systemImage: "info.circle")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -106,6 +131,7 @@ struct ImportWorkflowCard: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            .accessibilityIdentifier("import-start")
         case .pause:
             Button(role: .cancel) {
                 onPrimaryAction(.pause)
@@ -113,6 +139,16 @@ struct ImportWorkflowCard: View {
                 Label(localizer.string(.metadataBatchPause), systemImage: "pause.fill")
             }
             .controlSize(.large)
+            .accessibilityIdentifier("import-pause")
+        case .confirmMetadataReview:
+            let members = reviewMembers ?? []
+            Button(String(format: localizer.string(.reviewCommitCount), members.count { $0.automaticCandidate != nil })) {
+                onPrimaryAction(.confirmMetadataReview)
+            }
+                .disabled(members.isEmpty || !members.allSatisfy(\.isReady))
+                .accessibilityIdentifier("import-confirm-batch")
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
         case .openVersionReview:
             Button {
                 onPrimaryAction(.openVersionReview)
@@ -141,15 +177,21 @@ private struct ImportWorkflowPhaseView: View {
     let phase: ImportWorkflowPhase
     let state: ImportWorkflowPhaseState
     let localizer: AppLocalizer
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
                 Circle()
                     .fill(color.opacity(0.13))
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(color)
+                if state.rotatesIcon(reduceMotion: reduceMotion) {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                        let elapsed = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6)
+                        icon.rotationEffect(.degrees(360 * elapsed / 1.6))
+                    }
+                } else {
+                    icon
+                }
             }
             .frame(width: 32, height: 32)
 
@@ -163,6 +205,14 @@ private struct ImportWorkflowPhaseView: View {
         }
         .frame(minWidth: 72)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("import-phase-\(phase.rawValue)")
+    }
+
+    private var icon: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(color)
+            .accessibilityHidden(true)
     }
 
     private var symbol: String {
@@ -190,6 +240,7 @@ private struct ImportWorkflowPhaseView: View {
 
 struct ImportSettingsCard: View {
     let libraryRootPath: String?
+    let libraryRootError: L10nKey?
     let lastScanText: String
     let scanSummary: String?
     let isScanning: Bool
@@ -229,6 +280,12 @@ struct ImportSettingsCard: View {
                 }
             }
 
+            if let libraryRootError {
+                Label(localizer.string(libraryRootError), systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("import-library-root-error")
+            }
+
             if let scanSummary, !scanSummary.isEmpty {
                 Label(scanSummary, systemImage: "checkmark.circle")
                     .font(.footnote)
@@ -259,6 +316,7 @@ struct ImportSettingsCard: View {
 struct ImportInboxToolbar: View {
     @Binding var searchText: String
     @Binding var filter: ImportInboxFilter
+    let reviewingBatch: Bool
     let filteredCount: Int
     let totalCount: Int
     let localizer: AppLocalizer
@@ -299,16 +357,20 @@ struct ImportInboxToolbar: View {
             .textFieldStyle(.roundedBorder)
             .frame(minWidth: 180, idealWidth: 260, maxWidth: 320)
             .accessibilityLabel(localizer.string(.importInboxSearchPlaceholder))
+            .accessibilityIdentifier("import-inbox-search")
     }
 
     private var filterPicker: some View {
         Picker(localizer.string(.importInbox), selection: $filter) {
             ForEach(ImportInboxFilter.allCases) { filter in
-                Text(localizer.string(filter.titleKey)).tag(filter)
+                let key: L10nKey = reviewingBatch && filter == .pending ? .reviewCurrent
+                    : reviewingBatch && filter == .review ? .reviewBatchPending : filter.titleKey
+                Text(localizer.string(key)).tag(filter)
             }
         }
         .labelsHidden()
         .frame(width: 132)
+        .accessibilityIdentifier("import-inbox-filter")
     }
 
     private var count: some View {
@@ -341,12 +403,18 @@ struct ImportInboxBookRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            BookCoverThumbnail(book: book, width: 48, height: 68, cornerRadius: 7)
+            Button(action: onOpen) {
+                BookCoverThumbnail(book: book, width: 48, height: 68, cornerRadius: 7)
+            }.buttonStyle(.plain).accessibilityLabel(localizer.string(.details))
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(BookTitleFormatter.displayTitle(for: book, mode: titleDisplayMode))
-                    .font(.headline)
-                    .lineLimit(1)
+                Button(action: copyTitle) {
+                    HStack(spacing: 4) {
+                        Text(BookTitleFormatter.displayTitle(for: book, mode: titleDisplayMode))
+                            .font(.headline).lineLimit(1)
+                        if isTitleCopied { Image(systemName: "checkmark").font(.caption) }
+                    }
+                }.buttonStyle(.plain).help(localizer.string(isTitleCopied ? .titleCopied : .copyTitle))
                 Text(book.filepath)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -378,7 +446,6 @@ struct ImportInboxBookRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .onTapGesture(perform: onOpen)
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: localizer.string(.details), onOpen)
         .importGlassPanel(cornerRadius: 16, interactive: true)
@@ -386,13 +453,6 @@ struct ImportInboxBookRow: View {
 
     private var metadataRecoveryActions: some View {
         HStack(spacing: 4) {
-            Button(action: copyTitle) {
-                Image(systemName: isTitleCopied ? "checkmark" : "doc.on.doc")
-                    .frame(width: 12)
-            }
-            .accessibilityLabel(localizer.string(isTitleCopied ? .titleCopied : .copyTitle))
-            .help(localizer.string(isTitleCopied ? .titleCopied : .copyTitle))
-
             if let item {
                 Button {
                     onRetryFromPasteboard(item)
@@ -461,6 +521,7 @@ struct ImportInboxBookRow: View {
 
     private var actionMenu: some View {
         Menu {
+            Button(localizer.string(.details), action: onOpen)
             if let item, item.stage.supportsMetadataIntervention {
                 Button {
                     onRetry(item)
@@ -630,6 +691,7 @@ extension ImportMetadataSource {
         case .galleryURL: .importMetadataSourceURL
         case .localCache: .importMetadataSourceLocalCache
         case .hashSearch: .importMetadataSourceHashSearch
+        case .keywordSearch: .reviewEvidenceKeyword
         case .manual: .importMetadataSourceExisting
         case .skipped: .importMetadataSourceSkipped
         }

@@ -158,7 +158,7 @@ final class BackupInventory {
         guard let url else { state.destination = nil; try save(); return }
         let granted = url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
-        try validateQADestination(url)
+        try validateTestDestination(url)
         guard try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw CocoaError(.fileReadNoSuchFile) }
         let data = try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         let identity = try directoryIdentity(url)
@@ -179,9 +179,14 @@ final class BackupInventory {
         return (volume, try inode(url))
     }
 
-    private func validateQADestination(_ url: URL) throws {
-        if let runtime = try TestRuntime.current.get(), runtime.profile == "qa" {
-            let path = url.resolvingSymlinksInPath().path
+    private func validateTestDestination(_ url: URL) throws {
+        guard let runtime = try TestRuntime.current.get() else { return }
+        let path = url.resolvingSymlinksInPath().path
+        if runtime.isImportTest {
+            guard path == runtime.dataRoot.path || path.hasPrefix(runtime.dataRoot.path + "/") else {
+                throw TestRuntime.failure("导入测试版的自动备份目录须在 " + runtime.dataRoot.path + " 内。")
+            }
+        } else if runtime.profile == "qa" {
             guard path.hasPrefix(runtime.dataRoot.path + "/") || path.hasPrefix(runtime.sourceRoot.deletingLastPathComponent().path + "/") else {
                 throw TestRuntime.failure("Select a folder inside this QA session.")
             }
@@ -199,7 +204,7 @@ final class BackupInventory {
         let base = try URL(resolvingBookmarkData: state.locations[index].bookmark, options: [.withSecurityScope, .withoutUI, .withoutMounting], relativeTo: nil, bookmarkDataIsStale: &stale)
         let granted = base.startAccessingSecurityScopedResource()
         defer { if granted { base.stopAccessingSecurityScopedResource() } }
-        try validateQADestination(base)
+        try validateTestDestination(base)
         let identity = try directoryIdentity(base)
         guard identity.volume == state.locations[index].volume, identity.inode == state.locations[index].inode else {
             throw CocoaError(.fileReadNoSuchFile)

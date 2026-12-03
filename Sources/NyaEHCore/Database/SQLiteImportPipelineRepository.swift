@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 
 final class SQLiteImportPipelineRepository: ImportPipelineRepository {
-    private let dbQueue: any DatabaseWriter
+    let dbQueue: any DatabaseWriter
 
     init(dbQueue: any DatabaseWriter) {
         self.dbQueue = dbQueue
@@ -29,16 +29,25 @@ final class SQLiteImportPipelineRepository: ImportPipelineRepository {
                 sql: """
                     UPDATE import_pipeline_batches
                     SET status = ?, updated_at = ?
-                    WHERE status = ? AND stage IN (?, ?)
+                    WHERE status = ? AND stage IN (?, ?, ?)
                     """,
                 arguments: [
                     ImportPipelineBatchStatus.paused.rawValue,
                     now,
                     ImportPipelineBatchStatus.running.rawValue,
+                    ImportPipelineBatchStage.metadata.rawValue,
                     ImportPipelineBatchStage.versionAnalysis.rawValue,
                     ImportPipelineBatchStage.collectionAnalysis.rawValue
                 ]
             )
+            try Self.recoverDraftReadiness(db)
+            // v23 could stop after updating just part of a wave. Its committed batch stage
+            // is authoritative for all eligible members of an unfinished batch.
+            for row in try Row.fetchAll(db, sql: "SELECT id,stage FROM import_pipeline_batches WHERE status <> 'completed' AND stage <> 'metadata'") {
+                if let stage = ImportPipelineBatchStage(rawValue: row["stage"]) {
+                    try Self.alignItems(db, batchID: row["id"], stage: stage)
+                }
+            }
         }
     }
 
@@ -58,6 +67,10 @@ final class SQLiteImportPipelineRepository: ImportPipelineRepository {
                         """,
                     arguments: [bookID]
                 )
+
+                if let existing, let batchID: Int64 = existing["batch_id"],
+                   (existing["batch_status"] as String?) != ImportPipelineBatchStatus.completed.rawValue,
+                   try Self.reconcileReviewSource(db, batchID: batchID, book: book) { continue }
 
                 if book.status == .unscanned, book.exist {
                     if let existing {
@@ -83,7 +96,6 @@ final class SQLiteImportPipelineRepository: ImportPipelineRepository {
                                 ]
                             )
                         } else if sourceHash != book.hash
-                            || !stage.isIncomplete
                             || (stage == .sourceNeedsAttention && !belongsToActiveBatch) {
                             let requiresGroupingConfirmation = sourceHash != book.hash
                                 && (book.collectionID != nil || book.versionGroupID != nil)
@@ -232,6 +244,7 @@ final class SQLiteImportPipelineRepository: ImportPipelineRepository {
                 sql: "UPDATE import_pipeline_items SET batch_id = ?, updated_at = ? WHERE id IN (\(placeholders))",
                 arguments: arguments
             )
+            try Self.captureMembers(db, batchID: batchID, migrating: false)
             return ImportPipelineBatch(
                 id: batchID,
                 status: .running,
@@ -294,8 +307,39 @@ final class SQLiteImportPipelineRepository: ImportPipelineRepository {
         }
     }
 
+    /// Batch and eligible work items move across a stage boundary in the same SQLite transaction.
+    private static func alignItems(_ db: Database, batchID: Int64, stage: ImportPipelineBatchStage) throws {
+        let target: ImportPipelineItemStage
+        switch stage {
+        case .metadata: return
+        case .versionAnalysis: target = .versionAnalysisPending
+        case .versionReview: target = .versionReviewPending
+        case .collectionAnalysis: target = .collectionAnalysisPending
+        case .collectionReview: target = .collectionReviewPending
+        case .completed: target = .completed
+        }
+        let now = Timestamp.nowMilliseconds()
+        try db.execute(sql: """
+            UPDATE import_pipeline_items SET stage=?,last_error_kind=NULL,last_error_message=NULL,updated_at=?,completed_at=?
+            WHERE batch_id=? AND stage<>?
+              AND stage IN ('versionAnalysisPending','versionReviewPending','collectionAnalysisPending','collectionReviewPending','completed')
+            """, arguments: [target.rawValue, now, target == .completed ? now : nil, batchID, target.rawValue])
+    }
+
     func updateBatch(_ batch: ImportPipelineBatch) throws {
         try dbQueue.write { db in
+            guard let raw = try String.fetchOne(db, sql: "SELECT stage FROM import_pipeline_batches WHERE id=?", arguments: [batch.id]),
+                  let previous = ImportPipelineBatchStage(rawValue: raw) else { throw ImportReviewStorageError.stale }
+            if previous != batch.stage {
+                // The only entry out of metadata is commitImportReview, which validates and writes each decision.
+                switch (previous, batch.stage) {
+                case (.versionAnalysis, .versionReview), (.versionAnalysis, .collectionAnalysis),
+                     (.versionReview, .collectionAnalysis), (.collectionAnalysis, .collectionReview),
+                     (.versionAnalysis, .completed), (.collectionAnalysis, .completed), (.collectionReview, .completed):
+                    try Self.alignItems(db, batchID: batch.id, stage: batch.stage)
+                default: throw ImportReviewStorageError.stale
+                }
+            }
             try db.execute(
                 sql: """
                     UPDATE import_pipeline_batches
@@ -319,6 +363,7 @@ final class SQLiteImportPipelineRepository: ImportPipelineRepository {
                     batch.id
                 ]
             )
+            if batch.stage == .metadata { try Self.refreshDraftCounts(db, batchID: batch.id) }
         }
     }
 
@@ -351,7 +396,7 @@ final class SQLiteImportPipelineRepository: ImportPipelineRepository {
         }
     }
 
-    private static func batch(from row: Row) -> ImportPipelineBatch {
+    static func batch(from row: Row) -> ImportPipelineBatch {
         ImportPipelineBatch(
             id: row["id"],
             status: ImportPipelineBatchStatus(rawValue: row["status"]) ?? .paused,

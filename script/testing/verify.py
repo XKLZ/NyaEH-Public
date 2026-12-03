@@ -23,6 +23,7 @@ import zlib
 from owned_files import atomic_json, canonical, directory_lock, owned_identity, same_identity
 import owned_runs
 import character_hero
+import import_sandbox
 import qa_input
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -125,20 +126,28 @@ def environment(s):
             del env[key]
     env.update(NYAEH_APP_SUPPORT_DIR=s['data'], NYAEH_USER_DEFAULTS_SUITE=s['suite'],
                NYAEH_CREDENTIAL_STORE='developmentPlaintext', NYAEH_TEST_SESSION=s['id'],
-               NYAEH_TEST_SOURCE_ROOT=s['source'], NYAEH_DEVELOPMENT_COMIC_PATH=str(Path(s['source']) / ('comictest.zip' if s['id'] == 'development' else 'QA-1.cbz')))
+               NYAEH_TEST_SOURCE_ROOT=s['source'], NYAEH_DEVELOPMENT_COMIC_PATH=str(Path(s['source']) / ('comictest.zip' if s['id'] in ('development', 'import-test') else 'QA-1.cbz')))
     return env
 
 
-def fixture_files(folder, count=2):
+def fixture_files(folder, count=2, bookmark_probe=False, import_review=False):
     def chunk(kind, data):
         return struct.pack('!I', len(data)) + kind + data + struct.pack('!I', zlib.crc32(kind + data))
-    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!2I5B', 32, 48, 8, 2, 0, 0, 0))
-    png += chunk(b'IDAT', zlib.compress((b'\x00' + bytes([40, 110, 180]) * 32) * 48)) + chunk(b'IEND', b'')
+    header = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!2I5B', 32, 48, 8, 2, 0, 0, 0))
     files = []
     for n in range(1, count + 1):
-        path = folder / f'QA-{n}.cbz'
+        color = [40, 110, 180] if not import_review else [40 + n * 11, 110, 180]
+        png = header + chunk(b'IDAT', zlib.compress((bytes([0]) + bytes(color) * 32) * 48)) + chunk(b'IEND', b'')
+        if import_review:
+            stem = f'QA-{n:02}' + (' ' + '霧の街と灯台 ' * 6 + '第2話 [重压缩]' if n == 1 else '')
+            path = folder / (stem + ('.cbz' if n % 2 else '.zip'))
+        else:
+            path = folder / f'QA-{n}.cbz'
         with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr('1.png', png); archive.writestr('2.png', png)
+            for page in range(1, 8 if import_review else 3):
+                archive.writestr(f'{page}.png', png)
+            if bookmark_probe and n == 1:
+                archive.writestr('webinfo.txt', 'https://e-hentai.org/g/1001/fixture/')
         info = owned_identity(path)
         info.update(size=path.stat().st_size, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
         files.append(info)
@@ -159,9 +168,13 @@ def stage_swiftpm(s, profile='qa', products=None):
         products = subprocess.check_output(['swift', 'build', '--show-bin-path'], cwd=ROOT, text=True).strip()
     binpath = Path(products)
     app = Path(s['app']); (app / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
-    executable = 'NyaEHDev' if profile == 'development' else 'NyaEHQA'
+    executable = {'development': 'NyaEHDev', 'import-test': 'NyaEHImportTest', 'qa': 'NyaEHQA'}[profile]
     executable_path = app / 'Contents/MacOS' / executable
-    if 'characterHeroAppearance' in s:
+    if s.get('importReviewProbe'):
+        sources = [ROOT / 'script/testing/import_review/ImportReviewApp.swift',
+                   ROOT / 'script/testing/character_hero/WindowInput.swift']
+        character_hero.build(ROOT, binpath, executable_path, log, run, sources=sources)
+    elif 'characterHeroAppearance' in s:
         character_hero.build(ROOT, Path(binpath), executable_path, log, run)
     else:
         shutil.copy2(Path(binpath) / 'NyaEHDevRunner', executable_path)
@@ -179,6 +192,8 @@ def stage_swiftpm(s, profile='qa', products=None):
     subprocess.run(['codesign', '--sign', '-', executable_path], check=True)
     subprocess.run(['codesign', '--verify', '--strict', executable_path], check=True)
     info = info_for(s, profile)
+    if s.get('importReviewProbe'):
+        info['NyaEHImportReviewProbe'] = True
     if 'characterHeroAppearance' in s:
         info['NyaEHCharacterHeroAppearance'] = s['characterHeroAppearance']
         info['NyaEHNativeTopicProbe'] = s.get('topicProbe', 'character-hero')
@@ -198,6 +213,15 @@ def stage_sandbox(s):
     shutil.move(str(build / 'NyaEH.app'), s['app'])
     info_path = Path(s['app']) / 'Contents/Info.plist'
     info = plistlib.loads(info_path.read_bytes()); info.update(info_for(s))
+    if s.get('bookmarkProbe'):
+        products = Path(subprocess.check_output(['swift', 'build', '--show-bin-path'], cwd=ROOT, text=True).strip())
+        run(['swift', 'build', '--product', 'NyaEHDevRunner'], s['log'])
+        executable = Path(s['app']) / 'Contents/MacOS' / info['CFBundleExecutable']
+        character_hero.build(ROOT, products, executable, s['log'], run, sources=[ROOT / 'script/testing/ImportSandbox.swift'])
+        run(['install_name_tool', '-add_rpath', '@executable_path/../Frameworks', executable], s['log'])
+        info['NyaEHImportBookmarkProbe'] = True
+        info['CFBundleDocumentTypes'] = [{'CFBundleTypeName': 'QA Fixture Folder', 'CFBundleTypeRole': 'Viewer',
+                                         'LSHandlerRank': 'None', 'LSItemContentTypes': ['public.folder']}]
     info_path.write_bytes(plistlib.dumps(info))
     entitlements = {'com.apple.security.app-sandbox': True, 'com.apple.security.files.user-selected.read-write': True,
                     'com.apple.security.network.client': True, 'com.apple.security.network.server': True,
@@ -216,19 +240,25 @@ def stage_sandbox(s):
 
 
 def launch(s):
-    if s['id'] != 'development':
+    is_qa = s['id'] not in ('development', 'import-test')
+    if is_qa:
         info = plistlib.loads((Path(s['app']) / 'Contents/Info.plist').read_bytes())
         qa_input.check_binary(Path(s['app']) / 'Contents/MacOS' / info['CFBundleExecutable'])
     ready = Path(s['data']) / 'ready.json'
     if ready.exists(): ready.unlink()
     env = environment(s)
     command = ['open', '-n']
+    if s['id'] == 'import-test':
+        logs = Path(s['log']).parent
+        command += ['--stdout', str(canonical(logs / 'app.log')), '--stderr', str(canonical(logs / 'startup.log'))]
     if 'characterHeroAppearance' in s:
         command += ['--stderr', str(Path(s['work']) / 'character-host.log')]
     for k, v in env.items():
         if k.startswith('NYAEH_'): command += ['--env', f'{k}={v}']
     if s.get('benchmark'): command += ['--env', 'NYAEH_SEARCH_SCROLL_BENCHMARK=1']
     command.append(s['app'])
+    if s.get('nativeLanguage'):
+        command += ['--args', '-AppleLanguages', '(' + s['nativeLanguage'] + ')']
     run(command, s['log'])
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
@@ -236,7 +266,7 @@ def launch(s):
         if len(running) > 1: raise RuntimeError('Multiple matching hosts')
         if running:
             s['process'] = running[0]
-            if s['id'] != 'development': save(s)
+            if is_qa: save(s)
         if ready.exists() and running:
             record = json.loads(ready.read_text())
             expected = dict(session=s['id'], pid=running[0]['pid'], host=s['host'], dataRoot=s['data'], bundleID=s['bundleID'], appPath=s['app'])
@@ -499,7 +529,33 @@ def lock():
         yield f
 
 
-def new_session(sandbox, fixture_count=2):
+def verify_import_review(s):
+    folder = Path(s['data']) / 'import-review'
+    def wait_for(name):
+        deadline = time.monotonic() + 75
+        while time.monotonic() < deadline:
+            for marker in ('result.json', name):
+                if (folder / marker).is_file():
+                    record = json.loads((folder / marker).read_text())
+                    if record.get('session') != s['id'] or record.get('error'):
+                        raise RuntimeError(f"Import review failed: {record.get('error', 'invalid session')}")
+                    if marker == name:
+                        return
+            if not apps(s):
+                raise RuntimeError('Import review window closed')
+            time.sleep(0.25)
+        raise RuntimeError(f'Import review timed out waiting for {name}')
+    wait_for('partial.json')
+    first_pid = s['process']['pid']
+    stop(s)
+    launch(s)
+    if s['process']['pid'] == first_pid:
+        raise RuntimeError('Import review restart reused the original process')
+    wait_for('result.json')
+    shutil.copytree(folder, REPORTS / ('import-review-' + s['id']))
+
+
+def new_session(sandbox, fixture_count=2, bookmark_probe=False, import_review=False):
     for f in SESSIONS.glob('*/session.json'):
         previous = load(f.parent.name)
         if apps(previous): raise RuntimeError(f'Finish active session first: {previous["id"]}')
@@ -517,7 +573,7 @@ def new_session(sandbox, fixture_count=2):
     if sandbox:
         s['container'] = str(container); save(s); owned_directory(s, container)
     data.mkdir(parents=True); source.mkdir(parents=True)
-    atomic_json(data / 'ownership.json', {'session': sid, 'files': fixture_files(source, fixture_count)})
+    atomic_json(data / 'ownership.json', {'session': sid, 'files': fixture_files(source, fixture_count, bookmark_probe, import_review)})
     return s
 
 
@@ -538,6 +594,29 @@ def development_root(workspace):
 
 
 def dev(mode):
+    if mode == '--import-test':
+        root = canonical(development_root(ROOT) / 'import-test')
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        data, source, logs = (canonical(root / name) for name in ('Data', 'Comics', 'Logs'))
+        for folder in (data, source, logs):
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        bundle = 'dev.gazelee.NyaEH.import-test'
+        s = dict(id='import-test', app=str(ROOT / 'dist/NyaEHImportTest.app'), bundleID=bundle,
+                 name='NyaEH 导入测试版', data=str(data), source=str(source), suite=bundle,
+                 host='swiftpm', log=str(canonical(logs / 'build.log')))
+        # Read the native language before replacing a running instance. AppKit receives
+        # it as a launch argument and the user's choice stays in the project plist.
+        prefs = canonical(root / 'Preferences.plist')
+        if prefs.exists():
+            values = plistlib.loads(prefs.read_bytes())
+            if not isinstance(values, dict):
+                raise ValueError(f'Expected a preferences dictionary in {prefs}')
+            languages = values.get('AppleLanguages')
+            if isinstance(languages, list) and languages and languages[0] in ('zh-Hans', 'zh-Hant', 'ja', 'ko', 'en'):
+                s['nativeLanguage'] = languages[0]
+        replace_development_app(s, canonical(root / 'active-launch.json'))
+        print(f'{s["name"]}: {s["app"]}\n数据目录: {root}')
+        return
     if mode not in ['run', '--logs', 'logs', '--telemetry', 'telemetry', '--debug', 'debug', '--scroll-benchmark', 'scroll-benchmark']:
         raise RuntimeError('Unknown development mode')
     root = development_root(ROOT); data = root / 'Application Support/NyaEH'; source = root / 'comic'
@@ -570,7 +649,7 @@ def replace_development_app(s, launch_file):
     with tempfile.TemporaryDirectory(prefix='.NyaEHDev-stage-', dir=dist) as stage_dir:
         staged = Path(stage_dir) / app.name
         candidate = dict(s, app=str(staged))
-        stage_swiftpm(candidate, 'development')
+        stage_swiftpm(candidate, s['id'])
         backup = dist / f'.NyaEHDev-backup-{uuid.uuid4().hex}.app'
         replaced = False
         stopped_old = False
@@ -628,7 +707,7 @@ def main():
             expire()
         return owned_runs.scratch(BASE, ROOT, sys.argv[3:])
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', nargs='?', default='run', choices=['run', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
+    parser.add_argument('command', nargs='?', default='run', choices=['run', 'import-sandbox', 'import-review', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
     parser.add_argument('value', nargs='?')
     parser.add_argument('--ui', action='store_true'); parser.add_argument('--sandbox', action='store_true')
     parser.add_argument('--startup-only', action='store_true'); parser.add_argument('--expired', action='store_true')
@@ -641,10 +720,20 @@ def main():
     is_topic_probe = args.command in topic_fixtures
     if is_topic_probe and (args.value not in (None, 'light', 'dark-reduced') or args.sandbox or args.ui):
         parser.error(f'usage: verify.sh {args.command} [light|dark-reduced]')
-    if args.command in ('run', *topic_fixtures, 'restart'):
+    review_probe = args.command == 'import-review'
+    if review_probe and (args.ui or args.sandbox or args.value):
+        parser.error('usage: verify.sh import-review')
+    bookmark_probe = args.command == 'import-sandbox'
+    if bookmark_probe and (args.ui or args.value or args.sandbox):
+        parser.error('usage: verify.sh import-sandbox')
+    if args.command in ('run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review'):
         qa_input.check_sources()
     with lock() as workspace_lock:
-        ensure_helper(); SESSIONS.mkdir(exist_ok=True); REPORTS.mkdir(exist_ok=True)
+        ensure_helper()
+        if args.command == 'dev' and args.value == '--import-test':
+            dev(args.value)
+            return
+        SESSIONS.mkdir(exist_ok=True); REPORTS.mkdir(exist_ok=True)
         expire()
         if args.command == 'dev': dev(args.value or 'run'); return
         if args.command == 'status':
@@ -678,12 +767,18 @@ def main():
                 if s['cleanup'] != 'complete': raise RuntimeError('Cleanup incomplete; see session report')
             else: report(s)
             return
-        s = new_session(args.sandbox, fixture_count=topic_fixtures.get(args.command, 2))
+        s = new_session(args.sandbox or bookmark_probe, fixture_count=10 if review_probe else topic_fixtures.get(args.command, 2),
+                        bookmark_probe=bookmark_probe, import_review=review_probe)
         try:
+            if review_probe:
+                s.update(importReviewProbe=True, ui='running')
+                save(s)
+            if bookmark_probe:
+                s['bookmarkProbe'] = True; save(s)
             if is_topic_probe:
                 s.update(topicProbe=args.command, characterHeroAppearance=args.value or 'light', ui='running')
                 save(s)
-            if not args.startup_only and not is_topic_probe:
+            if not args.startup_only and not is_topic_probe and not bookmark_probe and not review_probe:
                 run(['swift', 'build'], s['log'], environment(s)); s['build'] = 'passed'; save(s)
                 s['tests'] = 'running'; save(s)
                 run(['swift', 'test'], s['log'], environment(s), pass_fds=(workspace_lock.fileno(),))
@@ -693,10 +788,15 @@ def main():
                 summaries = [line.strip() for line in Path(s['log']).read_text().splitlines() if 'Test run with ' in line]
                 s['testSummary'] = summaries[-1] if summaries else 'swift test exited successfully'; save(s)
                 run([sys.executable, '-m', 'unittest', 'discover', '-s', 'script/testing', '-p', 'test_*.py'], s['log']); save(s)
-            if args.sandbox: stage_sandbox(s)
+            if args.sandbox or bookmark_probe: stage_sandbox(s)
             else: stage_swiftpm(s, products=args.reference_products)
             s['build'] = 'passed'; save(s)
             launch(s)
+            if review_probe:
+                verify_import_review(s)
+                s['ui'] = 'passed'
+            if bookmark_probe:
+                import_sandbox.verify(s, run, lambda: stop(s), lambda: launch(s), REPORTS)
             if is_topic_probe:
                 character_hero.finish(s, REPORTS, lambda: apps(s))
                 s['ui'] = 'passed'
@@ -708,7 +808,7 @@ def main():
                 print(f'Session {s["id"]}: passed; cleanup {s["cleanup"]}')
                 if s['cleanup'] != 'complete': raise RuntimeError('Cleanup incomplete; see session report')
         except BaseException as error:
-            if is_topic_probe:
+            if is_topic_probe or review_probe:
                 s['ui'] = 'failed'
             issues = list(s.get('issues', []))
             if str(error) not in issues:

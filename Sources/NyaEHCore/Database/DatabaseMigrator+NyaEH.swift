@@ -140,6 +140,14 @@ extension DatabaseMigrator {
             }
         }
 
+        migrator.registerMigration("v24_import_review") { db in
+            try SQLiteImportPipelineRepository.migrateReview(db)
+        }
+
+        migrator.registerMigration("v25_task_center_runs") { db in
+            try SQLiteTaskRunRepository.migrate(db)
+        }
+
         return migrator
     }
 }

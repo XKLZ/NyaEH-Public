@@ -243,7 +243,7 @@ final class SQLiteLibraryBookRepository: LibraryBookRepository {
         }
     }
 
-    private static func writeMetadata(_ book: LibraryBook, in db: Database) throws {
+    static func writeMetadata(_ book: LibraryBook, in db: Database) throws {
         try db.execute(sql: """
             UPDATE library_books SET title = ?, title_jpn = ?, status = ?, rating = ?, tags = ?,
                 pages = ?, posted = ?, filesize = ?, category = ?, url = ?, language_code = ?,

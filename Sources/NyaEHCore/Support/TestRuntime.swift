@@ -23,6 +23,13 @@ struct TestRuntime: Sendable {
     let name: String
     let host: String
 
+    var isImportTest: Bool { profile == "import-test" }
+
+    var projectPreferencesURL: URL? {
+        guard isImportTest else { return nil }
+        return dataRoot.deletingLastPathComponent().appendingPathComponent("Preferences.plist")
+    }
+
     static let current: Result<TestRuntime?, Error> = Result {
         try resolve(environment: ProcessInfo.processInfo.environment,
                     info: Bundle.main.infoDictionary ?? [:], bundleID: Bundle.main.bundleIdentifier,
@@ -36,7 +43,7 @@ struct TestRuntime: Sendable {
             if requiresDevelopment || testID { throw failure("测试宿主缺少环境标识，请通过项目脚本启动。") }
             return nil
         }
-        guard ["development", "qa"].contains(profile), let bundleID,
+        guard ["development", "qa", "import-test"].contains(profile), let bundleID,
               let root = info["NyaEHTestDataRoot"] as? String,
               let source = info["NyaEHTestSourceRoot"] as? String,
               let suite = info["NyaEHTestDefaultsSuite"] as? String,
@@ -60,6 +67,13 @@ struct TestRuntime: Sendable {
             guard bundleID == "dev.gazelee.NyaEH", suite == "NyaEH.Development", session == "development",
                   root.hasSuffix("/.nyaeh-dev/Application Support/NyaEH"), source.hasSuffix("/.nyaeh-dev/comic") else {
                 throw failure("开发数据目录或偏好域不合法。")
+            }
+        } else if profile == "import-test" {
+            guard bundleID == "dev.gazelee.NyaEH.import-test", suite == bundleID, session == profile,
+                  info["NyaEHTestHost"] as? String == "swiftpm",
+                  root.hasSuffix("/.nyaeh-dev/import-test/Data"),
+                  source == rootURL.deletingLastPathComponent().appendingPathComponent("Comics").path else {
+                throw failure("导入测试版的数据目录或启动标识不匹配。")
             }
         } else {
             guard UUID(uuidString: session) != nil, bundleID == "dev.gazelee.NyaEH.qa.\(session)",

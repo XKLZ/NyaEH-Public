@@ -1,5 +1,6 @@
 import hashlib
 import json
+import plistlib
 from pathlib import Path
 import tempfile
 import time
@@ -235,6 +236,26 @@ class DevelopmentReplacementTests(unittest.TestCase):
         stop.assert_not_called()
         self.assertEqual((self.app / 'version').read_text(), 'old')
         self.assertEqual(self.record.read_bytes(), prior)
+
+    def test_import_test_has_a_separate_persistent_launch_and_empty_source(self):
+        with patch.object(v, 'apps', return_value=[]), patch.object(v, 'stop'), \
+             patch.object(v, 'stage_swiftpm', side_effect=self.stage) as stage, \
+             patch.object(v, 'launch', side_effect=self.launched):
+            v.dev('--import-test')
+            root = self.root / '.nyaeh-dev/import-test'
+            record = json.loads((root / 'active-launch.json').read_text())
+            self.assertEqual(stage.call_args.args[1], 'import-test')
+            self.assertEqual(record['data'], str(root / 'Data'))
+            self.assertEqual(record['log'], str(root / 'Logs/build.log'))
+            self.assertEqual(list((root / 'Comics').iterdir()), [])
+            self.assertNotEqual(record['suite'], self.s['suite'])
+            (root / 'Data/sentinel').write_text('resume')
+            (root / 'Preferences.plist').write_bytes(plistlib.dumps({'AppleLanguages': ['zh-Hans']}))
+            v.dev('--import-test')
+            reopened = json.loads((root / 'active-launch.json').read_text())
+            self.assertEqual(reopened['nativeLanguage'], 'zh-Hans')
+            self.assertEqual((root / 'Data/sentinel').read_text(), 'resume')
+            self.assertEqual((self.app / 'version').read_text(), 'old')
     def test_launch_failure_restores_and_restarts_old_app(self):
         def launch(s):
             if (self.app / 'version').read_text() == 'new': raise RuntimeError('launch failed')

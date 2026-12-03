@@ -61,6 +61,21 @@ struct GalleryMetadataFetchService: Sendable {
         configuration: GalleryMetadataFetchConfiguration
     ) async throws -> [GallerySearchResult] {
         let url = try Self.searchURL(hash: hash, site: configuration.site)
+        return try await searchPage(url: url, configuration: configuration).results
+    }
+
+    func searchPage(
+        url: URL,
+        configuration: GalleryMetadataFetchConfiguration
+    ) async throws -> (results: [GallerySearchResult], nextURL: URL?) {
+        guard url.scheme == "https", url.host == configuration.site.searchHost,
+              url.user == nil, url.password == nil, url.port == nil else {
+            throw GalleryMetadataFetchError.invalidSearchURL
+        }
+        if configuration.site == .exHentai && Self.cookieHeader(for: configuration) == nil {
+            throw GalleryMetadataFetchError.missingExHentaiCookies
+        }
+        try Task.checkCancellation()
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
@@ -79,7 +94,27 @@ struct GalleryMetadataFetchService: Sendable {
         }
 
         try Self.validateSearchHTML(html, site: configuration.site)
-        return Self.parseSearchResults(html: html, site: configuration.site)
+        return (Self.parseSearchResults(html: html, site: configuration.site),
+                Self.nextSearchPage(in: html, relativeTo: url))
+    }
+
+    private static func nextSearchPage(in html: String, relativeTo base: URL) -> URL? {
+        let anchors = try? NSRegularExpression(pattern: #"<a\b[^>]+>"#, options: [.caseInsensitive])
+        let href = try? NSRegularExpression(pattern: #"\bhref\s*=\s*["']([^"']+)["']"#, options: [.caseInsensitive])
+        guard let anchors, let href else { return nil }
+        let marker = #"(?:\bid\s*=\s*["'](?:unext|dnext)["']|[?&](?:amp;)?next=|\brel\s*=\s*["']next["'])"#
+        for anchor in anchors.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
+            guard let range = Range(anchor.range, in: html) else { continue }
+            let tag = String(html[range])
+            guard tag.range(of: marker, options: [.regularExpression, .caseInsensitive]) != nil,
+                  let match = href.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)),
+                  let target = Range(match.range(at: 1), in: tag),
+                  let page = URL(string: decodeHTMLText(String(tag[target])), relativeTo: base)?.absoluteURL,
+                  page.scheme == "https", page.host == base.host, page.user == nil, page.password == nil,
+                  page.port == nil, page.path == base.path, page.query != nil else { continue }
+            return page
+        }
+        return nil
     }
 
     func fetchMetadata(hash: String, searchResult: GallerySearchResult) async throws -> GalleryMetadata {
@@ -91,27 +126,58 @@ struct GalleryMetadataFetchService: Sendable {
         searchResult: GallerySearchResult,
         proxySettings: NetworkProxySettings
     ) async throws -> GalleryMetadata {
+        let items = try await requestMetadata(for: [searchResult], proxySettings: proxySettings)
+        guard let item = items.first else { throw GalleryMetadataFetchError.invalidResponse }
+        if let error = item.error { throw GalleryMetadataFetchError.apiError(error) }
+        return item.metadata(hash: hash, fallback: searchResult)
+    }
+
+    /// A single bounded API request. A missing/error entry must never give another candidate its metadata.
+    func importPreviews(
+        for results: [GallerySearchResult], hash: String, configuration: GalleryMetadataFetchConfiguration
+    ) async throws -> [String: (metadata: GalleryMetadata, thumbnail: URL?)] {
+        guard !results.isEmpty else { return [:] }
+        let items = try await requestMetadata(for: results, proxySettings: configuration.proxySettings)
+        var previews: [String: (metadata: GalleryMetadata, thumbnail: URL?)] = [:]
+        for result in results {
+            guard let item = items.first(where: {
+                $0.gid?.value == result.galleryID && $0.token == result.galleryToken && $0.error == nil
+            }) else {
+                if results.count == 1 {
+                    if let message = items.first(where: { $0.gid?.value == result.galleryID })?.error {
+                        throw GalleryMetadataFetchError.apiError(message)
+                    }
+                    throw GalleryMetadataFetchError.invalidResponse
+                }
+                continue
+            }
+            let thumb = item.thumb.flatMap(URL.init(string:))
+            let safeThumb = thumb?.scheme?.lowercased() == "https" && thumb?.host != nil
+                && thumb?.user == nil && thumb?.password == nil ? thumb : nil
+            previews[result.importIdentity] = (item.metadata(hash: hash, fallback: result), safeThumb)
+        }
+        return previews
+    }
+
+    private func requestMetadata(
+        for results: [GallerySearchResult], proxySettings: NetworkProxySettings
+    ) async throws -> [GDataItem] {
+        guard (1...25).contains(results.count) else { throw GalleryMetadataFetchError.invalidResponse }
+        try Task.checkCancellation()
         var request = URLRequest(url: apiURL)
         request.httpMethod = "POST"
         request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(
-            GDataRequest(gidlist: [[.int(searchResult.galleryID), .string(searchResult.galleryToken)]])
+            GDataRequest(gidlist: results.map { [.int($0.galleryID), .string($0.galleryToken)] })
         )
 
         let (data, response) = try await httpClient.data(for: request, proxySettings: proxySettings)
         try Self.validate(response: response)
 
         let apiResponse = try JSONDecoder().decode(GDataResponse.self, from: data)
-        guard let item = apiResponse.gmetadata.first else {
-            throw GalleryMetadataFetchError.invalidResponse
-        }
-        if let error = item.error {
-            throw GalleryMetadataFetchError.apiError(error)
-        }
-
-        return item.metadata(hash: hash, fallback: searchResult)
+        return apiResponse.gmetadata
     }
 
     func fetchMetadata(hash: String, galleryURL: URL) async throws -> GalleryMetadata {
@@ -173,6 +239,20 @@ struct GalleryMetadataFetchService: Sendable {
         guard let url = components.url else {
             throw GalleryMetadataFetchError.invalidSearchURL
         }
+        return url
+    }
+
+    static func keywordSearchURL(_ keyword: String, site: GallerySearchSite) throws -> URL {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = site.searchHost
+        components.path = "/"
+        // Keep the user's original spelling in the draft. Sites may compare the URL's
+        // decoded bytes literally, including decomposed kana from an archive filename.
+        components.queryItems = [URLQueryItem(name: "f_search", value: keyword.precomposedStringWithCanonicalMapping)]
+        // Form query decoders may interpret a literal plus as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = components.url else { throw GalleryMetadataFetchError.invalidSearchURL }
         return url
     }
 
@@ -475,6 +555,7 @@ private struct GDataItem: Decodable {
     var gid: FlexibleInt64?
     var token: String?
     var title: String?
+    var thumb: String?
     var titleJpn: String?
     var category: String?
     var posted: FlexibleInt64?
@@ -488,6 +569,7 @@ private struct GDataItem: Decodable {
         case gid
         case token
         case title
+        case thumb
         case titleJpn = "title_jpn"
         case category
         case posted

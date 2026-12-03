@@ -239,6 +239,77 @@ enum L10nKey: String, CaseIterable, Sendable {
     case importInboxNoResults
     case importInboxNoResultsDescription
     case importInboxSearchPlaceholder
+    case reviewBatchDetails
+    case reviewOriginalArchive
+    case reviewDecisionAccepted
+    case reviewDecisionDismissed
+    case reviewDecisionStale
+    case reviewFinalMembership
+    case reviewNoRecommendation
+    case reviewSourceInvalid
+    case reviewSourceChecked
+    case close
+    case reviewBatchCounts
+    case reviewPendingCount
+    case reviewBatchPending
+    case reviewCommitCount
+    case reviewAutomaticallyAdopted
+    case reviewIndividuallyConfirmed
+    case reviewConfirmationUnrecorded
+    case reviewCompareCovers
+    case reviewGalleryCover
+    case reviewLocalCover
+    case reviewCurrent
+    case reviewHistory
+    case reviewMetadata
+    case reviewPreselection
+    case reviewChoose
+    case reviewAccepted
+    case reviewSelected
+    case reviewUnmatched
+    case reviewLocal
+    case reviewLocalSource
+    case reviewLegacy
+    case reviewDeleted
+    case inlineLocalTitle
+    case inlineGalleryTitle
+    case inlineLocalPages
+    case inlineGalleryPages
+    case inlineEqualPages
+    case inlineNearPages
+    case inlineFarPages
+    case inlineUnknownPages
+    case inlineCanAutoConfirm
+    case inlineCompareCandidates
+    case inlineChangeCandidate
+    case inlineUseMatch
+    case inlineRefineSearch
+    case inlineHideCandidates
+    case inlineCountCandidates
+    case inlinePasteGallery
+    case inlineFillTitle
+    case inlineLoadMore
+    case inlineLocateProcessing
+    case reviewEvidenceSitePage
+    case reviewSearchTerms
+    case reviewAlternatives
+    case reviewSearchInput
+    case reviewAcceptAll
+    case reviewCommit
+    case reviewReadyFormat
+    case reviewUndecided
+    case reviewPrevious
+    case reviewNoHistory
+    case reviewHistoryGap
+    case reviewPartial
+    case reviewEvidenceManual
+    case reviewSingleSHA1Result
+    case reviewEvidenceFile
+    case reviewEvidenceCleanFile
+    case reviewEvidenceKeyword
+    case reviewSummaryFormat
+    case reviewOutcomeFormat
+    case reviewMetadataMissing
     case importWorkflow
     case importWorkflowScan
     case importWorkflowMetadata
@@ -309,6 +380,7 @@ enum L10nKey: String, CaseIterable, Sendable {
     case libraryStatsTotalBooks
     case libraryLocation
     case libraryNotSelected
+    case savedLibraryFolderUnavailable
     case libraryShelf
     case light
     case localFile
@@ -558,7 +630,8 @@ enum L10nKey: String, CaseIterable, Sendable {
     case noSavedSearches
     case taskCenter
     case taskCenterEmpty
-    case taskCenterEmptyDescription
+    case taskCancelled
+    case taskInterrupted
     case taskLastFailure
     case searchBooks
     case searchCandidates

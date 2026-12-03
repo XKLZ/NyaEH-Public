@@ -23,7 +23,9 @@ def check(text, origin):
 def check_sources(root=Path(__file__).resolve().parents[2]):
     testing = root / 'script/testing'
     sources = [root / 'script/verify.sh', testing / 'verify.py', testing / 'host.swift',
-               testing / 'character_hero.py', *sorted((testing / 'character_hero').glob('*.swift'))]
+               testing / 'character_hero.py', testing / 'ImportSandbox.swift', testing / 'import_sandbox.py',
+               *sorted((testing / 'character_hero').glob('*.swift')),
+               *sorted((testing / 'import_review').glob('*.swift'))]
     for source in sources:
         check(source.read_text(), source.relative_to(root))
 

@@ -21,13 +21,14 @@ struct VersionRecommendationService {
         useCoverSimilarity: Bool = false,
         maximumCoverDistance: Double = Self.defaultCoverSimilarityMaximumDistance,
         focusBookIDs: Set<LibraryBook.DatabaseID> = [],
+        localOnlyBookIDs: Set<LibraryBook.DatabaseID> = [],
         progress: (@Sendable (VersionRecommendationRefreshProgress) -> Void)? = nil,
         progressPhases: VersionRecommendationRefreshProgressPhases = .default
     ) throws {
         // 这里只重建“建议缓存”。是否真正创建/加入版本组，必须等用户在服务层接受推荐后再事务化写入。
         progress?(VersionRecommendationRefreshProgress(phase: progressPhases.readingLibrary, fractionCompleted: 0.05))
         let books = try bookRepository.fetchAll()
-        let features = books.compactMap { BookFeature(book: $0, requiresCorrectStatus: !focusBookIDs.isEmpty) }
+        let features = books.compactMap { BookFeature(book: $0, requiresCorrectStatus: !focusBookIDs.isEmpty && !localOnlyBookIDs.contains($0.databaseID ?? -1)) }
         progress?(VersionRecommendationRefreshProgress(phase: progressPhases.readingCoverVectors, fractionCompleted: 0.25))
         let coverAnalysis = useCoverSimilarity
             ? coverAnalysis(features: features, maximumCoverDistance: maximumCoverDistance)
@@ -56,6 +57,7 @@ struct VersionRecommendationService {
         useCoverSimilarity: Bool = false,
         maximumCoverDistance: Double = Self.defaultCoverSimilarityMaximumDistance,
         focusBookIDs: Set<LibraryBook.DatabaseID> = [],
+        localOnlyBookIDs: Set<LibraryBook.DatabaseID> = [],
         progress: (@Sendable (VersionRecommendationRefreshProgress) -> Void)? = nil,
         progressPhases: VersionRecommendationRefreshProgressPhases = .default
     ) throws -> Bool {
@@ -64,6 +66,7 @@ struct VersionRecommendationService {
                 useCoverSimilarity: useCoverSimilarity,
                 maximumCoverDistance: maximumCoverDistance,
                 focusBookIDs: focusBookIDs,
+                localOnlyBookIDs: localOnlyBookIDs,
                 progress: progress,
                 progressPhases: progressPhases
             )
@@ -72,7 +75,7 @@ struct VersionRecommendationService {
 
         progress?(VersionRecommendationRefreshProgress(phase: progressPhases.readingLibrary, fractionCompleted: 0.05))
         let books = try bookRepository.fetchAll()
-        let features = books.compactMap { BookFeature(book: $0, requiresCorrectStatus: !focusBookIDs.isEmpty) }
+        let features = books.compactMap { BookFeature(book: $0, requiresCorrectStatus: !focusBookIDs.isEmpty && !localOnlyBookIDs.contains($0.databaseID ?? -1)) }
         let affectedBookIDs = focusBookIDs.isEmpty
             ? Set<LibraryBook.DatabaseID>(features.filter { $0.book.updatedAt > completedAt }.map(\.id))
             : focusBookIDs.intersection(features.map(\.id))

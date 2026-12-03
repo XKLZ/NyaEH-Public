@@ -133,7 +133,7 @@ final class SQLiteCollectionRepository: CollectionRepository, CollectionRecommen
                 arguments: [name, now, now]
             )
             let collectionID = db.lastInsertedRowID
-            try addBooks(bookIDs, to: collectionID, startingAt: 0, db: db)
+            try addBooks(bookIDs, to: collectionID, startingAt: 0, recommendationID: recommendationID, db: db)
             try SeriesMembership.replaceOrder(db, bookIDs: orderedPrimaryBookIDs, collectionID: collectionID)
             try staleConflictingCollectionRecommendations(
                 excluding: recommendationID,
@@ -183,7 +183,7 @@ final class SQLiteCollectionRepository: CollectionRepository, CollectionRecommen
             } else {
                 firstOrder = try SeriesMembership.nextOrder(db, collectionID: collectionID)
             }
-            try addBooks(bookIDs, to: collectionID, startingAt: firstOrder, db: db)
+            try addBooks(bookIDs, to: collectionID, startingAt: firstOrder, recommendationID: recommendationID, db: db)
             try SeriesMembership.replaceOrder(db, bookIDs: orderedPrimaryBookIDs, collectionID: collectionID)
             try staleConflictingCollectionRecommendations(
                 excluding: recommendationID,
@@ -255,6 +255,7 @@ final class SQLiteCollectionRepository: CollectionRepository, CollectionRecommen
         _ bookIDs: [LibraryBook.DatabaseID],
         to collectionID: BookCollection.DatabaseID,
         startingAt firstOrder: Int,
+        recommendationID: Int64,
         db: Database
     ) throws {
         var assigned = Set<Int64>()
@@ -264,7 +265,8 @@ final class SQLiteCollectionRepository: CollectionRepository, CollectionRecommen
             guard try SeriesMembership.uniqueCollection(members) == nil else {
                 throw LibraryDeletionError.staleRecommendation
             }
-            try SeriesMembership.assign(db, members: members, to: collectionID, order: order)
+            try SeriesMembership.assign(db, members: members, to: collectionID, order: order,
+                                        acceptingRecommendationID: recommendationID)
             assigned.formUnion(members.map(\.id))
             order += 1
         }

@@ -31,6 +31,18 @@ Codex Run button 当前指向：
 
 `./script/build_and_run.sh` 启动持久的 **NyaEH 开发版**（`dist/NyaEHDev.app`），继续使用 `.nyaeh-dev`。脚本先在临时目录构建完整的新包，成功后才按路径、Bundle ID 和启动时间停止已登记的旧实例并替换；构建失败不影响旧实例。开发版语言设置的“立即重启”也调用此脚本，可能需要等待重新构建。缺少配套启动参数时直接双击开发包会显示启动错误，绝不回退到正式数据库或 Keychain。
 
+### 智能导入验收
+
+手动试自己的漫画时，运行 `./script/build_and_run.sh --import-test`。它通过 SwiftPM 启动独立的「NyaEH 导入测试版」。首次打开是空库，在「导入 → 选择书库」选择包含 ZIP/CBZ 的目录，点「扫描书库」开始。退出后用同一条命令启动，可以继续上次的核对。
+
+测试版的数据在项目的 `.nyaeh-dev/import-test/`。数据库、封面、凭据和备份在 `Data/`，普通目录书签、代理和语言在 `Preferences.plist`，构建与启动日志在 `Logs/`。重启后直接使用原书签继续核对。如果提示目录无法访问，在导入页重新选择原书库即可继续当前批次。你可以把样书放进 `Comics/`，也可以选择其他原始漫画目录。测试版轮换或移除的内部备份保留在 `Data/RetiredBackups/`。
+
+macOS 还会在自己的偏好目录自动记录这个窗口的位置和分栏尺寸。应用管理的书库和设置使用上面的项目内目录。
+
+运行 `./script/verify.sh import-review`，在隔离原生窗口扫描十个合成 ZIP/CBZ，检查流程节点旋转与减少动态效果、处理中定位、任务中心卡片与历史时间线的键盘切换、标题填充、剪贴板操作、候选本地分页与站点续页、页数阈值、行内改选和封面预览，重启后确认整批并检查历史。运行 `./script/verify.sh import-sandbox`，用 LaunchServices 把本会话的合成目录交给沙盒宿主，重启后验证书签读取、候选获取和提交前源文件检查。两个入口串行使用隔离 QA 会话，分别在 `.nyaeh-verification/reports/` 留下界面和沙盒证据。物理点击系统目录选择器需单独验证。
+
+首轮元数据查询的可复现计时在 `swift test --filter firstRoundTiming`。同一组合成书分别按旧策略和现行策略执行，分别统计 HTTP 请求数、主动等待和模拟网络耗时。
+
 ### 角色 Hero 原生窗口验收
 
 运行 `./script/verify.sh unified-topic light` 和 `./script/verify.sh unified-topic dark-reduced` 检查正式分类路由和调试入口。驱动在隔离书库内操作布局、分页、书籍返回、补标签和搜索，并在同一窗口采集头像列、页脚及点击回顶的过渡画面。结果存于 `.nyaeh-verification/reports/unified-topic-<会话 ID>/`。只检查角色专题可使用 `./script/verify.sh character-hero light` 或 `./script/verify.sh character-hero dark-reduced`。常规构建、单测和启动检查另行运行 `./script/verify.sh`。

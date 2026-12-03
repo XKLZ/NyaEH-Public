@@ -118,6 +118,41 @@ struct ExternalLibraryImportServiceTests {
         #expect(skippedTarget.tags == "[]")
     }
 
+    @Test("external import fills an edition's chosen metadata and replaces a previous local-only decision")
+    func externalImportRefreshesEditionBindings() throws {
+        let context = try makeContext()
+        let chosen = try context.books.insert(LibraryBook(title: "My edition", hash: SyntheticImportFixture.bookA,
+            filepath: "/tmp/chosen.cbz", type: .archive, status: .correct, rating: 4.9, tags: "[]",
+            url: "https://e-hentai.org/g/101/chosen/"))
+        let local = try context.books.insert(sampleBook(hash: SyntheticImportFixture.bookB, filepath: "/tmp/local.cbz", tags: "[]"))
+        let chosenID = try #require(chosen.databaseID)
+        let localID = try #require(local.databaseID)
+        let prior = GalleryMetadata(hash: chosen.hash, galleryID: 101, galleryToken: "chosen", title: "My edition",
+                                    status: .correct, rating: 4.9, url: "https://e-hentai.org/g/101/chosen/")
+        _ = try context.metadata.bind(prior, to: chosen)
+        // Exercise the shadowing case as well as a plain local-only binding.
+        _ = try context.metadata.upsert(GalleryMetadata(hash: chosen.hash, title: "Another cached title", status: .correct))
+        try context.database.dbQueue.write { db in
+            try SQLiteGalleryMetadataRepository.bind(nil, to: local, kind: "localOnly", in: db)
+        }
+        let pipeline = SQLiteImportPipelineRepository(dbQueue: context.database.dbQueue)
+        #expect(try pipeline.importLocalOnlyBookIDs().contains(localID))
+        #expect(try context.metadata.fetch(for: local) == nil)
+
+        _ = try context.importService.importExhentaiMangaManager(from: context.fixtureURL)
+        let selected = try #require(try context.metadata.fetch(for: chosen))
+        #expect(selected.title == prior.title && selected.galleryID == prior.galleryID && selected.url == prior.url)
+        #expect(selected.rating == 4.9 && selected.pages == 28)
+        #expect(selected.tags.contains("artist:fixture artist"))
+        #expect(try context.metadata.fetch(hash: chosen.hash)?.title == prior.title)
+        let linkedBook = try #require(try context.books.fetch(id: chosenID))
+        #expect(linkedBook.pages == selected.pages && linkedBook.url == selected.url && linkedBook.rating == selected.rating)
+        let imported = try #require(try context.metadata.fetch(for: local))
+        #expect(imported.url == SyntheticImportFixture.url && imported.pages == 28)
+        #expect(try context.books.fetch(id: localID)?.url == imported.url)
+        #expect(try !pipeline.importLocalOnlyBookIDs().contains(localID))
+    }
+
     @Test("imports collections by hash and preserves source order")
     func importsCollectionsByHashAndPreservesSourceOrder() throws {
         let context = try makeContext()
@@ -209,6 +244,7 @@ struct ExternalLibraryImportServiceTests {
         return ImportRepositoryContext(
             directory: directory,
             fixtureURL: fixtureURL,
+            database: database,
             books: SQLiteLibraryBookRepository(dbQueue: database.dbQueue),
             metadata: SQLiteGalleryMetadataRepository(dbQueue: database.dbQueue),
             tags: SQLiteTagRepository(dbQueue: database.dbQueue),
@@ -225,6 +261,7 @@ struct ExternalLibraryImportServiceTests {
 private struct ImportRepositoryContext {
     let directory: URL
     let fixtureURL: URL
+    let database: DatabaseManager
     let books: SQLiteLibraryBookRepository
     let metadata: SQLiteGalleryMetadataRepository
     let tags: SQLiteTagRepository

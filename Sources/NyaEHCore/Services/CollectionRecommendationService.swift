@@ -19,6 +19,7 @@ struct CollectionRecommendationService {
 
     func refreshRecommendations(
         focusBookIDs: Set<LibraryBook.DatabaseID> = [],
+        localOnlyBookIDs: Set<LibraryBook.DatabaseID> = [],
         semanticConfiguration: SemanticSeriesConfiguration = .disabled,
         progress: (@Sendable (CollectionRecommendationRefreshProgress) -> Void)? = nil,
         progressPhases: CollectionRecommendationRefreshProgressPhases = .default
@@ -27,7 +28,7 @@ struct CollectionRecommendationService {
         let books = try bookRepository.fetchAll()
         progress?(CollectionRecommendationRefreshProgress(phase: progressPhases.parsingTitles, fractionCompleted: 0.25))
         let features = books.compactMap {
-            CollectionBookFeature(book: $0, requiresCorrectStatus: !focusBookIDs.isEmpty)
+            CollectionBookFeature(book: $0, requiresCorrectStatus: !focusBookIDs.isEmpty && !localOnlyBookIDs.contains($0.databaseID ?? -1))
         }
         let semanticAnalysis = makeSemanticAnalysis(
             features: features,
@@ -61,6 +62,7 @@ struct CollectionRecommendationService {
     @discardableResult
     func updateRecommendationsIncrementally(
         focusBookIDs: Set<LibraryBook.DatabaseID> = [],
+        localOnlyBookIDs: Set<LibraryBook.DatabaseID> = [],
         semanticConfiguration: SemanticSeriesConfiguration = .disabled,
         progress: (@Sendable (CollectionRecommendationRefreshProgress) -> Void)? = nil,
         progressPhases: CollectionRecommendationRefreshProgressPhases = .default
@@ -68,6 +70,7 @@ struct CollectionRecommendationService {
         guard let completedAt = try recommendationRepository.latestRefreshCompletedAt() else {
             try refreshRecommendations(
                 focusBookIDs: focusBookIDs,
+                localOnlyBookIDs: localOnlyBookIDs,
                 semanticConfiguration: semanticConfiguration,
                 progress: progress,
                 progressPhases: progressPhases
@@ -79,7 +82,7 @@ struct CollectionRecommendationService {
         let books = try bookRepository.fetchAll()
         progress?(CollectionRecommendationRefreshProgress(phase: progressPhases.parsingTitles, fractionCompleted: 0.25))
         let features = books.compactMap {
-            CollectionBookFeature(book: $0, requiresCorrectStatus: !focusBookIDs.isEmpty)
+            CollectionBookFeature(book: $0, requiresCorrectStatus: !focusBookIDs.isEmpty && !localOnlyBookIDs.contains($0.databaseID ?? -1))
         }
         let affectedBookIDs = focusBookIDs.isEmpty
             ? Set<LibraryBook.DatabaseID>(features.filter { $0.book.updatedAt > completedAt }.map(\.id))

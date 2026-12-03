@@ -21,6 +21,7 @@ struct BookLibraryService: @unchecked Sendable {
     private let collectionRecommendationRepository: CollectionRecommendationRepository?
     private let collectionRecommendationService: CollectionRecommendationService?
     private let importPipelineRepository: ImportPipelineRepository?
+    private let taskRunRepository: SQLiteTaskRunRepository
     private let workCharacterRepository: WorkCharacterRepository?
     private let workDetailRepository: WorkDetailRepository?
     private let tagVisualProfileRepository: TagVisualProfileRepository?
@@ -34,7 +35,8 @@ struct BookLibraryService: @unchecked Sendable {
     let backupService: LibraryBackupService?
     private let fileStatusService: BookFileStatusService
     private let scannerService: LibraryScannerService
-    private let metadataFetchService: GalleryMetadataFetchService
+    let importRequestPacer: ImportRequestPacer
+    let metadataFetchService: GalleryMetadataFetchService
     private let tagTranslationUpdateService: EhTagTranslationUpdateService?
     private let externalImportService: ExternalLibraryImportService?
     private let coverCache: (any CoverCaching)?
@@ -55,6 +57,7 @@ struct BookLibraryService: @unchecked Sendable {
         versionRecommendationRepository: VersionRecommendationRepository? = nil,
         collectionRecommendationRepository: CollectionRecommendationRepository? = nil,
         importPipelineRepository: ImportPipelineRepository? = nil,
+        taskRunRepository: SQLiteTaskRunRepository? = nil,
         workCharacterRepository: WorkCharacterRepository? = nil,
         workDetailRepository: WorkDetailRepository? = nil,
         tagVisualProfileRepository: TagVisualProfileRepository? = nil,
@@ -68,6 +71,7 @@ struct BookLibraryService: @unchecked Sendable {
         backupService: LibraryBackupService? = nil,
         fileStatusService: BookFileStatusService = BookFileStatusService(),
         metadataFetchService: GalleryMetadataFetchService = GalleryMetadataFetchService(),
+        importRequestPacer: ImportRequestPacer = ImportRequestPacer(),
         tagTranslationUpdateService: EhTagTranslationUpdateService? = try? .appDefault(),
         externalImportService: ExternalLibraryImportService? = nil,
         coverCache: (any CoverCaching)? = try? CoverCacheService.appDefault(),
@@ -89,6 +93,9 @@ struct BookLibraryService: @unchecked Sendable {
         self.versionRecommendationRepository = versionRecommendationRepository
         self.collectionRecommendationRepository = collectionRecommendationRepository
         self.importPipelineRepository = importPipelineRepository
+        self.taskRunRepository = taskRunRepository ?? SQLiteTaskRunRepository(dbQueue:
+            databaseManager?.dbQueue ?? (bookRepository as? SQLiteLibraryBookRepository)?.dbQueue
+                ?? (importPipelineRepository as? SQLiteImportPipelineRepository)?.dbQueue)
         self.workCharacterRepository = workCharacterRepository
         self.workDetailRepository = workDetailRepository
         self.tagVisualProfileRepository = tagVisualProfileRepository
@@ -122,6 +129,7 @@ struct BookLibraryService: @unchecked Sendable {
             )
         }
         self.fileStatusService = fileStatusService
+        self.importRequestPacer = importRequestPacer
         self.metadataFetchService = metadataFetchService
         self.tagTranslationUpdateService = tagTranslationUpdateService
         self.externalImportService = externalImportService
@@ -181,6 +189,55 @@ struct BookLibraryService: @unchecked Sendable {
 
     func createImportPipelineBatch() throws -> ImportPipelineBatch? {
         try importPipelineRepository?.createBatchFromPendingItems()
+    }
+
+    func importReviewMembers(batchID: Int64) throws -> [ImportReviewMember] {
+        try importPipelineRepository?.importReviewMembers(batchID: batchID) ?? []
+    }
+
+    func importReviewHistory() throws -> [ImportPipelineBatch] {
+        try importPipelineRepository?.importReviewHistory() ?? []
+    }
+
+    @discardableResult
+    func saveImportReviewMember(_ member: ImportReviewMember) throws -> ImportReviewMember {
+        guard let importPipelineRepository else { throw ImportReviewStorageError.unavailable }
+        return try importPipelineRepository.saveImportReviewMember(member)
+    }
+
+    func beginTaskRun(kind: LibraryTaskKind, detail: String? = nil) throws -> LibraryTaskRun {
+        try taskRunRepository.begin(kind: kind, detail: detail)
+    }
+
+    func updateTaskRun(id: String, state: TaskRunState, detail: String? = nil, fractionCompleted: Double? = nil) throws {
+        try taskRunRepository.update(id: id, state: state, detail: detail, fractionCompleted: fractionCompleted)
+    }
+
+    func taskRuns() throws -> [LibraryTaskRun] {
+        try taskRunRepository.runs()
+    }
+
+    func recoverTaskRuns() throws {
+        try taskRunRepository.recover()
+    }
+
+    func prepareImportReviewRescan(batchID: Int64, bookID: Int64, revision: Int) throws -> ImportReviewMember {
+        guard let importPipelineRepository else { throw ImportReviewStorageError.unavailable }
+        return try importPipelineRepository.prepareImportReviewRescan(batchID: batchID, bookID: bookID, revision: revision)
+    }
+
+    func commitImportReview(batchID: Int64, expectedRevisions: [Int64: Int]) throws {
+        guard let importPipelineRepository else { throw ImportReviewStorageError.unavailable }
+        try importPipelineRepository.commitImportReview(batchID: batchID, expectedRevisions: expectedRevisions)
+        try? materializeCachedTagTranslations()
+    }
+
+    func importLocalOnlyBookIDs() throws -> Set<Int64> {
+        try importPipelineRepository?.importLocalOnlyBookIDs() ?? []
+    }
+
+    func importCachedCandidates(for book: LibraryBook) throws -> [GalleryMetadata] {
+        try metadataRepository.candidates(hash: book.hash)
     }
 
     func importPipelineItems(batchID: ImportPipelineBatch.ID) throws -> [ImportPipelineItem] {
@@ -322,6 +379,7 @@ struct BookLibraryService: @unchecked Sendable {
             useCoverSimilarity: useCoverSimilarity,
             maximumCoverDistance: maximumCoverDistance,
             focusBookIDs: focusBookIDs,
+            localOnlyBookIDs: focusBookIDs.isEmpty ? [] : try importLocalOnlyBookIDs(),
             progress: progress,
             progressPhases: progressPhases
         )
@@ -392,6 +450,7 @@ struct BookLibraryService: @unchecked Sendable {
         }
         return try collectionRecommendationService.updateRecommendationsIncrementally(
             focusBookIDs: focusBookIDs,
+            localOnlyBookIDs: focusBookIDs.isEmpty ? [] : try importLocalOnlyBookIDs(),
             semanticConfiguration: semanticConfiguration,
             progress: progress,
             progressPhases: progressPhases
@@ -665,11 +724,11 @@ struct BookLibraryService: @unchecked Sendable {
     }
 
     func metadata(for book: LibraryBook) throws -> GalleryMetadata? {
-        try metadataRepository.fetch(hash: book.hash)
+        try metadataRepository.fetch(for: book)
     }
 
     func applyCachedMetadata(for book: LibraryBook) throws -> LibraryBook? {
-        guard let metadata = try metadataRepository.fetch(hash: book.hash), metadata.status == .correct else {
+        guard let metadata = try metadataRepository.fetch(for: book), metadata.status == .correct else {
             return nil
         }
         return try applyMetadata(metadata, to: book)
@@ -717,7 +776,7 @@ struct BookLibraryService: @unchecked Sendable {
             category: updatedBook.category,
             url: updatedBook.url
         )
-        _ = try metadataRepository.upsert(metadata)
+        _ = try metadataRepository.bind(metadata, to: book)
 
         updatedBook.languageCode = update.languageCode
         updatedBook.isTranslated = update.isTranslated
@@ -753,7 +812,7 @@ struct BookLibraryService: @unchecked Sendable {
         cleared.hasExtraneousAds = false
 
         let saved = try bookRepository.updateMetadata(cleared)
-        try metadataRepository.delete(hash: book.hash)
+        try metadataRepository.clear(for: book)
         try tagRepository?.rebuildTags(forBookID: bookID, tagsJSON: saved.tags)
         return try bookRepository.fetch(id: bookID) ?? saved
     }
@@ -776,7 +835,7 @@ struct BookLibraryService: @unchecked Sendable {
         guard let id = book.databaseID, let current = try bookRepository.fetch(id: id), current.hash == book.hash, current.mtime == book.mtime,
               try deletionAllowsBookUpdates(id) else { throw LibraryDeletionError.bookUnavailable }
         try Task.checkCancellation()
-        let savedMetadata = try metadataRepository.upsert(metadata)
+        let savedMetadata = try metadataRepository.bind(metadata, to: current)
         return try applyMetadata(savedMetadata, to: current)
     }
 
@@ -798,7 +857,7 @@ struct BookLibraryService: @unchecked Sendable {
         guard let id = book.databaseID, let current = try bookRepository.fetch(id: id), current.hash == book.hash, current.mtime == book.mtime,
               try deletionAllowsBookUpdates(id) else { throw LibraryDeletionError.bookUnavailable }
         try Task.checkCancellation()
-        let savedMetadata = try metadataRepository.upsert(metadata)
+        let savedMetadata = try metadataRepository.bind(metadata, to: current)
         return try applyMetadata(savedMetadata, to: current)
     }
 
@@ -1554,18 +1613,7 @@ struct BookLibraryService: @unchecked Sendable {
 
     private func applyMetadata(_ metadata: GalleryMetadata, to book: LibraryBook) throws -> LibraryBook {
         var updatedBook = book
-        if let title = metadata.title, !title.isEmpty {
-            updatedBook.title = title
-        }
-        updatedBook.titleJpn = metadata.titleJpn
-        updatedBook.rating = metadata.rating
-        updatedBook.tags = metadata.tags
-        updatedBook.pages = metadata.pages
-        updatedBook.posted = metadata.posted
-        updatedBook.filesize = metadata.filesize
-        updatedBook.category = metadata.category
-        updatedBook.url = metadata.url
-        updatedBook.status = .correct
+        updatedBook.applyImportMetadata(metadata)
 
         let savedBook = try bookRepository.updateMetadata(updatedBook)
         if let bookID = savedBook.databaseID {

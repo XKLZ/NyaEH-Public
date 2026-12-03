@@ -6,7 +6,7 @@ import shutil
 import time
 
 
-def build(root, products, output, log, run):
+def build(root, products, output, log, run, sources=None):
     includes = [products, products / 'Modules', root / 'Sources/CSQLiteVec/include',
                 root / '.build/checkouts/GRDB.swift/Sources/GRDBSQLite',
                 root / '.build/checkouts/ZIPFoundation/Sources/CZLib']
@@ -17,7 +17,8 @@ def build(root, products, output, log, run):
         if not members:
             raise RuntimeError(f'Missing compiled SwiftPM target {module} in {products}')
         objects.extend(members)
-    sources = sorted((root / 'script/testing/character_hero').glob('*.swift'))
+    if sources is None:
+        sources = sorted((root / 'script/testing/character_hero').glob('*.swift'))
     run(['xcrun', 'swiftc', '-parse-as-library', '-target', platform.machine() + '-apple-macos26.0',
          *[arg for folder in includes if folder.exists() for arg in ['-I', folder]],
          '-F', products, '-framework', 'Sparkle', '-lsqlite3', '-lz',

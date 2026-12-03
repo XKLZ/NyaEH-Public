@@ -5,6 +5,16 @@ enum BackupPackageTrash {
     static func move(_ url: URL) throws {
         let fm = FileManager.default
         let runtime = try TestRuntime.current.get()
+        if let runtime, runtime.isImportTest {
+            guard url.resolvingSymlinksInPath().path.hasPrefix(runtime.dataRoot.path + "/") else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
+            let folder = runtime.dataRoot.appendingPathComponent("RetiredBackups")
+            guard folder.resolvingSymlinksInPath().path == folder.path else { throw CocoaError(.fileWriteInvalidFileName) }
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            try fm.moveItem(at: url, to: folder.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent))
+            return
+        }
         var record: [String: Any] = [:]
         var journal: URL?
         if let runtime, runtime.profile == "qa" {

@@ -2,6 +2,40 @@
 
 import Foundation
 
+struct ImportHistoryTimeline {
+    let batches: [ImportPipelineBatch]
+
+    init(_ batches: [ImportPipelineBatch]) {
+        self.batches = batches.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+    }
+
+    func selection(remembered: Int64?, active: Int64?) -> ImportPipelineBatch? {
+        batches.first { $0.id == remembered } ?? batches.first { $0.id == active } ?? batches.last
+    }
+}
+
+extension ImportPipelineBatch {
+    var historyStageKey: L10nKey {
+        switch stage {
+        case .metadata: .importWorkflowMetadata
+        case .versionAnalysis: .importWorkflowVersion
+        case .versionReview: .importReviewVersionRecommendations
+        case .collectionAnalysis: .importWorkflowCollection
+        case .collectionReview: .importReviewSeriesRecommendations
+        case .completed: .importWorkflowCompleted
+        }
+    }
+
+    var historyStatusKey: L10nKey {
+        switch status {
+        case .running: .running
+        case .paused: .importWorkflowPaused
+        case .waitingForReview: .importWorkflowWaitingReview
+        case .completed: .importWorkflowCompleted
+        }
+    }
+}
+
 enum ImportInboxFilter: String, CaseIterable, Identifiable, Sendable {
     case pending
     case review
@@ -20,7 +54,7 @@ enum ImportInboxFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum ImportWorkflowPhase: CaseIterable, Identifiable, Sendable {
+enum ImportWorkflowPhase: String, CaseIterable, Identifiable, Sendable {
     case scan
     case metadata
     case version
@@ -55,6 +89,8 @@ enum ImportWorkflowPhaseState: Equatable, Sendable {
     case needsAttention
     case completed
 
+    func rotatesIcon(reduceMotion: Bool) -> Bool { self == .running && !reduceMotion }
+
     var titleKey: L10nKey {
         switch self {
         case .pending: .importWorkflowNotStarted
@@ -70,6 +106,7 @@ enum ImportWorkflowPhaseState: Equatable, Sendable {
 enum ImportPipelinePrimaryAction: Equatable, Sendable {
     case continueIncomplete
     case pause
+    case confirmMetadataReview
     case openVersionReview
     case openCollectionReview
     case none
@@ -179,6 +216,7 @@ struct ImportWorkflowPresentation: Equatable, Sendable {
             if batch.stage == .versionReview { return .openVersionReview }
             if batch.stage == .collectionReview { return .openCollectionReview }
             if batch.status == .waitingForReview {
+                if batch.stage == .metadata { return .confirmMetadataReview }
                 return batch.stage == .versionAnalysis ? .openVersionReview : .openCollectionReview
             }
             if batch.status == .completed && inboxIsEmpty { return .none }
@@ -220,13 +258,46 @@ enum ImportLibraryPresentation {
         _ books: [LibraryBook],
         itemsByBookID: [LibraryBook.DatabaseID: ImportPipelineItem],
         query: String,
-        filter: ImportInboxFilter
+        filter: ImportInboxFilter,
+        reviewMembers: [Int64: ImportReviewMember] = [:]
     ) -> [LibraryBook] {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return books.filter { book in
-            matchesSearch(book, query: trimmedQuery)
-                && matchesFilter(book, item: item(for: book, in: itemsByBookID), filter: filter)
+            let member = book.databaseID.flatMap { reviewMembers[$0] }
+            if !matchesSearch(book, query: trimmedQuery) {
+                guard member?.search?.candidates.contains(where: { candidate in
+                    candidate.title.localizedCaseInsensitiveContains(trimmedQuery)
+                        || candidate.metadata?.title?.localizedCaseInsensitiveContains(trimmedQuery) == true
+                        || candidate.metadata?.titleJpn?.localizedCaseInsensitiveContains(trimmedQuery) == true
+                }) == true else { return false }
+            }
+            if let member {
+                switch filter {
+                case .all, .pending: return true
+                case .review: return !member.isReady
+                case .attention:
+                    return !member.isReady && (member.search?.error != nil || member.search?.candidates.isEmpty == true || member.reviewCandidate != nil && !member.pageComparison.allowsAutomatic)
+                }
+            }
+            if filter == .review && !reviewMembers.isEmpty { return false }
+            return matchesFilter(book, item: item(for: book, in: itemsByBookID), filter: filter)
         }
+    }
+
+    static func location(of bookID: Int64, in inbox: [LibraryBook], itemsByBookID: [Int64: ImportPipelineItem],
+                         query: String, filter: ImportInboxFilter, reviewMembers: [Int64: ImportReviewMember],
+                         pageSize: Int) -> (query: String, filter: ImportInboxFilter, page: Int)? {
+        guard pageSize > 0, let book = inbox.first(where: { $0.databaseID == bookID }) else { return nil }
+        let matchesQuery = !filteredBooks([book], itemsByBookID: itemsByBookID, query: query,
+                                          filter: .all, reviewMembers: reviewMembers).isEmpty
+        let matchesFilter = !filteredBooks([book], itemsByBookID: itemsByBookID, query: "",
+                                           filter: filter, reviewMembers: reviewMembers).isEmpty
+        let visibleQuery = matchesQuery ? query : ""
+        let visibleFilter = matchesFilter ? filter : .pending
+        let visible = filteredBooks(inbox, itemsByBookID: itemsByBookID, query: visibleQuery,
+                                    filter: visibleFilter, reviewMembers: reviewMembers)
+        guard let index = visible.firstIndex(where: { $0.databaseID == bookID }) else { return nil }
+        return (visibleQuery, visibleFilter, index / pageSize + 1)
     }
 
     static func matchesSearch(_ book: LibraryBook, query: String) -> Bool {

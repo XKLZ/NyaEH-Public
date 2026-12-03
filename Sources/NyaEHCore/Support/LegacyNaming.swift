@@ -8,7 +8,7 @@ enum LegacyNaming {
     private static let newPrefix = "NyaEH."
     private static let migrationKey = "NyaEH.preferences.namesMigrated"
 
-    static func migratePreferences(in defaults: UserDefaults, domain: String) {
+    static func migratePreferences(in defaults: any PreferenceStorage, domain: String) {
         guard let values = defaults.persistentDomain(forName: domain),
               values[migrationKey] as? Bool != true else { return }
         for (key, value) in values where key.hasPrefix(oldPrefix) && key != languagePreference {

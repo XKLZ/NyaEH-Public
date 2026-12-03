@@ -477,7 +477,8 @@ final class AppPreferences {
 
     private(set) var credentialStorageError: String?
 
-    @ObservationIgnored private let userDefaults: UserDefaults
+    @ObservationIgnored private let userDefaults: any PreferenceStorage
+    @ObservationIgnored private let libraryBookmarks: LibraryBookmarkService
     @ObservationIgnored private let credentialStore: any CredentialStore
     @ObservationIgnored private let languagePreferenceStore: AppLanguagePreferenceStore
     @ObservationIgnored private var metadataBatchIntervalStrategyStorage: MetadataBatchIntervalStrategy
@@ -496,17 +497,19 @@ final class AppPreferences {
     private var versionCandidatePageSizeStorage: Int
 
     init(
-        userDefaults providedDefaults: UserDefaults? = nil,
+        userDefaults providedDefaults: (any PreferenceStorage)? = nil,
         credentialStore: any CredentialStore = CredentialStoreFactory.appDefault(),
-        applicationLanguageDefaults: UserDefaults = .standard,
+        applicationLanguageDefaults: any PreferenceStorage = UserDefaults.standard,
         applicationLanguageDomain: String = Bundle.main.bundleIdentifier ?? "NyaEH",
-        preferencesDomain: String? = nil
+        preferencesDomain: String? = nil,
+        libraryBookmarks: LibraryBookmarkService = .securityScoped
     ) {
         let userDefaults = providedDefaults ?? Self.defaultUserDefaults()
         if let domain = preferencesDomain ?? (providedDefaults == nil ? Self.configuredDefaultsSuite() ?? Bundle.main.bundleIdentifier : nil) {
             LegacyNaming.migratePreferences(in: userDefaults, domain: domain)
         }
         self.userDefaults = userDefaults
+        self.libraryBookmarks = libraryBookmarks
         self.credentialStore = credentialStore
         let languagePreferenceStore = AppLanguagePreferenceStore(
             legacyDefaults: userDefaults,
@@ -607,6 +610,18 @@ final class AppPreferences {
         }
     }
 
+    static func forHost(_ runtime: TestRuntime?) throws -> AppPreferences {
+        guard let runtime, let file = runtime.projectPreferencesURL else { return AppPreferences() }
+        return try AppPreferences(projectPreferencesAt: file, runtime: runtime)
+    }
+
+    convenience init(projectPreferencesAt file: URL, runtime: TestRuntime) throws {
+        let storage = try ProjectPreferences(file: file)
+        self.init(userDefaults: storage, credentialStore: FileCredentialStore(appDataRoot: runtime.dataRoot),
+                  applicationLanguageDefaults: storage, applicationLanguageDomain: runtime.bundleID,
+                  libraryBookmarks: .ordinary)
+    }
+
     var localizer: AppLocalizer {
         AppLocalizer(language: activeResolvedLanguage)
     }
@@ -650,7 +665,10 @@ final class AppPreferences {
     }
 
     func setLibraryRoot(url: URL) throws {
-        let bookmark = try LibraryBookmarkService.bookmarkData(for: url)
+        let bookmark = try libraryBookmarks.bookmarkData(for: url)
+        if let storage = userDefaults as? ProjectPreferences {
+            try storage.store([Keys.libraryRootPath: url.path, Keys.libraryRootBookmarkData: bookmark])
+        }
         libraryRootPath = url.path
         libraryRootBookmarkData = bookmark
     }
@@ -661,11 +679,12 @@ final class AppPreferences {
             return libraryRootURL
         }
 
-        let resolved = try LibraryBookmarkService.resolveBookmark(bookmarkData)
+        let resolved = try libraryBookmarks.resolveBookmark(bookmarkData)
         if resolved.isStale {
-            libraryRootBookmarkData = try LibraryBookmarkService.bookmarkData(for: resolved.url)
+            try setLibraryRoot(url: resolved.url)
+        } else if libraryRootPath != resolved.url.path {
+            libraryRootPath = resolved.url.path
         }
-        libraryRootPath = resolved.url.path
         return resolved.url
     }
 

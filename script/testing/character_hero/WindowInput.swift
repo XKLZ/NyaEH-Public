@@ -38,6 +38,13 @@ struct WindowInput {
 
     func isButton(_ node: NSObject) -> Bool { value(node, "accessibilityRole") as? String == "AXButton" }
 
+    func isEnabled(_ node: NSObject) -> Bool? {
+        let selector = NSSelectorFromString("isAccessibilityEnabled")
+        guard node.responds(to: selector) else { return nil }
+        typealias ReadEnabled = @convention(c) (NSObject, Selector) -> Bool
+        return unsafeBitCast(node.method(for: selector), to: ReadEnabled.self)(node, selector)
+    }
+
     func find(_ target: String, prefix: Bool = false, role: String? = nil) -> NSObject? {
         elements(window).last { node in
             (role == nil || value(node, "accessibilityRole") as? String == role)

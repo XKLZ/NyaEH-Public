@@ -48,6 +48,7 @@ struct ImportPipelineRepositoryTests {
 
         let recovered = try #require(try context.pipeline.fetchItem(bookID: book.databaseID!))
         #expect(recovered.stage == .metadataPending)
+        #expect(try context.pipeline.fetchActiveBatch()?.status == .paused)
     }
 
     @Test("source changes do not rewrite an active batch snapshot")

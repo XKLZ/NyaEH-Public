@@ -16,6 +16,15 @@ struct ImportLibraryView: View {
 
     @SceneStorage("importLibrary.searchText") private var searchText = ""
     @SceneStorage("importLibrary.inboxFilter") private var inboxFilterRawValue = ImportInboxFilter.pending.rawValue
+    @State private var showsHistory = false
+    @State private var libraryRootError: L10nKey?
+    @State private var pendingScrollTarget: String?
+    @State private var expandedReviewID: Int64?
+    @State private var reviewDrafts = ImportInlineReviewDrafts()
+    @State private var historicalBatchID: Int64?
+    @State private var historicalMembers: [ImportReviewMember] = []
+    @State private var loadedHistoryID: Int64?
+    @State private var historyError: String?
     @State private var page = 1
     @State private var retryItem: ImportPipelineItem?
     @State private var retryGalleryURL = ""
@@ -37,12 +46,18 @@ struct ImportLibraryView: View {
         ImportInboxFilter(rawValue: inboxFilterRawValue) ?? .pending
     }
 
+    private var liveReviewMembers: [Int64: ImportReviewMember] {
+        guard activeMetadataBatch != nil else { return [:] }
+        return Dictionary(uniqueKeysWithValues: store.catalog.importReviewMembers.map { ($0.bookID, $0) })
+    }
+
     private var filteredBooks: [LibraryBook] {
         ImportLibraryPresentation.filteredBooks(
             inboxBooks,
             itemsByBookID: pipelineItemsByBookID,
             query: searchText,
-            filter: inboxFilter
+            filter: inboxFilter,
+            reviewMembers: liveReviewMembers
         )
     }
 
@@ -56,7 +71,7 @@ struct ImportLibraryView: View {
 
     private var showsPaginationFooter: Bool {
         ImportLibraryPresentation.showsPaginationFooter(
-            loadError: store.catalog.loadError,
+            loadError: activeMetadataBatch == nil ? store.catalog.loadError : nil,
             filteredCount: filteredBooks.count
         )
     }
@@ -73,8 +88,33 @@ struct ImportLibraryView: View {
     }
 
     var body: some View {
-        GeometryReader { _ in
-            pageLayers
+        pageLayers
+        .toolbar {
+            ToolbarItem(placement: MainWindowToolbarLayout.actionPlacement) {
+                Button { showsHistory = true } label: {
+                    Label(localizer.string(.reviewHistory), systemImage: "clock.arrow.circlepath")
+                }
+                .help(localizer.string(.reviewHistory))
+                .accessibilityIdentifier("import-history")
+            }
+        }
+        .sheet(isPresented: $showsHistory) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(localizer.string(.reviewHistory)).font(.title2.bold())
+                    Spacer()
+                    Button(localizer.string(.close)) { showsHistory = false }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("import-close-history")
+                }.padding()
+                Divider()
+                historyPage
+            }
+            .frame(minWidth: 640, idealWidth: 860, minHeight: 400, idealHeight: 560)
+        }
+        .onChange(of: activeMetadataBatch?.id) { _, batchID in
+            expandedReviewID = nil
+            if batchID == nil { reviewDrafts.reset() }
         }
         .navigationTitle(localizer.string(.importLibrary))
         .overlay(alignment: .topTrailing) {
@@ -87,12 +127,6 @@ struct ImportLibraryView: View {
         }
         .onChange(of: filteredBooks.count) { _, _ in
             page = clampedPage
-        }
-        .onChange(of: searchText) { _, _ in
-            page = 1
-        }
-        .onChange(of: inboxFilterRawValue) { _, _ in
-            page = 1
         }
         .onChange(of: pageSize) { _, _ in
             page = 1
@@ -120,10 +154,105 @@ struct ImportLibraryView: View {
         }
     }
 
+    private var activeMetadataBatch: ImportPipelineBatch? {
+        guard let batch = store.catalog.importPipelineSnapshot.activeBatch, batch.stage == .metadata else { return nil }
+        return batch
+    }
+
+    @ViewBuilder private var historyPage: some View {
+        let timeline = ImportHistoryTimeline(store.catalog.importReviewHistory)
+        let active = store.catalog.importPipelineSnapshot.activeBatch?.id
+        if let batch = timeline.selection(remembered: historicalBatchID, active: active) {
+            VStack(alignment: .leading, spacing: 0) {
+                ImportBatchTimeline(timeline: timeline, selection: batch.id, localizer: localizer) { historicalBatchID = $0 }
+                Divider()
+                if batch.id == active {
+                    historyDetails(batch, members: store.catalog.importReviewMembers)
+                } else {
+                    Group {
+                        if loadedHistoryID != batch.id { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+                        else if let historyError {
+                            Text(historyError).foregroundStyle(.red).textSelection(.enabled).padding()
+                        } else {
+                            historyDetails(batch, members: historicalMembers)
+                        }
+                    }
+                    .task(id: batch) {
+                        do {
+                            historicalMembers = try store.catalog.historyMembers(batchID: batch.id)
+                            historyError = nil
+                        } catch {
+                            historicalMembers = []
+                            historyError = error.localizedDescription
+                        }
+                        loadedHistoryID = batch.id
+                    }
+                }
+            }
+            .onChange(of: batch.id, initial: true) { _, id in historicalBatchID = id }
+        } else {
+            ContentUnavailableView(localizer.string(.reviewNoHistory), systemImage: "clock")
+        }
+    }
+
+    private func historyDetails(_ batch: ImportPipelineBatch, members: [ImportReviewMember]) -> some View {
+        ImportBatchHistoryView(batch: batch, members: members, localizer: localizer,
+                               proxy: metadataBatchConfiguration.fetchConfiguration.proxySettings)
+            .id(batch.id)
+    }
+
+    private func confirmReview() {
+        withRoot { root in
+            store.catalog.confirmImportReview(rootURL: root, configuration: metadataBatchConfiguration,
+                useCoverSimilarity: preferences.isCoverSimilarityVersionRecommendationEnabled,
+                useSemanticSeriesSimilarity: preferences.isSemanticSeriesRecommendationEnabled,
+                maximumCoverDistance: preferences.coverSimilarityMaximumDistance, localizer: localizer)
+        }
+    }
+
+    private func showPendingReview() {
+        searchText = ""
+        inboxFilterRawValue = ImportInboxFilter.review.rawValue
+        page = 1
+        pendingScrollTarget = "import-inbox-header"
+    }
+
+    private func locateProcessingBook() {
+        guard let id = store.catalog.processingImportBookID,
+              let location = ImportLibraryPresentation.location(of: id, in: inboxBooks, itemsByBookID: pipelineItemsByBookID,
+                  query: searchText, filter: inboxFilter, reviewMembers: liveReviewMembers, pageSize: pageSize)
+        else { return }
+        searchText = location.query
+        inboxFilterRawValue = location.filter.rawValue
+        page = location.page
+        pendingScrollTarget = "import-book-\(id)"
+    }
+
+    private func withRoot(_ body: (URL) -> Void) {
+        do {
+            guard let root = try preferences.resolvedLibraryRootURL() else {
+                libraryRootError = .libraryNotSelected
+                return
+            }
+            libraryRootError = nil
+            body(root)
+        } catch {
+            libraryRootError = .savedLibraryFolderUnavailable
+        }
+    }
+
     private var pageLayers: some View {
         ZStack(alignment: .top) {
-            ScrollView {
-                pageContent
+            ScrollViewReader { reader in
+                ScrollView { pageContent }
+                    .task(id: pendingScrollTarget) {
+                        guard let target = pendingScrollTarget else { return }
+                        // Give the selected inbox page a layout pass before resolving its row anchor.
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        reader.scrollTo(target, anchor: target == "import-inbox-header" ? .top : .center)
+                        pendingScrollTarget = nil
+                    }
             }
 
             if showsPaginationFooter {
@@ -152,15 +281,22 @@ struct ImportLibraryView: View {
                 inboxContent
             } header: {
                 ImportInboxToolbar(
-                    searchText: $searchText,
-                    filter: Binding(
-                        get: { inboxFilter },
-                        set: { inboxFilterRawValue = $0.rawValue }
-                    ),
+                    searchText: Binding(get: { searchText }, set: { value in
+                        guard value != searchText else { return }
+                        searchText = value
+                        page = 1
+                    }),
+                    filter: Binding(get: { inboxFilter }, set: { value in
+                        guard value != inboxFilter else { return }
+                        inboxFilterRawValue = value.rawValue
+                        page = 1
+                    }),
+                    reviewingBatch: activeMetadataBatch != nil,
                     filteredCount: filteredBooks.count,
                     totalCount: inboxBooks.count,
                     localizer: localizer
                 )
+                .id("import-inbox-header")
             }
 
             if showsPaginationFooter {
@@ -208,6 +344,10 @@ struct ImportLibraryView: View {
         ImportWorkflowCard(
             presentation: workflowPresentation,
             batch: store.catalog.importPipelineSnapshot.activeBatch,
+            reviewMembers: activeMetadataBatch == nil ? nil : store.catalog.importReviewMembers,
+            onShowPending: showPendingReview,
+            processingBookID: store.catalog.processingImportBookID,
+            onLocateProcessing: locateProcessingBook,
             pipelineMessage: store.catalog.importPipelineMessage,
             localizer: localizer,
             onPrimaryAction: performPrimaryAction
@@ -217,6 +357,7 @@ struct ImportLibraryView: View {
     private var settingsCard: some View {
         ImportSettingsCard(
             libraryRootPath: preferences.libraryRootPath,
+            libraryRootError: libraryRootError,
             lastScanText: lastScanText,
             scanSummary: store.catalog.scanSummary,
             isScanning: store.catalog.isScanning,
@@ -229,7 +370,10 @@ struct ImportLibraryView: View {
 
     @ViewBuilder
     private var inboxContent: some View {
-        if let loadError = store.catalog.loadError, store.catalog.organizationSaveError == nil {
+        if let loadError = store.catalog.loadError, store.catalog.organizationSaveError == nil, activeMetadataBatch != nil {
+            Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.red).textSelection(.enabled)
+        }
+        if let loadError = store.catalog.loadError, store.catalog.organizationSaveError == nil, activeMetadataBatch == nil {
             ImportInboxEmptyState(
                 title: localizer.string(.unknown),
                 description: loadError,
@@ -248,26 +392,58 @@ struct ImportLibraryView: View {
                 systemImage: "line.3.horizontal.decrease.circle"
             )
         } else {
+            let liveMembers = liveReviewMembers
             ForEach(pageBooks) { book in
-                ImportInboxBookRow(
-                    book: book,
-                    item: pipelineItem(for: book),
-                    titleDisplayMode: titleDisplayMode,
-                    localizer: localizer,
-                    isSavingOrganization: book.databaseID.map { store.catalog.savingOrganizationKeys.contains("book:\($0)") } ?? false,
-                    onOpen: { open(book) },
-                    onRetry: { beginRetry($0) },
-                    onCopyTitle: { copyTitle(book) },
-                    onRetryFromPasteboard: { retryFromPasteboard($0) },
-                    onSkipMetadata: { store.catalog.skipImportPipelineMetadata($0) },
-                    onResetRecommendations: { store.catalog.resetDismissedImportRecommendations(for: book) },
-                    onOpenVersionReview: { openVersionMembership(book) },
-                    onOpenCollectionReview: { openCollectionMembership(book) },
-                    onRemoveVersionMembership: { store.catalog.removeBookFromVersionGroup(book) },
-                    onRemoveCollectionMembership: { removeCollectionMembership(book) }
-                )
+                if let id = book.databaseID, let member = liveMembers[id] {
+                    reviewRow(member, book: book)
+                        .id("import-book-\(id)")
+                } else {
+                    inboxRow(book)
+                }
             }
         }
+    }
+
+    private func reviewRow(_ member: ImportReviewMember, book: LibraryBook) -> some View {
+        let expanded = expandedReviewID == member.bookID
+        return ImportInlineReviewRow(member: member, draft: reviewDrafts.draft(for: member), isExpanded: expanded,
+            editable: !store.catalog.isProcessingImportPipeline && !store.catalog.isDeletingBook && !member.isDeleted,
+            processing: store.catalog.processingImportBookID == member.bookID,
+            proxy: metadataBatchConfiguration.fetchConfiguration.proxySettings, localizer: localizer,
+            onToggle: { expandedReviewID = expanded ? nil : member.bookID },
+            onDecision: { choice in
+                store.catalog.setImportDecision(member, decision: choice)
+                if store.catalog.importReviewMembers.contains(where: { $0.bookID == member.bookID && $0.decision == choice && $0.isReady }) {
+                    expandedReviewID = nil
+                }
+            },
+            onSearch: { keyword, url in withRoot { root in
+                store.catalog.searchImportMember(member, keyword: keyword, preferredURL: url,
+                    rootURL: root, configuration: metadataBatchConfiguration)
+            } },
+            onPreview: { store.catalog.previewImportCandidate($0, member: member, configuration: metadataBatchConfiguration) },
+            onLoadMore: { store.catalog.loadMoreImportCandidates(member, configuration: metadataBatchConfiguration) },
+            onOpen: { open(book) })
+    }
+
+    private func inboxRow(_ book: LibraryBook) -> some View {
+        ImportInboxBookRow(
+            book: book,
+            item: pipelineItem(for: book),
+            titleDisplayMode: titleDisplayMode,
+            localizer: localizer,
+            isSavingOrganization: book.databaseID.map { store.catalog.savingOrganizationKeys.contains("book:\($0)") } ?? false,
+            onOpen: { open(book) },
+            onRetry: { beginRetry($0) },
+            onCopyTitle: { copyTitle(book) },
+            onRetryFromPasteboard: { retryFromPasteboard($0) },
+            onSkipMetadata: { store.catalog.skipImportPipelineMetadata($0) },
+            onResetRecommendations: { store.catalog.resetDismissedImportRecommendations(for: book) },
+            onOpenVersionReview: { openVersionMembership(book) },
+            onOpenCollectionReview: { openCollectionMembership(book) },
+            onRemoveVersionMembership: { store.catalog.removeBookFromVersionGroup(book) },
+            onRemoveCollectionMembership: { removeCollectionMembership(book) }
+        )
     }
 
     private var paginationFooter: some View {
@@ -290,11 +466,7 @@ struct ImportLibraryView: View {
     private func performPrimaryAction(_ action: ImportPipelinePrimaryAction) {
         switch action {
         case .continueIncomplete:
-            do {
-                guard let rootURL = try preferences.resolvedLibraryRootURL() else {
-                    store.catalog.loadError = localizer.string(.libraryNotSelected)
-                    return
-                }
+            withRoot { rootURL in
                 store.catalog.startImportPipeline(
                     securityScopedRootURL: rootURL,
                     configuration: metadataBatchConfiguration,
@@ -303,11 +475,11 @@ struct ImportLibraryView: View {
                     maximumCoverDistance: preferences.coverSimilarityMaximumDistance,
                     localizer: localizer
                 )
-            } catch {
-                store.catalog.loadError = error.localizedDescription
             }
         case .pause:
             store.catalog.pauseImportPipeline()
+        case .confirmMetadataReview:
+            confirmReview()
         case .openVersionReview:
             onOpenVersionReview()
         case .openCollectionReview:
@@ -323,25 +495,39 @@ struct ImportLibraryView: View {
     }
 
     private func beginRetry(_ item: ImportPipelineItem) {
+        if let batch = activeMetadataBatch, batch.id == item.batchID,
+           let member = liveReviewMembers[item.bookID] {
+            expandedReviewID = item.bookID
+            if let url = item.preferredGalleryURL { reviewDrafts.draft(for: member).input = url }
+            return
+        }
         retryGalleryURL = item.preferredGalleryURL ?? ""
         retryItem = item
     }
 
     private func copyTitle(_ book: LibraryBook) {
         let title = BookTitleFormatter.displayTitle(for: book, mode: titleDisplayMode)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(title, forType: .string)
+        ImportTitleClipboard.copy(title)
     }
 
     private func retryFromPasteboard(_ item: ImportPipelineItem) {
-        guard let galleryURL = ImportGalleryURLPasteboardReader.read() else {
+        guard let galleryURL = ImportGalleryURLPasteboardReader.read(from: ImportTitleClipboard.pasteboard) else {
             showsInvalidClipboardURLAlert = true
             return
         }
-        store.catalog.retryImportPipelineItem(
-            item,
-            preferredGalleryURL: galleryURL.absoluteString
-        )
+        if let batch = activeMetadataBatch, batch.id == item.batchID,
+           let member = store.catalog.importReviewMembers.first(where: { $0.bookID == item.bookID }) {
+            expandedReviewID = member.bookID
+            reviewDrafts.draft(for: member).input = galleryURL.absoluteString
+            if !store.catalog.isProcessingImportPipeline {
+                withRoot { root in
+                    store.catalog.searchImportMember(member, keyword: nil, preferredURL: galleryURL.absoluteString,
+                                                     rootURL: root, configuration: metadataBatchConfiguration)
+                }
+            }
+        } else {
+            store.catalog.retryImportPipelineItem(item, preferredGalleryURL: galleryURL.absoluteString)
+        }
     }
 
     private func pipelineItem(for book: LibraryBook) -> ImportPipelineItem? {
@@ -389,25 +575,23 @@ struct ImportLibraryView: View {
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
+            let sameFolder = preferences.libraryRootURL?.standardizedFileURL.path == url.standardizedFileURL.path
             try preferences.setLibraryRoot(url: url)
-            preferences.lastLibraryScanCompletedAt = nil
-            store.catalog.scanSummary = nil
+            libraryRootError = nil
+            if !sameFolder {
+                preferences.lastLibraryScanCompletedAt = nil
+                store.catalog.scanSummary = nil
+            }
         } catch {
             store.catalog.loadError = error.localizedDescription
         }
     }
 
     private func scanLibrary() {
-        do {
-            guard let rootURL = try preferences.resolvedLibraryRootURL() else {
-                store.catalog.loadError = localizer.string(.libraryNotSelected)
-                return
-            }
+        withRoot { rootURL in
             store.catalog.scanLibrary(rootURL: rootURL, localizer: localizer) { _ in
                 preferences.lastLibraryScanCompletedAt = Timestamp.nowMilliseconds()
             }
-        } catch {
-            store.catalog.loadError = error.localizedDescription
         }
     }
 }
