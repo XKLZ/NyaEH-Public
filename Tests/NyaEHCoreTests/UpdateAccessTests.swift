@@ -39,44 +39,63 @@ struct UpdateAccessTests {
         #expect(reopened.automaticallyDownloadsUpdates)
     }
 
-    @Test("Sparkle uses the raw XML endpoint while access checks use the GitHub API")
-    @MainActor
-    func feedEndpoints() async {
+    @Test("the public signed feed is a nonisolated raw endpoint without authentication")
+    func feedEndpoint() {
         #expect(UpdateManager.feedURL.absoluteString == "https://raw.githubusercontent.com/XKLZ/NyaEH-Public/main/updates/appcast.xml")
-        #expect(GitHubUpdateAccessService.accessCheckURL.absoluteString == "https://api.github.com/repos/XKLZ/NyaEH-Public/contents/updates/appcast.xml?ref=main")
-
-        let service = GitHubUpdateAccessService { request in
-            #expect(request.url == GitHubUpdateAccessService.accessCheckURL)
-            #expect(request.value(forHTTPHeaderField: "Accept") == "application/vnd.github.raw+json")
-            return 200
-        }
-        #expect(await service.resolve() == .publicRepository)
+        #expect(UpdateManager.feedURL.host != "api.github.com")
+        #expect(UpdateManager.feedURL.user == nil)
+        #expect(UpdateManager.feedURL.password == nil)
     }
 
-    @Test("public repository does not send Authorization")
-    func publicRepository() async {
-        let service = GitHubUpdateAccessService { request in
-            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
-            return 200
-        }
-        #expect(await service.resolve() == .publicRepository)
+    @Test("startup delegates synchronously without a GitHub access check")
+    @MainActor
+    func startupDoesNotWaitForHTTP() {
+        var starts = 0
+        let manager = UpdateManager(checkActions: .init(
+            startUpdater: { starts += 1 },
+            checkForUpdates: { Issue.record("Startup must not request a manual check") }
+        ))
+        manager.start()
+        #expect(starts == 1)
     }
 
-    @Test("HTTP 404 never falls back to an authenticated request")
-    func unavailablePublicFeed() async {
-        let service = GitHubUpdateAccessService { request in
-            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
-            return 404
-        }
-        #expect(await service.resolve() == .unavailable("GitHub HTTP 404"))
+    @Test("a manual check starts the same updater before checking without HTTP prerequisites")
+    @MainActor
+    func manualCheckStartsFirst() {
+        var operations: [String] = []
+        let manager = UpdateManager(checkActions: .init(
+            startUpdater: { operations.append("start") },
+            checkForUpdates: { operations.append("check") }
+        ))
+        manager.checkForUpdates()
+        #expect(operations == ["start", "check"])
     }
 
-    @Test("network failure stays distinct from private authentication")
-    func offline() async {
-        let service = GitHubUpdateAccessService { _ in throw URLError(.notConnectedToInternet) }
-        guard case .unavailable = await service.resolve() else {
-            Issue.record("Expected an unavailable update source")
-            return
-        }
+    @Test("startup followed by repeated manual checks reuses the injected command owner")
+    @MainActor
+    func repeatedChecksKeepTheSameCommands() {
+        var operations: [String] = []
+        let manager = UpdateManager(checkActions: .init(
+            startUpdater: { operations.append("start") },
+            checkForUpdates: { operations.append("check") }
+        ))
+        manager.start()
+        manager.checkForUpdates()
+        manager.checkForUpdates()
+        #expect(operations == ["start", "start", "check", "start", "check"])
+    }
+
+    @Test("public update downloads clear authentication and disable automatic cookies")
+    @MainActor
+    func publicDownloadsStayAnonymous() {
+        let request = NSMutableURLRequest(url: URL(string: "https://github.com/example/release.zip")!)
+        request.setValue("Bearer synthetic-test-token", forHTTPHeaderField: "Authorization")
+        request.setValue("synthetic=test", forHTTPHeaderField: "Cookie")
+        request.httpShouldHandleCookies = true
+        UpdateManager.prepareDownloadRequest(request)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
+        #expect(!request.httpShouldHandleCookies)
+        #expect(request.value(forHTTPHeaderField: "Accept") == "application/octet-stream")
     }
 }

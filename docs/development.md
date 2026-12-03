@@ -104,6 +104,10 @@ xcodebuild -project Packaging/NyaEH/NyaEH.xcodeproj -scheme NyaEH -configuration
 
 ### 发布公开更新
 
+应用端直接启动同一个 Sparkle controller 并读取已签名的 raw appcast，不先探测 GitHub Contents API。保留 SDK 的启动错误、检查进度及自动更新偏好同步；正式场景和普通开发／QA 场景的启用条件不变。
+
+Sparkle 下载器沿用系统网络。设置页的更新源诊断复用 `UpdateManager.feedURL`，不覆盖系统代理，不发送认证或 Cookie；它只检查 HTTP 连通性，不替代清单验签。标签翻译下载测试保持原下载地址和 App 自定义代理。两种测试的 HTTP 结果不能互相替代，也不要为公开更新加入私有令牌或未签名回退。
+
 1. 使用公开版独立密钥签署最终 ZIP，保存签名、长度、SHA-256、版本和构建号。签署后不要重打包。公开密钥与 App 内的 `SUPublicEDKey` 必须一致。
 2. 先上传新 ZIP 到公开版仓库的对应 Release，验证下载字节与本地一致。再按发布版本生成更新记录，使用 Release 资产的公开下载 URL，不使用带令牌的 API 地址。
 3. 先创建草稿 Release 并上传、下载验证 ZIP，再发布为普通 Release 并设为 Latest（不勾选预览版）。随后在 `updates/appcast.xml` 顶部加入新版本，保留历史条目，重新签署并验签后提交推送，避免更新源先指向不可下载的资产。tag 指向发布准备提交，更新源使用后续独立提交；不要修改已发布 ZIP、重用 tag 或覆盖旧资产。

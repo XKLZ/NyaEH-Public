@@ -17,7 +17,7 @@ private final class NyaEHSceneDependencies {
         appModel.catalog.advancedSearchShowsIndividualBooks = preferences.isAdvancedSearchCollectionMembersExpanded
         let publicKey = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
         updateManager = runtime == nil && Bundle.main.bundleIdentifier == "com.gazelee.NyaEH" && !publicKey.isEmpty
-            ? UpdateManager(preferences: preferences) : nil
+            ? UpdateManager() : nil
     }
 }
 

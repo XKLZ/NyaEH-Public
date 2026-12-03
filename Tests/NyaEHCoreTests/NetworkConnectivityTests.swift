@@ -51,25 +51,101 @@ struct NetworkConnectivityTests {
             )
         )
 
-        let first = try #require(client.requests.first)
-        let second = try #require(client.requests.dropFirst().first)
+        let requests = await client.requests
+        let first = try #require(requests.first)
+        let second = try #require(requests.dropFirst().first)
         #expect(first.url?.host == "e-hentai.org")
         #expect(first.value(forHTTPHeaderField: "Cookie") == nil)
         #expect(second.url?.host == "exhentai.org")
         #expect(second.value(forHTTPHeaderField: "Cookie")?.contains("igneous=igneous") == true)
     }
+
+    @Test("update feed uses anonymous GET and system networking")
+    func updateFeedUsesAnonymousGETAndSystemNetworking() async throws {
+        let client = MockConnectivityHTTPClient(statusCodes: [200])
+        let service = NetworkConnectivityService(httpClient: client)
+
+        _ = await service.testUpdateFeed()
+
+        let requests = await client.requests
+        let proxySettings = await client.proxySettings
+        #expect(requests.count == 1)
+        let request = try #require(requests.first)
+        let proxy = try #require(proxySettings.first)
+        #expect(request.url == UpdateManager.feedURL)
+        #expect(request.url?.absoluteString == "https://raw.githubusercontent.com/XKLZ/NyaEH-Public/main/updates/appcast.xml")
+        #expect(request.httpMethod == "GET")
+        #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
+        #expect(!request.httpShouldHandleCookies)
+        #expect(proxy == NetworkProxySettings())
+        #expect(!proxy.isEnabled)
+        #expect(proxy.connectionProxyDictionary == nil)
+        #expect(URLSessionConfiguration.nyaehDefault(proxySettings: proxy).connectionProxyDictionary == nil)
+    }
+
+    @Test("update feed accepts only final HTTP 200", arguments: [200, 204, 302, 403, 404])
+    func updateFeedAcceptsOnlyHTTP200(statusCode: Int) async {
+        let service = NetworkConnectivityService(httpClient: MockConnectivityHTTPClient(statusCodes: [statusCode]))
+
+        let result = await service.testUpdateFeed()
+
+        #expect(result.success == (statusCode == 200))
+        #expect(result.statusCode == statusCode)
+        #expect(result.message.contains("raw.githubusercontent.com"))
+        #expect(result.message.contains("HTTP \(statusCode)"))
+    }
+
+    @Test("update feed reports offline and timeout errors", arguments: [URLError.Code.notConnectedToInternet, .timedOut])
+    func updateFeedReportsNetworkErrors(code: URLError.Code) async {
+        let error = URLError(code)
+        let service = NetworkConnectivityService(httpClient: MockConnectivityHTTPClient(error: error))
+
+        let result = await service.testUpdateFeed()
+
+        #expect(!result.success)
+        #expect(result.statusCode == nil)
+        #expect(result.message.contains("raw.githubusercontent.com"))
+        #expect(result.message.contains(error.localizedDescription))
+    }
+
+    @Test("tag translation diagnostic retains its download URL and app proxy")
+    func tagTranslationRetainsDownloadURLAndAppProxy() async throws {
+        let client = MockConnectivityHTTPClient(statusCodes: [302])
+        let service = NetworkConnectivityService(httpClient: client)
+        let proxy = NetworkProxySettings(isEnabled: true, type: .socks, host: "localhost", port: 1080)
+
+        let result = await service.testGitHub(proxySettings: proxy)
+
+        let requests = await client.requests
+        let proxySettings = await client.proxySettings
+        let request = try #require(requests.first)
+        #expect(request.url == GitHubEhTagTranslationRemoteClient().url)
+        #expect(request.url?.absoluteString == "https://github.com/EhTagTranslation/Database/releases/latest/download/db.text.json")
+        #expect(request.httpMethod == "GET")
+        #expect(proxySettings == [proxy])
+        #expect(result.success)
+        #expect(result.statusCode == 302)
+    }
 }
 
-private final class MockConnectivityHTTPClient: NetworkConnectivityHTTPClient, @unchecked Sendable {
-    private var statusCodes: [Int]
+private actor MockConnectivityHTTPClient: NetworkConnectivityHTTPClient {
+    private var responses: [Result<Int, URLError>]
     private(set) var requests: [URLRequest] = []
+    private(set) var proxySettings: [NetworkProxySettings] = []
 
     init(statusCodes: [Int]) {
-        self.statusCodes = statusCodes
+        responses = statusCodes.map { .success($0) }
+    }
+
+    init(error: URLError) {
+        responses = [.failure(error)]
     }
 
     func statusCode(for request: URLRequest, proxySettings: NetworkProxySettings) async throws -> Int {
         requests.append(request)
-        return statusCodes.removeFirst()
+        self.proxySettings.append(proxySettings)
+        return try responses.removeFirst().get()
     }
 }

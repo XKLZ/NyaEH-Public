@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Bindable var store: MaintenanceStore
     @Bindable var localHighlightServer: LocalHighlightServerController
     let updateManager: UpdateManager?
+    var connectivityService: NetworkConnectivityService = .init()
     @State private var selectedTab: SettingsTab = .general
     @State private var measuredHeights: [SettingsTab: CGFloat] = [:]
 
@@ -67,7 +68,8 @@ struct SettingsView: View {
                 NetworkSettingsPane(
                     preferences: preferences,
                     localHighlightServer: localHighlightServer,
-                    localizer: localizer
+                    localizer: localizer,
+                    service: connectivityService
                 )
             }
                 .tabItem {
@@ -1187,8 +1189,10 @@ private struct NetworkSettingsPane: View {
     @Bindable var preferences: AppPreferences
     @Bindable var localHighlightServer: LocalHighlightServerController
     let localizer: AppLocalizer
+    let service: NetworkConnectivityService
     @State private var proxyTestMessage: String?
     @State private var githubTestMessage: String?
+    @State private var updateFeedTestMessage: String?
     @State private var ehentaiTestMessage: String?
     @State private var runningTest: NetworkTestTarget?
     @State private var copyMessage: String?
@@ -1222,6 +1226,11 @@ private struct NetworkSettingsPane: View {
                     target: .github,
                     title: localizer.string(.testGitHubConnectivity),
                     message: githubTestMessage
+                )
+                connectivityButton(
+                    target: .updateFeed,
+                    title: localizer.string(.testUpdateFeedConnectivity),
+                    message: updateFeedTestMessage
                 )
                 connectivityButton(
                     target: .ehentai,
@@ -1280,6 +1289,9 @@ private struct NetworkSettingsPane: View {
                 }
             }
             .disabled(runningTest != nil)
+            .accessibilityLabel(title)
+            .accessibilityValue(runningTest == target ? localizer.string(.running) : "")
+            .accessibilityIdentifier("network.test.\(target.rawValue)")
 
             if let message {
                 Text(message)
@@ -1290,12 +1302,12 @@ private struct NetworkSettingsPane: View {
     }
 
     private func run(_ target: NetworkTestTarget) async {
+        guard runningTest == nil else { return }
         runningTest = target
         defer {
             runningTest = nil
         }
 
-        let service = NetworkConnectivityService()
         let result: NetworkConnectivityResult
         switch target {
         case .proxy:
@@ -1304,6 +1316,9 @@ private struct NetworkSettingsPane: View {
         case .github:
             result = await service.testGitHub(proxySettings: preferences.proxySettings)
             githubTestMessage = message(for: result)
+        case .updateFeed:
+            result = await service.testUpdateFeed()
+            updateFeedTestMessage = message(for: result)
         case .ehentai:
             result = await service.testEHentai(configuration: preferences.galleryMetadataFetchConfiguration)
             ehentaiTestMessage = message(for: result)
@@ -1352,9 +1367,10 @@ private struct NetworkSettingsPane: View {
     }
 }
 
-private enum NetworkTestTarget {
+private enum NetworkTestTarget: String {
     case proxy
     case github
+    case updateFeed
     case ehentai
 }
 

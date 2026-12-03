@@ -1,4 +1,4 @@
-// 本文件用于设置页网络连通性测试，复用应用代理配置但不持久化任何秘密。
+// 本文件用于设置页网络连通性测试；更新源保留系统网络，其余测试复用应用代理配置，不持久化任何秘密。
 
 import Foundation
 
@@ -39,6 +39,30 @@ struct NetworkConnectivityService: Sendable {
 
     func testGitHub(proxySettings: NetworkProxySettings) async -> NetworkConnectivityResult {
         await test(url: GitHubEhTagTranslationRemoteClient().url, proxySettings: proxySettings)
+    }
+
+    func testUpdateFeed() async -> NetworkConnectivityResult {
+        let url = UpdateManager.feedURL
+        let host = url.host ?? url.absoluteString
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = "GET"
+        request.httpShouldHandleCookies = false
+        request.setValue("NyaEH", forHTTPHeaderField: "User-Agent")
+
+        do {
+            // Disabled app proxy settings preserve system networking; HTTP 200 proves reachability only.
+            let statusCode = try await httpClient.statusCode(for: request, proxySettings: NetworkProxySettings())
+            let success = statusCode == 200
+            return NetworkConnectivityResult(
+                success: success,
+                statusCode: statusCode,
+                message: success
+                    ? "\(host): Reachable (HTTP \(statusCode))."
+                    : "\(host): Request failed with HTTP \(statusCode)."
+            )
+        } catch {
+            return NetworkConnectivityResult(success: false, statusCode: nil, message: "\(host): \(error.localizedDescription)")
+        }
     }
 
     func testEHentai(configuration: GalleryMetadataFetchConfiguration) async -> NetworkConnectivityResult {

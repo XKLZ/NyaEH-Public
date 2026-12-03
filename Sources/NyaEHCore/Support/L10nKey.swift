@@ -747,6 +747,7 @@ enum L10nKey: String, CaseIterable, Sendable {
     case connectivityTests
     case testProxyConnectivity
     case testGitHubConnectivity
+    case testUpdateFeedConnectivity
     case testEHentaiConnectivity
     case copyUserscript
     case disabled
