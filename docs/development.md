@@ -114,7 +114,38 @@ xcodebuild -project Packaging/NyaEH/NyaEH.xcodeproj -scheme NyaEH -configuration
 ./script/build_public_candidate.sh /private/tmp/NyaEH-Public-1.6.2-162.app.zip
 ```
 
-脚本只在本机构建、裁剪、ad-hoc 签名、校验和打包，不负责上传或公证。打包前会检查 Xcode 已编译分层图标 `AppIcon.icon`，且包内图标字段和资源齐全。当前默认版本为 1.6.2（build 162）；修改发布版本时同步更新 Xcode 工程、脚本和更新日志。GitHub 普通 Release 不代表通过 Apple 公证；当前包仍为 ad-hoc 签名，须保留未公证提示。Developer ID 签名和 Apple 公证另行完成。
+脚本只在本机构建、裁剪、ad-hoc 签名、校验和打包，不负责上传或公证。打包前会检查 Xcode 已编译分层图标 `AppIcon.icon`，且包内图标字段和资源齐全。当前默认版本为 1.6.2（build 162）；修改发布版本时同步更新 Xcode 工程、脚本和更新日志。GitHub 普通 Release 不代表通过 Apple 公证；当前包仍为 ad-hoc 签名。系统要求和签名／公证状态集中保留在 README 的安装说明及打包文档中，不在每次更新说明中重复。Developer ID 签名和 Apple 公证另行完成。
+
+### 更新说明规范
+
+本规范仅用于 1.6.2 之后的新版本，不追溯重排 1.6.2 及更早的 `CHANGELOG.md` 条目、GitHub Release 或 Sparkle 清单。
+
+在 `CHANGELOG.md` 中使用以下模板；没有内容的栏目直接删除，不凑条目：
+
+```markdown
+## X.Y.Z (build N) · YYYY-MM-DD
+
+一句话概括本次更新。
+
+### 新增
+- **功能名称**：说明用户现在可以做什么。
+
+### 改进
+- **使用体验**：说明有哪些改善。
+
+### 修复
+- **问题名称**：说明修复了什么用户可见的问题。
+
+### 升级提示
+- 仅记录备份、兼容性或必要的手动操作。
+```
+
+- 文案以用户为中心，使用短句和加粗的功能名称，避免堆砌内部类型名、数据库表名或实现细节。不添加表格、装饰图片或空栏目。
+- 不再逐版重复系统要求、ad-hoc 签名和未公证提示；这些事实仍须在 README 的安装说明及打包文档中准确保留。要求或签名状态变化时，在对应版本单独说明。
+- 重要的数据迁移、升级前备份、兼容性及无法降级等提醒必须保留在「升级提示」，不能因精简而省略。
+- 对应版本的 `CHANGELOG.md` 正文是唯一文案来源。GitHub Release 标题使用 `NyaEH X.Y.Z`，正文复用该版本标题下的 Markdown，不重复版本标题，也不混入下一版本或历史条目。
+- Sparkle 内嵌相同内容的 HTML：分类用 `<h3>`，条目用 `<ul>`／`<li>`，重点用 `<strong>`；不要直接显示 Markdown 标记。通过 XML 序列化器将 HTML 作为 `<description>` 的文本内容转义写入，再按既有流程签名验签。不使用额外样式、脚本或外部资源。参见 [Sparkle 发布文档](https://sparkle-project.org/documentation/publishing/)。
+- 排版和文案精简不改变清单中的最低系统版本、架构限制或签名安全设置。以后发布时，检查 GitHub 与 Sparkle 中的标题、列表、中文和升级提示，确认空栏目已删除；不能以 Markdown 源文件检查代替最终展示验收。
 
 ### 发布公开更新
 

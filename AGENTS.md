@@ -144,6 +144,13 @@ Prefer existing patterns over new framework layers. Add abstractions only when t
 - Append to `AGENTSLOG.md` only for changes that may affect future implementation decisions: target/product structure, app entry points, database schema or data-root rules, verification commands, Xcode shell/signing/sandbox workflow, or cross-module behavior contracts.
 - Do not use `AGENTSLOG.md` as a detailed changelog. Skip ordinary UI tweaks, formatting-only changes, and localized bug fixes unless they change a rule future agents must know.
 
+## Release Notes
+
+- For releases after 1.6.2, follow the template in [the development guide](docs/development.md#更新说明规范). Use the corresponding `CHANGELOG.md` entry as the single wording source, with a short summary and only nonempty Added, Improved, Fixed, and Upgrade Notes sections. Keep the user-facing headings Chinese, sentences short, and feature labels bold; avoid implementation jargon, tables, or decorative images.
+- Reuse the entry body as GitHub Release Markdown without repeating the version heading. Embed equivalent HTML in Sparkle's item description using `h3`, `ul`, `li`, and `strong`; serialize it as XML-escaped text, not raw Markdown. Do not add custom styling, scripts, or external resources. Keep feed signing and verification unchanged, and check both rendered surfaces at the next release.
+- Keep platform requirements and truthful signing/notarization disclosures in README installation guidance and packaging documentation, rather than repeating them in every release note. Mention changes to those requirements or signing status when relevant. Never omit important migration, backup, compatibility, downgrade, or manual-action warnings for brevity.
+- Apply this format prospectively. Do not rewrite notes for 1.6.2 or earlier, historical GitHub Releases, or signed appcast items merely to adopt the template.
+
 ## Testing Guidance
 
 - Database changes need migration/repository tests using temporary databases.
@@ -202,6 +209,6 @@ For release packaging checks, use the same project and scheme with `-configurati
 
 Build a local public candidate with `./script/build_public_candidate.sh` after setting `NYAEH_SPARKLE_PUBLIC_KEY`. This command must never publish or upload. Keep tests synthetic; do not add test databases, source archives, personal credentials or private release assets to history.
 
-Public source and ZIP audits must reject Python bytecode and cache directories as well as private data. For an authorized ordinary release, verify the uploaded draft ZIP before publishing it as Latest, then sign and push the new appcast entry in a separate commit. Preserve historical releases and tags, the public signing key, and the signing/notarization disclosure appropriate to the actual bundle.
+Public source and ZIP audits must reject Python bytecode and cache directories as well as private data. For an authorized ordinary release, verify the uploaded draft ZIP before publishing it as Latest, then sign and push the new appcast entry in a separate commit. Preserve historical releases and tags and the public signing key; keep accurate signing/notarization disclosures in README installation guidance and packaging documentation.
 
 For documentation-only changes, reading the edited files and checking `git diff --stat` is enough unless code behavior was also touched.

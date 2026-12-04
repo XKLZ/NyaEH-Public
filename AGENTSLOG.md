@@ -1,5 +1,6 @@
 # Agent Log
 
+- Release notes after 1.6.2 use the development guide's categorized CHANGELOG template, reused as GitHub Markdown and equivalent inline Sparkle HTML. Keep recurring platform/signing disclosures in installation and packaging documentation, retain upgrade warnings, and leave earlier published notes unchanged.
 - Public update checks go directly to Sparkle's signed raw feed without a GitHub API access gate. The update-feed diagnostic uses system networking; the separate tag-translation diagnostic retains its download URL and app proxy. Never treat connectivity as signature or installation acceptance.
 - Ordinary public releases are not prereleases. Verify the draft asset before publication, then sign and push the feed separately. Source and ZIP audits now reject Python caches, which can embed local build paths; release type does not imply Apple notarization.
 - The public Xcode shell uses a layered Icon Composer AppIcon. The candidate builder rejects bundles missing its compiled icon files or icon metadata.
