@@ -4,7 +4,7 @@ struct DevelopmentShelfPreview: View {
     let session: DevelopmentShelfSession
     let localizer: AppLocalizer
     let titleMode: BookTitleDisplayMode
-    let onOpenRecentSearch: () -> Void
+    let onOpenRecentSearch: (Date) -> Void
     let back: () -> Void
     @State private var width: Int
     @State private var mode = L10nKey.shelfRedesign
@@ -16,7 +16,7 @@ struct DevelopmentShelfPreview: View {
     @State private var positions = HomeShelfPositions()
 
     init(session: DevelopmentShelfSession, localizer: AppLocalizer, titleMode: BookTitleDisplayMode,
-         initialWidth: Int, onOpenRecentSearch: @escaping () -> Void, back: @escaping () -> Void) {
+         initialWidth: Int, onOpenRecentSearch: @escaping (Date) -> Void, back: @escaping () -> Void) {
         self.session = session
         self.localizer = localizer
         self.titleMode = titleMode

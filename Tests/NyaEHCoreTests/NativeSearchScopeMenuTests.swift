@@ -30,8 +30,8 @@ struct NativeSearchScopeMenuTests {
         for scope in [.all, .marked, .hidden, .unread, .all] as [BookSearchScope] {
             state.scope = scope
             for _ in 0..<5 { coordinator.synchronize(parent: menuView(state)) }
-            #expect(button.title == AppLocalizer(language: .zhHans).string(scope.titleKey))
-            #expect(button.intrinsicContentSize == SearchScopeMenuMetrics.size(for: button.title))
+            #expect(button.toolTip == AppLocalizer(language: .zhHans).string(scope.titleKey))
+            #expect(button.intrinsicContentSize == SearchScopeMenuMetrics.size)
             coordinator.menuWillOpen(menu)
             coordinator.menuDidClose(menu)
             drainDefaultRunLoop()
@@ -50,7 +50,7 @@ struct NativeSearchScopeMenuTests {
         let coordinator = view.makeCoordinator()
         let button = view.makeButton(coordinator: coordinator)
         defer { NativeSearchScopeMenu.dismantleNSView(button, coordinator: coordinator) }
-        let title = button.title
+        let title = button.toolTip
         let size = button.intrinsicContentSize
         let unread = try item(.unread, in: coordinator.menu)
         let unreadTitle = unread.title
@@ -59,7 +59,7 @@ struct NativeSearchScopeMenuTests {
         state.scope = .unread
         coordinator.synchronize(parent: menuView(state, language: .en))
         drainDefaultRunLoop()
-        #expect(button.title == title)
+        #expect(button.toolTip == title)
         #expect(button.intrinsicContentSize == size)
         #expect(unread.title == unreadTitle)
         #expect(unread.state == .off)
@@ -67,12 +67,12 @@ struct NativeSearchScopeMenuTests {
         coordinator.menuDidClose(coordinator.menu)
         // SwiftUI can synchronize again while AppKit is still unwinding close.
         coordinator.synchronize(parent: menuView(state, language: .en))
-        #expect(button.title == title)
+        #expect(button.toolTip == title)
         #expect(button.intrinsicContentSize == size)
         #expect(unread.title == unreadTitle)
         drainDefaultRunLoop()
-        #expect(button.title == AppLocalizer(language: .en).string(.searchScopeUnread))
-        #expect(unread.title == button.title)
+        #expect(button.toolTip == AppLocalizer(language: .en).string(.searchScopeUnread))
+        #expect(unread.title == button.toolTip)
         #expect(unread.state == .on)
         #expect(state.writes == 0)
     }
@@ -99,7 +99,7 @@ struct NativeSearchScopeMenuTests {
         coordinator.menuDidClose(coordinator.menu)
         drainDefaultRunLoop()
         #expect(state.writes == 1)
-        #expect(button.title == AppLocalizer(language: .zhHans).string(.searchScopeHidden))
+        #expect(button.toolTip == AppLocalizer(language: .zhHans).string(.searchScopeHidden))
     }
 
     @Test("actions delivered after close work and repeated selections do not submit")
@@ -140,7 +140,7 @@ struct NativeSearchScopeMenuTests {
         drainDefaultRunLoop()
         #expect(state.scope == .unread)
         #expect(state.writes == 0)
-        #expect(button.title == AppLocalizer(language: .zhHans).string(.searchScopeUnread))
+        #expect(button.toolTip == AppLocalizer(language: .zhHans).string(.searchScopeUnread))
     }
 
     @Test("deactivation cancels tracked and queued choices")
@@ -185,18 +185,30 @@ struct NativeSearchScopeMenuTests {
         #expect(button.menu == nil)
     }
 
-    @Test("localized titles produce compact bounded dimensions with content padding")
-    func compactDimensions() {
-        for language in AppLanguage.concreteLanguages {
-            let localizer = AppLocalizer(language: language)
-            for scope in BookSearchScope.allCases {
-                let size = SearchScopeMenuMetrics.size(for: localizer.string(scope.titleKey))
-                #expect(size.height == 34)
-                #expect(size.width <= 160)
-                #expect(size.width > 2 * SearchScopeMenuMetrics.horizontalPadding + 16)
-            }
+    @Test("all nine scopes use a fixed icon face and newer symbols have resolvable fallbacks")
+    func compactScopeIcons() throws {
+        let state = SelectionState()
+        let view = menuView(state)
+        let coordinator = view.makeCoordinator()
+        let button = view.makeButton(coordinator: coordinator)
+        defer { NativeSearchScopeMenu.dismantleNSView(button, coordinator: coordinator) }
+        for scope in BookSearchScope.allCases {
+            state.scope = scope
+            coordinator.synchronize(parent: menuView(state))
+            #expect(button.intrinsicContentSize == SearchScopeMenuMetrics.size)
+            #expect(button.title.isEmpty)
+            #expect(button.iconView.image?.isTemplate == true)
+            #expect(try item(scope, in: coordinator.menu).image?.isTemplate == true)
         }
-        #expect(SearchScopeMenuMetrics.size(for: String(repeating: "Long ", count: 100)).width == 160)
+        for (scope, fallback) in [(BookSearchScope.continueReading, "bookmark"), (.metadataPending, "cube")] {
+            var names: [String] = []
+            let icon = SearchScopeIcon.image(for: scope) { name in
+                names.append(name)
+                return name == fallback ? NSImage(systemSymbolName: name, accessibilityDescription: nil) : nil
+            }
+            #expect(icon != nil)
+            #expect(names == [scope.systemImage, fallback])
+        }
     }
 
     private func menuView(

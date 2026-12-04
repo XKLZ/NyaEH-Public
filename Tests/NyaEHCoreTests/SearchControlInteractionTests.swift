@@ -203,6 +203,34 @@ struct SearchControlInteractionTests {
         NativeSearchField.dismantleNSView(field, coordinator: coordinator)
     }
 
+    @Test("marked text suspends search once and only the committed string reaches the text binding")
+    func compositionOnlyPublishesAfterConfirmation() {
+        let state = ControlState(text: "draft")
+        var view = searchField(state)
+        var suspensions = 0
+        view.onCompositionBegan = { suspensions += 1 }
+        let coordinator = view.makeCoordinator()
+        let field = CompositionField()
+        let note = Notification(name: NSControl.textDidChangeNotification, object: field)
+        field.editor.marked = true
+        for marked in ["に", "にほ"] {
+            field.stringValue = marked
+            coordinator.controlTextDidChange(note)
+            coordinator.synchronize(field, parent: view)
+            #expect(field.stringValue == marked)
+            #expect(state.text == "draft")
+            #expect(!coordinator.control(field, textView: field.editor, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        }
+        #expect(suspensions == 1)
+        #expect(state.commits == 0)
+        field.editor.marked = false
+        field.stringValue = "日本"
+        coordinator.controlTextDidChange(note)
+        #expect(state.text == "日本")
+        #expect(state.textWrites == 1)
+        coordinator.invalidate()
+    }
+
     @Test("search menu choices have localized titles and valid system symbols")
     func menuChoiceTitlesAndSymbols() {
         let keys = SearchResultSortKey.allCases.map(\.titleKey) + SearchResultLayout.allCases.map(\.titleKey)
@@ -263,4 +291,14 @@ struct SearchControlInteractionTests {
         let editor = NSTextView()
         override func currentEditor() -> NSText? { editor }
     }
+}
+
+private final class CompositionField: NSSearchField {
+    let editor = CompositionEditor()
+    override func currentEditor() -> NSText? { editor }
+}
+
+private final class CompositionEditor: NSTextView {
+    var marked = false
+    override func hasMarkedText() -> Bool { marked }
 }

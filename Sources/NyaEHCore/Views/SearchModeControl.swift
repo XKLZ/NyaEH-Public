@@ -14,7 +14,6 @@ enum SearchModeKeyboardSelection {
 }
 
 struct SearchModeControl: View {
-    @Environment(\.nyaehAccentColor) private var accentColor
     @Binding var selection: SearchMode
     let localizer: AppLocalizer
     let height: CGFloat
@@ -45,13 +44,14 @@ struct SearchModeControl: View {
             selection = mode
         } label: {
             Text(localizer.string(titleKey))
-                .font(.caption.weight(.semibold))
+                .font(Font(SearchScopeMenuMetrics.font))
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(height: height - 4)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(SearchModeSegmentStyle(isSelected: selection == mode, accentColor: accentColor))
+        .buttonStyle(SearchModeSegmentStyle(isSelected: selection == mode))
+        .accessibilityIdentifier("search-mode-" + mode.rawValue)
         .focused($focusedMode, equals: mode)
         .accessibilityAddTraits(selection == mode ? .isSelected : [])
     }
@@ -59,15 +59,14 @@ struct SearchModeControl: View {
 
 private struct SearchModeSegmentStyle: ButtonStyle {
     let isSelected: Bool
-    let accentColor: Color
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .foregroundStyle(.primary)
             .background {
                 Capsule().fill(
                     isSelected
-                        ? accentColor.opacity(configuration.isPressed ? 0.8 : 1)
+                        ? Color.primary.opacity(configuration.isPressed ? 0.23 : 0.16)
                         : Color.primary.opacity(configuration.isPressed ? 0.1 : 0)
                 )
             }

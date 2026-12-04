@@ -8,6 +8,8 @@ struct ImportBatchHistoryView: View {
     let proxy: NetworkProxySettings
     @State private var expandedID: Int64?
 
+    let onSearchArrivals: (BookSearchFilters) -> Void
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
@@ -75,6 +77,13 @@ struct ImportBatchHistoryView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                let arrivals = BookSearchFilters.arrivals(for: members)
+                Button(localizer.string(.searchViewImportDates)) {
+                    if let arrivals { onSearchArrivals(arrivals) }
+                }
+                .disabled(arrivals == nil)
+                .help(localizer.string(arrivals == nil ? .searchImportDatesUnavailable : .searchViewImportDates))
+                .accessibilityIdentifier("import-search-batch")
                 Text(String(format: localizer.string(.reviewReadyFormat), ready, batch.totalCount))
                     .monospacedDigit()
             }

@@ -103,7 +103,7 @@ final class SQLiteLibrarySearchRepository: LibrarySearchRepository {
     ) throws -> LibrarySearchResponse {
         var arguments = StatementArguments()
         var clauses = bookClauses(parsed: parsed, mode: request.mode, bookAlias: "library_books", arguments: &arguments)
-        clauses.append(contentsOf: scopeClauses(request.scope, bookAlias: "library_books", arguments: &arguments))
+        clauses.append(contentsOf: filterClauses(request, bookAlias: "library_books", arguments: &arguments))
         if request.showsIndividualBooks {
             let condition = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
             let totalCount = try countEntitiesWithSQL(db: db, request: request, parsed: parsed)
@@ -200,8 +200,8 @@ final class SQLiteLibrarySearchRepository: LibrarySearchRepository {
                 mode: request.mode,
                 arguments: &arguments
             ))
-            clauses.append(contentsOf: scopeClauses(
-                request.scope,
+            clauses.append(contentsOf: filterClauses(
+                request,
                 bookAlias: "library_books",
                 arguments: &arguments
             ))
@@ -296,7 +296,7 @@ final class SQLiteLibrarySearchRepository: LibrarySearchRepository {
         case .exact:
             availableClauses = facetAvailableClausesForExact(parsed: parsed, arguments: &arguments)
         }
-        availableClauses.append(contentsOf: scopeClauses(request.scope, bookAlias: "library_books", arguments: &arguments))
+        availableClauses.append(contentsOf: filterClauses(request, bookAlias: "library_books", arguments: &arguments))
 
         var sql = """
             SELECT tags.id,
@@ -502,7 +502,7 @@ final class SQLiteLibrarySearchRepository: LibrarySearchRepository {
     ) throws -> Int {
         var arguments = StatementArguments()
         var clauses = bookClauses(parsed: parsed, mode: request.mode, bookAlias: "library_books", arguments: &arguments)
-        clauses.append(contentsOf: scopeClauses(request.scope, bookAlias: "library_books", arguments: &arguments))
+        clauses.append(contentsOf: filterClauses(request, bookAlias: "library_books", arguments: &arguments))
         if request.showsIndividualBooks {
             let condition = clauses.isEmpty ? "" : " WHERE " + clauses.joined(separator: " AND ")
             return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM library_books" + condition, arguments: arguments) ?? 0
@@ -523,6 +523,30 @@ final class SQLiteLibrarySearchRepository: LibrarySearchRepository {
             ) AS matching_entities
             """
         return try Int.fetchOne(db, sql: sql, arguments: arguments) ?? 0
+    }
+
+    private func filterClauses(
+        _ request: LibrarySearchRequest,
+        bookAlias: String,
+        arguments: inout StatementArguments
+    ) -> [String] {
+        var clauses = scopeClauses(request.scope, bookAlias: bookAlias, arguments: &arguments)
+        if let dates = request.filters.dates, !dates.isEmpty {
+            let posted = dates.field == .posted
+            let column = bookAlias + (posted ? ".posted" : ".created_at")
+            let scale: Double = posted ? 1 : 1_000
+            if let from = dates.from {
+                guard let day = from.interval() else { return clauses + ["0"] }
+                clauses.append("\(column) >= ?")
+                arguments += [Int64((day.start.timeIntervalSince1970 * scale).rounded())]
+            }
+            if let through = dates.through {
+                guard let day = through.interval() else { return clauses + ["0"] }
+                clauses.append("\(column) < ?")
+                arguments += [Int64((day.end.timeIntervalSince1970 * scale).rounded())]
+            }
+        }
+        return clauses
     }
 
     private func scopeClauses(
@@ -599,8 +623,8 @@ final class SQLiteLibrarySearchRepository: LibrarySearchRepository {
             bookAlias: "library_books",
             arguments: &arguments
         )
-        clauses.append(contentsOf: scopeClauses(
-            request.scope,
+        clauses.append(contentsOf: filterClauses(
+            request,
             bookAlias: "library_books",
             arguments: &arguments
         ))
@@ -900,7 +924,7 @@ final class SQLiteLibrarySearchRepository: LibrarySearchRepository {
             }
             clauses.append(term.isExcluded ? "NOT \(predicate)" : predicate)
         }
-        clauses.append(contentsOf: scopeClauses(request.scope, bookAlias: "library_books", arguments: &arguments))
+        clauses.append(contentsOf: filterClauses(request, bookAlias: "library_books", arguments: &arguments))
 
         if !clauses.isEmpty {
             sql += "\nWHERE " + clauses.joined(separator: " AND ")

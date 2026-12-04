@@ -69,7 +69,7 @@ struct ImportReviewApp: App {
         Window("Import review QA", id: "verification") {
             ImportLibraryView(store: model.taskCenter, preferences: preferences, metadataBatchConfiguration: configuration,
                 titleDisplayMode: .originalTitle, pageSize: $pageSize, localizer: .init(language: .en),
-                onSelect: { _ in }, onOpenVersionReview: {}, onOpenCollectionReview: {})
+                onSelect: { _ in }, onSearchArrivals: { dates in model.catalog.openFilteredBookSearch(dates, isTagTranslationEnabled: false) }, onOpenVersionReview: {}, onOpenCollectionReview: {})
                 .toolbar {
                     ToolbarItem(placement: .automatic) {
                         TaskCenterToolbarButton(store: model.taskCenter, isPresented: Binding(

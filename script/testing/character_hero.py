@@ -25,17 +25,17 @@ def build(root, products, output, log, run, sources=None):
          '-Xlinker', '-headerpad_max_install_names', *sources, *objects, '-o', output], log)
 
 
-def finish(session, reports, running):
-    probe = session.get('topicProbe', 'character-hero')
-    if probe not in ('character-hero', 'unified-topic', 'topic-scroll'):
-        raise ValueError('Unknown topic probe')
+def finish(session, reports, running, probe=None):
+    probe = probe or session.get('topicProbe', 'character-hero')
+    if probe not in ('character-hero', 'unified-topic', 'topic-scroll', 'search-filters'):
+        raise ValueError('Unknown window probe')
     capture = Path(session['data']) / probe
     marker = capture / 'result.json'
     for tick in range(360):
         if marker.is_file():
             result = json.loads(marker.read_text())
             if result['session'] != session['id']:
-                raise RuntimeError('Character probe session mismatch')
+                raise RuntimeError('Window probe session mismatch')
             if result.get('error'):
                 raise RuntimeError(f"{result['error']} (retained session evidence: {capture})")
             destination = reports / (probe + '-' + session['id'])

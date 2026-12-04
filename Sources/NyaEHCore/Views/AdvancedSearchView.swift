@@ -114,6 +114,7 @@ struct AdvancedSearchView: View {
                 mode: store.catalog.advancedSearchMode,
                 isTagTranslationEnabled: isTagTranslationEnabled,
                 scope: store.catalog.advancedSearchScope,
+                filters: store.catalog.advancedSearchFilters,
                 page: page,
                 pageSize: pageSize,
                 sortKey: store.catalog.advancedSearchSortKey,
@@ -164,7 +165,7 @@ struct AdvancedSearchView: View {
     private var searchQueryObservationView: some View {
         searchKeyboardView
         .onChange(of: store.catalog.advancedSearchText) { _, _ in
-            // 输入只更新草稿和建议；完整搜索由 Return/按钮/facet 动作提交，避免每个按键都跑全量查询。
+            // User edits are scheduled by the field binding. Restored and selected queries submit directly.
             store.catalog.updateAdvancedSearchDraft()
             store.catalog.refreshAdvancedSearchSuggestionsAsync(isTagTranslationEnabled: isTagTranslationEnabled)
             suggestionSelection.clear()
@@ -188,14 +189,6 @@ struct AdvancedSearchView: View {
         }
         .onChange(of: store.catalog.isAdvancedSearchRegexEnabled) { _, _ in
             store.catalog.updateAdvancedSearchDraft()
-        }
-        .onChange(of: store.catalog.advancedSearchScope) { _, _ in
-            page = 1
-            store.catalog.advancedSearchPage = 1
-            guard AdvancedSearchInteractionPolicy.shouldSubmitOrdinarySearch(
-                isCoverImageSearchActive: store.catalog.isCoverImageSearchActive
-            ) else { return }
-            submitSearch()
         }
         .onChange(of: store.catalog.advancedSearchResultLayout) { _, _ in
             expandedCollectionIDs.removeAll()
@@ -247,6 +240,10 @@ struct AdvancedSearchView: View {
             ) else { return }
             submitSearch(resetPage: false)
         }
+        .onChange(of: store.catalog.advancedSearchPage) { _, newPage in
+            if page != newPage { page = newPage }
+        }
+        .onChange(of: store.catalog.submittedSearchText) { _, _ in resetResultInteractions() }
         .onChange(of: store.catalog.advancedSearchTotalCount) { _, _ in
             page = Pagination.clampedPage(page, itemCount: store.catalog.advancedSearchTotalCount, pageSize: pageSize)
         }
@@ -273,14 +270,17 @@ struct AdvancedSearchView: View {
         searchPaginationObservationView
         .onAppear(perform: handleSearchAppear)
         .onDisappear {
+            store.catalog.cancelPendingTextSearch()
             clearPreview()
             scopeMenuSelection.cancel()
             collectionPopoverState.clear()
         }
         .onChange(of: isActive) { _, isActive in
             if isActive {
+                if hasUnsubmittedText { submitSearch() }
                 collectionPopoverState.requestReturn(context: collectionPopoverContext, items: pageItems, isLoading: isSearchResultLoading)
             } else {
+                store.catalog.cancelPendingTextSearch()
                 previewFocusOnDismiss = nil
                 isPreviewPresented = false
                 scopeMenuSelection.cancel()
@@ -394,7 +394,8 @@ struct AdvancedSearchView: View {
                     showsMatchContext: store.catalog.isCoverImageSearchActive
                         || !store.catalog.advancedSearchText
                         .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || store.catalog.advancedSearchScope != .all,
+                        || store.catalog.advancedSearchScope != .all
+                        || store.catalog.advancedSearchFilters != BookSearchFilters(),
                     selectedBookIDs: selectionState.selectedBookIDs,
                     collectionPopoverState: collectionPopoverState,
                     isSearchActive: isActive,
@@ -524,9 +525,14 @@ struct AdvancedSearchView: View {
         if store.catalog.isAdvancedSearchRegexEnabled {
             store.catalog.isAdvancedSearchRegexEnabled = false
         }
-        if store.catalog.advancedSearchResults.isEmpty && !store.catalog.isCoverImageSearchActive {
+        guard isActive, !store.catalog.isCoverImageSearchActive else { return }
+        if hasUnsubmittedText || (store.catalog.advancedSearchResults.isEmpty && !store.catalog.isAdvancedSearchLoading) {
             submitSearch()
         }
+    }
+
+    private var hasUnsubmittedText: Bool {
+        !store.catalog.isCoverImageSearchActive && store.catalog.advancedSearchText != store.catalog.submittedSearchText
     }
 
     private func updatePinnedHeaderHeight(_ height: CGFloat) {
@@ -828,6 +834,8 @@ struct AdvancedSearchView: View {
         }
         .padding(14)
         .searchHeaderGlassPanel(cornerRadius: 22)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("search-header")
     }
 
     private var searchInputRow: some View {
@@ -835,40 +843,25 @@ struct AdvancedSearchView: View {
             savedSearchSplitButton
 
             NativeSearchField(
-                text: catalogBinding(\.advancedSearchText),
+                text: Binding(get: { store.catalog.advancedSearchText }, set: { text in
+                    store.catalog.scheduleTextSearch(text, isTagTranslationEnabled: isTagTranslationEnabled)
+                }),
                 placeholder: localizer.string(.advancedSearchPlaceholder),
                 activeTokenRange: catalogBinding(\.advancedSearchActiveTokenRange),
                 isActive: isActive,
+                onCompositionBegan: store.catalog.cancelPendingTextSearch,
                 onCommit: commitSearchOrSuggestion,
                 onMoveSuggestion: moveSuggestionSelection,
                 onDismissSuggestions: dismissSuggestions
             )
             .focused($isSearchFocused)
             .frame(minWidth: 0, maxWidth: .infinity)
-            .frame(height: SearchInputMetrics.controlSize)
+            .frame(height: SearchHeaderMenuMetrics.height)
             .anchorPreference(key: SearchInputRowAnchorPreferenceKey.self, value: .bounds) { $0 }
 
-            Button(action: { submitSearch() }) {
-                Label(localizer.string(.advancedSearch), systemImage: "magnifyingglass")
-                    .labelStyle(.titleAndIcon)
-                    .padding(.horizontal, 14)
-                    .frame(height: SearchInputMetrics.controlSize)
-            }
-            .buttonStyle(SearchSplitSegmentButtonStyle(height: SearchInputMetrics.controlSize))
-            .searchGlassCapsule()
-            .accessibilityLabel(localizer.string(.advancedSearch))
-
-            Button {
+            headerIconButton("photo.badge.magnifyingglass", label: localizer.string(.coverImageSearchChoose)) {
                 isCoverImageImporterPresented = true
-            } label: {
-                Label(localizer.string(.coverImageSearch), systemImage: "photo.badge.magnifyingglass")
-                    .labelStyle(.iconOnly)
-                    .frame(width: SearchInputMetrics.controlSize, height: SearchInputMetrics.controlSize)
             }
-            .buttonStyle(SearchSplitSegmentButtonStyle(height: SearchInputMetrics.controlSize))
-            .searchGlassCapsule()
-            .help(localizer.string(.coverImageSearchChoose))
-            .accessibilityLabel(localizer.string(.coverImageSearchChoose))
         }
     }
 
@@ -1018,28 +1011,31 @@ struct AdvancedSearchView: View {
                 coverImageSearchStatusRow
             } else {
                 HStack(spacing: 8) {
-                    searchScopeMenu
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            searchScopeMenu
+                            SearchDateFilterButton(applied: store.catalog.advancedSearchFilters.dates,
+                                                   localizer: localizer, height: SearchHeaderMenuMetrics.height) { dates in
+                                store.catalog.advancedSearchFilters.dates = dates
+                                submitSearch(useDraftText: false)
+                            }
+                            .id(store.catalog.advancedSearchDateEditorRevision)
 
-                    SearchModeControl(
-                        selection: catalogBinding(\.advancedSearchMode),
-                        localizer: localizer,
-                        height: SearchHeaderMenuMetrics.height
-                    )
-                    .layoutPriority(1)
-
-                    SearchTokenStrip(
-                        tokens: store.catalog.advancedSearchParsedQuery.tokenHighlights
-                    ) { token in
-                        prepareFacetSearch()
-                        store.catalog.cycleAdvancedSearchToken(
-                            token,
-                            isTagTranslationEnabled: isTagTranslationEnabled
-                        )
+                            SearchTokenStrip(tokens: store.catalog.advancedSearchParsedQuery.tokenHighlights) { token in
+                                prepareFacetSearch()
+                                store.catalog.cycleAdvancedSearchToken(
+                                    token, isTagTranslationEnabled: isTagTranslationEnabled
+                                )
+                            }
+                        }
+                        .fixedSize()
                     }
-                    .frame(minWidth: 0, maxWidth: .infinity)
-
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .frame(height: SearchHeaderMenuMetrics.height)
                     facetPanelToggleButton
                 }
+
             }
 
             if let error = store.catalog.advancedSearchError {
@@ -1054,11 +1050,16 @@ struct AdvancedSearchView: View {
 
     private var searchScopeMenu: some View {
         NativeSearchScopeMenu(
-            selection: catalogBinding(\.advancedSearchScope),
+            selection: Binding(get: { store.catalog.advancedSearchScope }, set: { scope in
+                store.catalog.advancedSearchScope = scope
+                submitSearch()
+            }),
             isActive: isActive,
             localizer: localizer,
             selectionAction: scopeMenuSelection
         )
+        .padding(.horizontal, 7)
+        .glassEffect(.regular.interactive(), in: Capsule())
         .layoutPriority(1)
     }
 
@@ -1066,15 +1067,15 @@ struct AdvancedSearchView: View {
         HStack(spacing: 0) {
             Button(action: saveCurrentSearch) {
                 Image(systemName: "bookmark.fill")
-                    .frame(width: SearchInputMetrics.savedSearchPrimaryWidth)
+                    .font(.caption.weight(.medium))
+                    .frame(width: SearchHeaderMenuMetrics.height)
             }
-            .buttonStyle(SearchSplitSegmentButtonStyle(height: SearchInputMetrics.controlSize))
             .help(localizer.string(.saveSearch))
             .accessibilityLabel(localizer.string(.saveSearch))
 
             Rectangle()
                 .fill(.primary.opacity(0.12))
-                .frame(width: 1, height: 28)
+                .frame(width: 1, height: 18)
 
             Button {
                 isSavedSearchPopoverPresented.toggle()
@@ -1082,13 +1083,12 @@ struct AdvancedSearchView: View {
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.semibold))
                     .rotationEffect(.degrees(isSavedSearchPopoverPresented ? 180 : 0))
-                    .frame(width: SearchInputMetrics.savedSearchMenuWidth)
+                    .frame(width: 24)
             }
-            .buttonStyle(SearchSplitSegmentButtonStyle(height: SearchInputMetrics.controlSize))
             .help(localizer.string(.savedSearches))
             .accessibilityLabel(localizer.string(.savedSearches))
         }
-        .frame(height: SearchInputMetrics.controlSize)
+        .buttonStyle(SearchSplitSegmentButtonStyle(height: SearchHeaderMenuMetrics.height))
         .clipShape(Capsule())
         .searchGlassCapsule()
         .fixedSize()
@@ -1109,13 +1109,14 @@ struct AdvancedSearchView: View {
 
     private func saveCurrentSearch() {
         let trimmed = store.catalog.advancedSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = trimmed.isEmpty
-            ? localizer.string(store.catalog.advancedSearchScope.titleKey)
-            : String(trimmed.prefix(42))
+        let filters = store.catalog.advancedSearchFilters
+        let name = [trimmed.isEmpty ? nil : String(trimmed.prefix(42)), filters.dates?.summary(localizer)].compactMap { $0 }.joined(separator: " · ")
+        let displayName = name.isEmpty ? localizer.string(store.catalog.advancedSearchScope.titleKey) : name
         let saved = SavedBookSearch(
-            name: name,
+            name: displayName,
             query: store.catalog.advancedSearchText,
             scope: store.catalog.advancedSearchScope,
+            filters: filters,
             mode: store.catalog.advancedSearchMode,
             isRegexEnabled: store.catalog.isAdvancedSearchRegexEnabled,
             sortKey: store.catalog.advancedSearchSortKey,
@@ -1129,6 +1130,8 @@ struct AdvancedSearchView: View {
     private func applySavedSearch(_ saved: SavedBookSearch) {
         scopeMenuSelection.cancel()
         store.catalog.advancedSearchText = saved.query
+        store.catalog.advancedSearchFilters = saved.filters
+        store.catalog.advancedSearchDateEditorRevision += 1
         store.catalog.advancedSearchScope = saved.scope
         store.catalog.advancedSearchMode = saved.mode
         store.catalog.isAdvancedSearchRegexEnabled = saved.isRegexEnabled
@@ -1139,17 +1142,22 @@ struct AdvancedSearchView: View {
     }
 
     private var facetPanelToggleButton: some View {
-        Button {
-            toggleFacetPanel()
-        } label: {
-            Image(systemName: isFacetPanelExpanded ? "chevron.up" : "chevron.down")
+        headerIconButton("tag", label: localizer.string(isFacetPanelExpanded ? .advancedSearchCollapseTags : .advancedSearchExpandTags),
+                         action: toggleFacetPanel)
+            .background(.primary.opacity(isFacetPanelExpanded ? 0.13 : 0), in: Capsule())
+            .accessibilityIdentifier("search-tags-toggle")
+    }
+
+    private func headerIconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
                 .font(.caption.weight(.medium))
                 .frame(width: SearchHeaderMenuMetrics.height, height: SearchHeaderMenuMetrics.height)
         }
         .buttonStyle(SearchSplitSegmentButtonStyle(height: SearchHeaderMenuMetrics.height))
         .searchGlassCapsule()
-        .help(localizer.string(isFacetPanelExpanded ? .advancedSearchCollapseTags : .advancedSearchExpandTags))
-        .accessibilityLabel(localizer.string(isFacetPanelExpanded ? .advancedSearchCollapseTags : .advancedSearchExpandTags))
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     private var facetSurface: some View {
@@ -1255,7 +1263,8 @@ struct AdvancedSearchView: View {
     private func insertSuggestion(_ suggestion: SearchTagSuggestion) {
         store.catalog.insertAdvancedSearchSuggestion(
             suggestion,
-            activeRange: store.catalog.advancedSearchActiveTokenRange
+            activeRange: store.catalog.advancedSearchActiveTokenRange,
+            isTagTranslationEnabled: isTagTranslationEnabled
         )
         suggestionSelection.clear()
         areSuggestionsDismissed = true
@@ -1338,7 +1347,7 @@ struct AdvancedSearchView: View {
         clearSelection()
     }
 
-    private func submitSearch(resetPage: Bool = true) {
+    private func submitSearch(resetPage: Bool = true, useDraftText: Bool = true) {
         resetResultInteractions()
         areSuggestionsDismissed = true
         suggestionSelection.clear()
@@ -1347,7 +1356,7 @@ struct AdvancedSearchView: View {
         }
         store.catalog.advancedSearchPage = page
         store.catalog.advancedSearchPageSize = pageSize
-        store.catalog.submitAdvancedSearch(isTagTranslationEnabled: isTagTranslationEnabled)
+        store.catalog.submitAdvancedSearch(isTagTranslationEnabled: isTagTranslationEnabled, useDraftText: useDraftText)
     }
 
     private func prepareFacetSearch() {
@@ -1415,14 +1424,8 @@ private enum SearchFooterMetrics {
     static let contentGap: CGFloat = 8
 }
 
-private enum SearchInputMetrics {
-    static let controlSize: CGFloat = 44
-    static let savedSearchPrimaryWidth: CGFloat = 42
-    static let savedSearchMenuWidth: CGFloat = 30
-}
-
 private enum SearchHeaderMenuMetrics {
-    static let height: CGFloat = 34
+    static let height = SearchScopeMenuMetrics.height
 }
 
 private struct SearchSplitSegmentButtonStyle: ButtonStyle {
@@ -2709,29 +2712,27 @@ private struct SearchTokenStrip: View {
     let onCycle: (SearchTokenHighlight) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(tokens) { token in
-                    Button {
-                        onCycle(token)
-                    } label: {
-                        Text(token.displayText)
-                            .font(.caption2)
-                            .fontWeight(.medium)
-                            .lineLimit(1)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(token.state == .excluded ? .red.opacity(0.16) : accentColor.opacity(0.16), in: Capsule())
-                            .overlay {
-                                Capsule()
-                                    .stroke(token.state == .excluded ? .red.opacity(0.34) : accentColor.opacity(0.34))
-                            }
-                    }
-                    .buttonStyle(.plain)
+        HStack(spacing: 6) {
+            ForEach(tokens) { token in
+                Button {
+                    onCycle(token)
+                } label: {
+                    Text(token.displayText)
+                        .font(.caption2)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(token.state == .excluded ? .red.opacity(0.16) : accentColor.opacity(0.16), in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .stroke(token.state == .excluded ? .red.opacity(0.34) : accentColor.opacity(0.34))
+                        }
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 2)
         }
+        .padding(.horizontal, 2)
         .frame(height: SearchHeaderMenuMetrics.height)
     }
 }

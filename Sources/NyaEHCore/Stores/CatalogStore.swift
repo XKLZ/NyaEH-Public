@@ -116,6 +116,9 @@ final class CatalogStore: BookCardLibrary {
     var advancedSearchText = ""
     var advancedSearchMode: SearchMode = .exact
     var advancedSearchScope: BookSearchScope = .all
+    var advancedSearchFilters = BookSearchFilters()
+    var advancedSearchDateEditorRevision = 0
+    private(set) var submittedSearchText = ""
     var advancedSearchPage = 1
     var advancedSearchPageSize = 30
     var advancedSearchTotalCount = 0
@@ -193,6 +196,7 @@ final class CatalogStore: BookCardLibrary {
     @ObservationIgnored private var metadataBatchLocalizer: AppLocalizer?
     @ObservationIgnored private var metadataBatchTitleDisplayMode: BookTitleDisplayMode = .originalTitle
     @ObservationIgnored private var advancedSearchTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingTextSearch: Task<Void, Never>?
     @ObservationIgnored private var advancedSearchRevision = 0
     @ObservationIgnored private var advancedSearchFacetTask: Task<Void, Never>?
     @ObservationIgnored private var advancedSearchFacetRevision = 0
@@ -721,7 +725,41 @@ final class CatalogStore: BookCardLibrary {
         }
     }
 
-    func submitAdvancedSearch(isTagTranslationEnabled: Bool) {
+    func setAdvancedSearchMode(_ mode: SearchMode, isTagTranslationEnabled: Bool) {
+        guard advancedSearchMode != mode else { return }
+        advancedSearchMode = mode
+        advancedSearchPage = 1
+        submitAdvancedSearch(isTagTranslationEnabled: isTagTranslationEnabled)
+    }
+
+    func cancelPendingTextSearch() {
+        pendingTextSearch?.cancel()
+        pendingTextSearch = nil
+    }
+
+    /// Called only for confirmed field edits. Programmatic navigation and tag choices submit directly.
+    func scheduleTextSearch(_ text: String, isTagTranslationEnabled: Bool,
+                            delay: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(350)) }) {
+        cancelPendingTextSearch()
+        advancedSearchText = text
+        advancedSearchTask?.cancel()
+        advancedSearchFacetTask?.cancel()
+        advancedSearchRevision += 1
+        isAdvancedSearchLoading = false
+        pendingTextSearch = Task { [weak self] in
+            do { try await delay() } catch { return }
+            guard !Task.isCancelled, let self, self.advancedSearchText == text else { return }
+            self.pendingTextSearch = nil
+            self.advancedSearchPage = 1
+            self.submitAdvancedSearch(isTagTranslationEnabled: isTagTranslationEnabled)
+        }
+    }
+
+    func submitAdvancedSearch(isTagTranslationEnabled: Bool, useDraftText: Bool = true) {
+        if useDraftText {
+            cancelPendingTextSearch()
+            submittedSearchText = advancedSearchText
+        }
         lastSearchTranslationEnabled = isTagTranslationEnabled
         deactivateCoverImageSearch()
         advancedSearchTask?.cancel()
@@ -729,21 +767,13 @@ final class CatalogStore: BookCardLibrary {
         advancedSearchRevision += 1
         let revision = advancedSearchRevision
         let request = advancedSearchRequest(isTagTranslationEnabled: isTagTranslationEnabled)
-        let suggestionRequest = advancedSearchSuggestionRequest(isTagTranslationEnabled: isTagTranslationEnabled)
         let service = service
         isAdvancedSearchLoading = true
 
         advancedSearchTask = Task(priority: .userInitiated) { [weak self] in
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    let response = try service.searchLibrary(request)
-                    let suggestions: [SearchTagSuggestion]
-                    if let suggestionRequest {
-                        suggestions = try service.searchTagSuggestions(suggestionRequest)
-                    } else {
-                        suggestions = []
-                    }
-                    return (response, suggestions)
+                let response = try await Task.detached(priority: .userInitiated) {
+                    try service.searchLibrary(request)
                 }.cancellableValue
 
                 guard !Task.isCancelled else {
@@ -753,10 +783,13 @@ final class CatalogStore: BookCardLibrary {
                     guard let self, revision == self.advancedSearchRevision else {
                         return
                     }
-                    self.applyAdvancedSearchResult(response: result.0, suggestions: result.1)
+                    self.applyAdvancedSearchResult(response: response)
+                    if self.advancedSearchText != request.rawQuery {
+                        self.advancedSearchParsedQuery = SearchQueryParser.parse(self.advancedSearchText)
+                    }
                     self.loadAdvancedSearchFacets(
                         request: request,
-                        knownTotalCount: result.0.totalCount,
+                        knownTotalCount: response.totalCount,
                         searchRevision: revision
                     )
                 }
@@ -777,6 +810,8 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func cancelAdvancedSearch() {
+        cancelPendingTextSearch()
+        advancedSearchRevision += 1
         advancedSearchTask?.cancel()
         advancedSearchFacetTask?.cancel()
         advancedSearchSuggestionTask?.cancel()
@@ -832,6 +867,8 @@ final class CatalogStore: BookCardLibrary {
         localizer: AppLocalizer,
         dataProvider: @escaping @Sendable () throws -> Data
     ) {
+        cancelPendingTextSearch()
+        advancedSearchRevision += 1
         coverSearchProvider = dataProvider
         coverSearchLocalizer = localizer
         advancedSearchTask?.cancel()
@@ -1003,7 +1040,9 @@ final class CatalogStore: BookCardLibrary {
         }
     }
 
-    func searchRecentlyAddedBooks(isTagTranslationEnabled: Bool) {
+    func openFilteredBookSearch(_ filters: BookSearchFilters, isTagTranslationEnabled: Bool) {
+        advancedSearchFilters = filters
+        advancedSearchDateEditorRevision += 1
         advancedSearchText = ""
         advancedSearchMode = .exact
         advancedSearchScope = .all
@@ -1022,6 +1061,7 @@ final class CatalogStore: BookCardLibrary {
         matching tag: TagDisplaySummary,
         isTagTranslationEnabled: Bool
     ) {
+        advancedSearchFilters = .init()
         advancedSearchText = SearchQueryTextEditor.settingTag(tag, to: .selected, in: "")
         advancedSearchMode = .exact
         advancedSearchScope = .all
@@ -1408,7 +1448,8 @@ final class CatalogStore: BookCardLibrary {
 
     func insertAdvancedSearchSuggestion(
         _ suggestion: SearchTagSuggestion,
-        activeRange: NSRange?
+        activeRange: NSRange?,
+        isTagTranslationEnabled: Bool
     ) {
         advancedSearchText = SearchQueryTextEditor.replacingActiveToken(
             in: advancedSearchText,
@@ -1417,6 +1458,8 @@ final class CatalogStore: BookCardLibrary {
         )
         advancedSearchActiveTokenRange = NSRange(location: (advancedSearchText as NSString).length, length: 0)
         advancedSearchSuggestions = []
+        advancedSearchPage = 1
+        submitAdvancedSearch(isTagTranslationEnabled: isTagTranslationEnabled)
     }
 
     func cycleAdvancedSearchToken(
@@ -5311,13 +5354,14 @@ final class CatalogStore: BookCardLibrary {
 
     private func advancedSearchRequest(isTagTranslationEnabled: Bool) -> LibrarySearchRequest {
         LibrarySearchRequest(
-            rawQuery: advancedSearchText,
+            rawQuery: submittedSearchText,
             isRegexEnabled: isAdvancedSearchRegexEnabled,
             mode: advancedSearchMode,
             selectedTags: [],
             excludedTags: [],
             isTagTranslationEnabled: isTagTranslationEnabled,
             scope: advancedSearchScope,
+            filters: advancedSearchFilters,
             page: advancedSearchPage,
             pageSize: advancedSearchPageSize,
             sortKey: advancedSearchSortKey,
@@ -5326,16 +5370,12 @@ final class CatalogStore: BookCardLibrary {
         )
     }
 
-    private func applyAdvancedSearchResult(
-        response: LibrarySearchResponse,
-        suggestions: [SearchTagSuggestion]
-    ) {
+    private func applyAdvancedSearchResult(response: LibrarySearchResponse) {
         advancedSearchHits = response.items
         advancedSearchResults = response.items.map(\.representativeBook)
         advancedSearchDisplayItems = makeAdvancedSearchDisplayItems(from: advancedSearchHits)
         advancedSearchTotalCount = response.totalCount
         advancedSearchParsedQuery = response.parsedQuery
-        advancedSearchSuggestions = suggestions
         advancedSearchError = nil
         loadError = nil
     }
@@ -5374,7 +5414,8 @@ final class CatalogStore: BookCardLibrary {
                 return
             } catch {
                 await MainActor.run {
-                    guard let self, facetRevision == self.advancedSearchFacetRevision else { return }
+                    guard !Task.isCancelled, let self, searchRevision == self.advancedSearchRevision,
+                          facetRevision == self.advancedSearchFacetRevision else { return }
                     self.advancedSearchFacetTask = nil
                     self.advancedSearchError = error.localizedDescription
                     self.isAdvancedSearchLoading = false

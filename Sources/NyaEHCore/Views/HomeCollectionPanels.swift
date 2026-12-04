@@ -12,7 +12,7 @@ struct HomeCollectionPanels: View {
     let localizer: AppLocalizer
     let onSelect: (LibraryBook) -> Void
     let onFavorites: () -> Void
-    let onSearch: () -> Void
+    let onSearch: (Date) -> Void
 
     var body: some View {
         if !favorites.books.isEmpty {
@@ -169,7 +169,7 @@ private struct ArrivalShowcase: View {
     let titleMode: BookTitleDisplayMode
     let localizer: AppLocalizer
     let onSelect: (LibraryBook) -> Void
-    let onSearch: () -> Void
+    let onSearch: (Date) -> Void
     @Environment(\.bookCardCatalog) private var catalog
     private let accent = Color.blue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -201,6 +201,7 @@ private struct ArrivalShowcase: View {
                                     .padding(.vertical, 4).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).focused($focusedDay, equals: day.id)
+                            .accessibilityIdentifier("home-arrival-day-\(Int(day.id.timeIntervalSince1970))")
                             .onHover { if $0 { selectedDay = day.id } }
                             .accessibilityAddTraits(day.id == current.id ? .isSelected : [])
                         }
@@ -216,33 +217,23 @@ private struct ArrivalShowcase: View {
                         let width = max(1, min(CGFloat(cardWidth), (area - 6 * gap) / 7, (strip.size.height - 25) * 0.78))
                         let coverHeight = width / 0.78
                         HStack(alignment: .top, spacing: gap) {
-                            ForEach(books) { book in
-                                let more = current.hasMore && book.id == current.bookIDs.last
+                            ForEach(books.prefix(HomeArrivalDay.previewLimit - 1)) { book in
                                 let title = BookTitleFormatter.displayTitle(for: book, mode: titleMode)
-                                Button { if more { onSearch() } else { onSelect(book) } } label: {
+                                Button { onSelect(book) } label: {
                                     VStack(alignment: .leading, spacing: 6) {
                                         BookCoverThumbnail(book: book, width: width, height: coverHeight, cornerRadius: 5)
-                                            .transformEnvironment(\.coverPrivacyRevealAllowed) { $0 = $0 && !more }
-                                            .blur(radius: more ? 4 : 0)
-                                            .overlay {
-                                                if more {
-                                                    Color.black.opacity(0.28)
-                                                    Image(systemName: "ellipsis").font(.title3.bold()).foregroundStyle(.white)
-                                                }
-                                            }
-                                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                                        Text(more ? localizer.string(.arrivalSearch) : title)
-                                            .font(.caption.weight(.medium)).lineLimit(1)
+                                        Text(title).font(.caption.weight(.medium)).lineLimit(1)
                                     }.frame(width: width, alignment: .leading).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain).help(more ? localizer.string(.arrivalSearch) : title)
+                                .buttonStyle(.plain).help(title)
+                                .accessibilityIdentifier("home-arrival-book-\(book.id)")
                                 .contextMenu {
-                                    if !more {
-                                        BookCardMenu(book: book, titleDisplayMode: titleMode, localizer: localizer,
-                                                     selection: nil, beforeNavigation: nil, showDetail: onSelect)
-                                    }
+                                    BookCardMenu(book: book, titleDisplayMode: titleMode, localizer: localizer,
+                                                 selection: nil, beforeNavigation: nil, showDetail: onSelect)
                                 }
                             }
+                            dayLink(current, cover: books.count == HomeArrivalDay.previewLimit ? books.last : nil,
+                                    width: width, height: coverHeight)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .showcaseFade(String(current.id.timeIntervalSinceReferenceDate), reduceMotion: reduceMotion)
@@ -255,6 +246,32 @@ private struct ArrivalShowcase: View {
             .modifier(HomePanelSurface())
             .onChange(of: focusedDay) { _, id in if let id { selectedDay = id } }
         }
+    }
+
+    private func dayLink(_ day: HomeArrivalDay, cover: LibraryBook?, width: CGFloat, height: CGFloat) -> some View {
+        let title = localizer.string(.searchViewArrivalDay)
+        return Button { onSearch(day.id) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack {
+                    if let cover {
+                        BookCoverThumbnail(book: cover, width: width, height: height, cornerRadius: 5)
+                            .environment(\.coverPrivacyRevealAllowed, false)
+                            .blur(radius: 4)
+                        Color.black.opacity(0.28)
+                        Image(systemName: "ellipsis").foregroundStyle(.white)
+                    } else {
+                        Color.secondary.opacity(0.08)
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: width, height: height)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                Text(title).font(.caption.weight(.medium)).lineLimit(1)
+            }.frame(width: width, alignment: .leading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title + " " + day.label(localizer: localizer))
+        .accessibilityIdentifier(cover == nil ? "home-arrival-day-link" : "home-arrival-overflow-link")
     }
 }
 

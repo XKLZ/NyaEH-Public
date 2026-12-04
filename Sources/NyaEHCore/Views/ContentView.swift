@@ -142,6 +142,18 @@ struct ContentView: View {
         }
         if isSearchBaseVisible {
             if !appModel.search.catalog.isCoverImageSearchActive {
+                ToolbarItem(id: "search-mode", placement: MainWindowToolbarLayout.actionPlacement) {
+                    SearchModeControl(
+                        selection: Binding(
+                            get: { appModel.search.catalog.advancedSearchMode },
+                            set: { appModel.search.catalog.setAdvancedSearchMode($0, isTagTranslationEnabled: preferences.isTagTranslationEnabled) }
+                        ),
+                        localizer: localizer,
+                        height: SearchScopeMenuMetrics.height
+                    )
+                }
+                .sharedBackgroundVisibility(.hidden)
+
                 ToolbarItem(id: "search-sorting", placement: MainWindowToolbarLayout.actionPlacement) {
                     ControlGroup {
                         SearchResultSortToolbarMenu(store: appModel.search, localizer: localizer)
@@ -621,7 +633,7 @@ private struct LibraryContentView: View {
                         updateDetailPath(LibraryNavigationPathReducer.pathAfterSelectingBaseDestination())
                     }
                 },
-                onOpenRecentSearch: openRecentSearch,
+                onOpenRecentSearch: { openFilteredSearch(.arrivals(on: $0)) },
                 onImport: {
                     baseDestination = .importLibrary
                     updateDetailPath(LibraryNavigationPathReducer.pathAfterSelectingBaseDestination())
@@ -724,6 +736,7 @@ private struct LibraryContentView: View {
                 pageSize: $libraryCollectionPageSize,
                 localizer: localizer,
                 onSelect: { item in openDisplayItem(item, source: .library) },
+                onSearchArrivals: openFilteredSearch,
                 onOpenVersionReview: {
                     withAnimation(.snappy(duration: 0.28)) {
                         baseDestination = .versionManagement
@@ -752,7 +765,7 @@ private struct LibraryContentView: View {
                             updateDetailPath(LibraryNavigationPathReducer.pathAfterSelectingBaseDestination())
                         }
                     },
-                    onOpenRecentSearch: openRecentSearch,
+                    onOpenRecentSearch: { openFilteredSearch(.arrivals(on: $0)) },
                     configuration: developmentConfiguration,
                     localizer: localizer,
                     readerDisplayPreferences: preferences.readerDisplayPreferences,
@@ -1054,10 +1067,10 @@ private struct LibraryContentView: View {
         }
     }
 
-    private func openRecentSearch() {
+    private func openFilteredSearch(_ filters: BookSearchFilters) {
         advancedSearchPage = 1
         store.advancedSearchPageSize = advancedSearchPageSize
-        store.searchRecentlyAddedBooks(isTagTranslationEnabled: isTagTranslationEnabled)
+        store.openFilteredBookSearch(filters, isTagTranslationEnabled: isTagTranslationEnabled)
         withAnimation(.snappy(duration: 0.28)) {
             baseDestination = .search
             updateDetailPath(LibraryNavigationPathReducer.pathAfterSelectingBaseDestination())

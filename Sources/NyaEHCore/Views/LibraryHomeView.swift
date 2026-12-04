@@ -13,7 +13,7 @@ struct LibraryHomeView: View {
     let localizer: AppLocalizer
     let onSelect: (LibraryBook) -> Void
     let onOpenFavorites: () -> Void
-    let onOpenRecentSearch: () -> Void
+    let onOpenRecentSearch: (Date) -> Void
     let onImport: () -> Void
 
     var body: some View {

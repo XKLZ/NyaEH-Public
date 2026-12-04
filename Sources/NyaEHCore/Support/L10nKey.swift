@@ -558,6 +558,17 @@ enum L10nKey: String, CaseIterable, Sendable {
     case advancedSearchBroad
     case advancedSearchCards
     case advancedSearchClear
+    case searchDateFilter
+    case searchGalleryUploadDate
+    case searchLibraryImportDate
+    case searchDateFrom
+    case searchDateThrough
+    case searchDateUnbounded
+    case searchDateOrderError
+    case searchDateInvalid
+    case searchViewArrivalDay
+    case searchViewImportDates
+    case searchImportDatesUnavailable
     case advancedSearchCollapseTags
     case advancedSearchShowAllResultTags
     case advancedSearchExact

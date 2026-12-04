@@ -40,13 +40,13 @@ enum BookSearchScope: String, CaseIterable, Identifiable, Codable, Hashable, Sen
         switch self {
         case .all: "books.vertical"
         case .marked: "heart.fill"
-        case .continueReading: "book.pages"
-        case .unread: "circle"
-        case .completed: "checkmark.circle.fill"
-        case .metadataPending: "questionmark.circle"
-        case .broken: "xmark.octagon"
-        case .missing: "exclamationmark.triangle"
-        case .hidden: "eye.slash"
+        case .continueReading: "bookmark.text.page"
+        case .unread: "magazine"
+        case .completed: "magazine"
+        case .metadataPending: "cube.plane.bottom.right.detached"
+        case .broken: "magazine"
+        case .missing: "square.dashed"
+        case .hidden: "eraser"
         }
     }
 }
@@ -128,6 +128,7 @@ struct LibrarySearchRequest: Equatable, Sendable {
     var excludedTags: [SearchTagConstraint]
     var isTagTranslationEnabled: Bool
     var scope: BookSearchScope
+    var filters: BookSearchFilters
     var page: Int
     var pageSize: Int
     var sortKey: SearchResultSortKey
@@ -142,6 +143,7 @@ struct LibrarySearchRequest: Equatable, Sendable {
         excludedTags: [SearchTagConstraint] = [],
         isTagTranslationEnabled: Bool = false,
         scope: BookSearchScope = .all,
+        filters: BookSearchFilters = .init(),
         page: Int = 1,
         pageSize: Int = 30,
         sortKey: SearchResultSortKey = .posted,
@@ -155,6 +157,7 @@ struct LibrarySearchRequest: Equatable, Sendable {
         self.excludedTags = excludedTags
         self.isTagTranslationEnabled = isTagTranslationEnabled
         self.scope = scope
+        self.filters = filters
         self.page = max(page, 1)
         self.pageSize = max(pageSize, 1)
         self.sortKey = sortKey
@@ -232,6 +235,8 @@ struct SearchFacetCacheKey: Hashable, Sendable {
     var excludedTags: [SearchTagConstraint]
     var isTagTranslationEnabled: Bool
     var scope: BookSearchScope
+    var filters: BookSearchFilters
+    var dateTimeZoneID: String?
     var tagRevision: Int
     var showsIndividualBooks: Bool
 
@@ -243,6 +248,8 @@ struct SearchFacetCacheKey: Hashable, Sendable {
         excludedTags = request.excludedTags
         isTagTranslationEnabled = request.isTagTranslationEnabled
         scope = request.scope
+        filters = request.filters
+        dateTimeZoneID = filters.dates == nil ? nil : TimeZone.current.identifier
         self.tagRevision = tagRevision
         showsIndividualBooks = request.showsIndividualBooks
     }
@@ -313,11 +320,28 @@ enum SearchPreviewTarget: Hashable, Sendable {
     }
 }
 
+/// Discard retired batch-only bookmarks individually when reading existing preferences.
+struct SavedSearchPreferenceEntry: Decodable {
+    var search: SavedBookSearch?
+
+    private enum Keys: String, CodingKey { case filters, batchID }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        if fields.contains(.filters), try !fields.decodeNil(forKey: .filters) {
+            let filters = try fields.nestedContainer(keyedBy: Keys.self, forKey: .filters)
+            if try filters.decodeIfPresent(Int64.self, forKey: .batchID) != nil { return }
+        }
+        search = try SavedBookSearch(from: decoder)
+    }
+}
+
 struct SavedBookSearch: Identifiable, Codable, Equatable, Sendable {
     var id: UUID
     var name: String
     var query: String
     var scope: BookSearchScope
+    var filters: BookSearchFilters
     var mode: SearchMode
     var isRegexEnabled: Bool
     var sortKey: SearchResultSortKey
@@ -330,6 +354,7 @@ struct SavedBookSearch: Identifiable, Codable, Equatable, Sendable {
         name: String,
         query: String,
         scope: BookSearchScope,
+        filters: BookSearchFilters = .init(),
         mode: SearchMode,
         isRegexEnabled: Bool = false,
         sortKey: SearchResultSortKey,
@@ -341,6 +366,7 @@ struct SavedBookSearch: Identifiable, Codable, Equatable, Sendable {
         self.name = name
         self.query = query
         self.scope = scope
+        self.filters = filters
         self.mode = mode
         self.isRegexEnabled = isRegexEnabled
         self.sortKey = sortKey
@@ -350,7 +376,7 @@ struct SavedBookSearch: Identifiable, Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, query, scope, mode, isRegexEnabled, sortKey, sortDirection, layout, createdAt
+        case id, name, query, scope, filters, mode, isRegexEnabled, sortKey, sortDirection, layout, createdAt
     }
 
     init(from decoder: Decoder) throws {
@@ -359,6 +385,7 @@ struct SavedBookSearch: Identifiable, Codable, Equatable, Sendable {
         name = try container.decode(String.self, forKey: .name)
         query = try container.decode(String.self, forKey: .query)
         scope = try container.decode(BookSearchScope.self, forKey: .scope)
+        filters = try container.decodeIfPresent(BookSearchFilters.self, forKey: .filters) ?? .init()
         mode = try container.decode(SearchMode.self, forKey: .mode)
         isRegexEnabled = try container.decodeIfPresent(Bool.self, forKey: .isRegexEnabled) ?? false
         sortKey = try container.decode(SearchResultSortKey.self, forKey: .sortKey)

@@ -14,7 +14,7 @@ struct DevelopmentToolsView: View {
     let topicIsActive: Bool
     let onTopicBook: (LibraryBook) -> Void
     let onTopicSearch: (TagDisplaySummary) -> Void
-    let onOpenRecentSearch: () -> Void
+    let onOpenRecentSearch: (Date) -> Void
     let configuration: NyaEHDevelopmentConfiguration
     let localizer: AppLocalizer
     let readerDisplayPreferences: ReaderDisplayPreferences

@@ -25,10 +25,15 @@ struct NativeSearchScopeMenu: NSViewRepresentable {
         )
         button.bezelStyle = .glass
         button.borderShape = .capsule
+        // SwiftUI draws the same glass capsule as the adjacent filter controls.
+        button.isBordered = false
+        button.contentTintColor = .labelColor
         button.font = SearchScopeMenuMetrics.font
         button.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
-        button.imagePosition = .imageLeading
-        button.imageHugsTitle = true
+        button.imagePosition = .imageOnly
+        (button.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        button.setAccessibilityIdentifier("search-scope")
+        button.installIconView()
         button.lineBreakMode = .byTruncatingTail
         button.autoenablesItems = false
         button.setContentHuggingPriority(.required, for: .horizontal)
@@ -48,7 +53,7 @@ struct NativeSearchScopeMenu: NSViewRepresentable {
     ) -> CGSize? {
         // Read the last applied native size, including while a menu is tracking.
         // No geometry preferences, constraints or bindings are changed here.
-        nsView.presentationSize
+        SearchScopeMenuMetrics.size
     }
 
     static func dismantleNSView(_ button: SearchScopePopUpButton, coordinator: Coordinator) {
@@ -94,8 +99,7 @@ struct NativeSearchScopeMenu: NSViewRepresentable {
                     )
                     item.target = self
                     item.representedObject = scope.rawValue
-                    let image = NSImage(systemSymbolName: scope.systemImage, accessibilityDescription: nil)
-                    image?.isTemplate = true
+                    let image = SearchScopeIcon.image(for: scope)
                     item.image = image
                     scopeImages[scope] = image
                     scopeItems[scope] = item
@@ -186,12 +190,9 @@ struct NativeSearchScopeMenu: NSViewRepresentable {
                     let state: NSControl.StateValue = scope == next.scope ? .on : .off
                     if item.state != state { item.state = state }
                 }
-                if button.title != title { button.title = title }
-                let image = scopeImages[next.scope]
-                if button.image !== image { button.image = image }
+                if let icon = scopeImages[next.scope] { button.iconView.image = SearchScopeIcon.buttonFace(icon) }
                 button.toolTip = title
                 button.setAccessibilityValue(title)
-                button.setPresentationSize(SearchScopeMenuMetrics.size(for: title))
             }
             if button.isEnabled != next.isActive { button.isEnabled = next.isActive }
             appliedPresentation = next
@@ -220,28 +221,29 @@ struct NativeSearchScopeMenu: NSViewRepresentable {
 
 enum SearchScopeMenuMetrics {
     static let height: CGFloat = 34
-    static let horizontalPadding: CGFloat = 12
-    static let maximumWidth: CGFloat = 160
+    static let size = CGSize(width: 42, height: height)
     static var font: NSFont { .systemFont(ofSize: 13, weight: .semibold) }
-
-    static func size(for title: String) -> CGSize {
-        let titleWidth = (title as NSString).size(withAttributes: [.font: font]).width
-        let iconAndArrowWidth: CGFloat = 16 + 6 + 10 + 6
-        return CGSize(
-            width: min(maximumWidth, ceil(titleWidth + iconAndArrowWidth + 2 * horizontalPadding)),
-            height: height
-        )
-    }
 }
 
 final class SearchScopePopUpButton: NSPopUpButton {
-    private(set) var presentationSize = CGSize(width: 80, height: SearchScopeMenuMetrics.height)
+    let iconView = NSImageView()
 
-    override var intrinsicContentSize: NSSize { presentationSize }
-
-    func setPresentationSize(_ size: CGSize) {
-        guard presentationSize != size else { return }
-        presentationSize = size
-        invalidateIntrinsicContentSize()
+    // NSPopUpButton supplies its displayed image from the selected menu item on macOS.
+    // Own the compact face separately so the native menu can retain its grouped text items.
+    func installIconView() {
+        iconView.imageScaling = .scaleNone
+        iconView.contentTintColor = .labelColor
+        iconView.setAccessibilityElement(false)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+        NSLayoutConstraint.activate([
+            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 32),
+            iconView.heightAnchor.constraint(equalToConstant: 18)
+        ])
     }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override var intrinsicContentSize: NSSize { SearchScopeMenuMetrics.size }
 }

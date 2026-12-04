@@ -2346,7 +2346,7 @@ struct AppPreferencesTests {
 
     @Test("saved searches replace duplicates and delete through atomic updates")
     @MainActor
-    func savedSearchesReplaceDuplicatesAndDeleteThroughAtomicUpdates() {
+    func savedSearchesReplaceDuplicatesAndDeleteThroughAtomicUpdates() throws {
         let suiteName = TestRunResources.newDefaultsDomain()
         let defaults = UserDefaults(suiteName: suiteName)!
         defer {
@@ -2379,6 +2379,22 @@ struct AppPreferencesTests {
         #expect(preferences.savedSearches == [replacement])
         #expect(AppPreferences(userDefaults: defaults).savedSearches == [replacement])
 
+        var dated = original
+        dated.filters = .arrivals(on: .now)
+        preferences.saveSearch(dated)
+        #expect(AppPreferences(userDefaults: defaults).savedSearches == [dated, replacement])
+        let key = "NyaEH.search.savedSearches"
+        let savedData = try #require(defaults.data(forKey: key))
+        var stored = try #require(try JSONSerialization.jsonObject(with: savedData) as? [[String: Any]])
+        var oldBatch = stored[0]
+        oldBatch["filters"] = ["batchID": 3]
+        stored.append(oldBatch)
+        stored[1].removeValue(forKey: "filters")
+        defaults.set(try JSONSerialization.data(withJSONObject: stored), forKey: key)
+        #expect(AppPreferences(userDefaults: defaults).savedSearches == [dated, replacement])
+        let rewritten = try JSONDecoder().decode([SavedBookSearch].self, from: #require(defaults.data(forKey: key)))
+        #expect(rewritten == [dated, replacement])
+        preferences.removeSavedSearch(id: dated.id)
         preferences.removeSavedSearch(id: replacement.id)
 
         #expect(preferences.savedSearches.isEmpty)

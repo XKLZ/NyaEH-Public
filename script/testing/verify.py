@@ -170,8 +170,9 @@ def stage_swiftpm(s, profile='qa', products=None):
     app = Path(s['app']); (app / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
     executable = {'development': 'NyaEHDev', 'import-test': 'NyaEHImportTest', 'qa': 'NyaEHQA'}[profile]
     executable_path = app / 'Contents/MacOS' / executable
-    if s.get('importReviewProbe'):
-        sources = [ROOT / 'script/testing/import_review/ImportReviewApp.swift',
+    if s.get('importReviewProbe') or s.get('searchFiltersProbe'):
+        app_source = 'search_filters/SearchFiltersApp.swift' if s.get('searchFiltersProbe') else 'import_review/ImportReviewApp.swift'
+        sources = [ROOT / 'script/testing' / app_source,
                    ROOT / 'script/testing/character_hero/WindowInput.swift']
         character_hero.build(ROOT, binpath, executable_path, log, run, sources=sources)
     elif 'characterHeroAppearance' in s:
@@ -194,6 +195,8 @@ def stage_swiftpm(s, profile='qa', products=None):
     info = info_for(s, profile)
     if s.get('importReviewProbe'):
         info['NyaEHImportReviewProbe'] = True
+    if s.get('searchFiltersProbe'):
+        info['NyaEHSearchFiltersProbe'] = True
     if 'characterHeroAppearance' in s:
         info['NyaEHCharacterHeroAppearance'] = s['characterHeroAppearance']
         info['NyaEHNativeTopicProbe'] = s.get('topicProbe', 'character-hero')
@@ -707,7 +710,7 @@ def main():
             expire()
         return owned_runs.scratch(BASE, ROOT, sys.argv[3:])
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', nargs='?', default='run', choices=['run', 'import-sandbox', 'import-review', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
+    parser.add_argument('command', nargs='?', default='run', choices=['run', 'import-sandbox', 'import-review', 'search-filters', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
     parser.add_argument('value', nargs='?')
     parser.add_argument('--ui', action='store_true'); parser.add_argument('--sandbox', action='store_true')
     parser.add_argument('--startup-only', action='store_true'); parser.add_argument('--expired', action='store_true')
@@ -720,13 +723,16 @@ def main():
     is_topic_probe = args.command in topic_fixtures
     if is_topic_probe and (args.value not in (None, 'light', 'dark-reduced') or args.sandbox or args.ui):
         parser.error(f'usage: verify.sh {args.command} [light|dark-reduced]')
+    search_probe = args.command == 'search-filters'
+    if search_probe and (args.ui or args.sandbox or args.value):
+        parser.error('usage: verify.sh search-filters')
     review_probe = args.command == 'import-review'
     if review_probe and (args.ui or args.sandbox or args.value):
         parser.error('usage: verify.sh import-review')
     bookmark_probe = args.command == 'import-sandbox'
     if bookmark_probe and (args.ui or args.value or args.sandbox):
         parser.error('usage: verify.sh import-sandbox')
-    if args.command in ('run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review'):
+    if args.command in ('run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review', 'search-filters'):
         qa_input.check_sources()
     with lock() as workspace_lock:
         ensure_helper()
@@ -767,9 +773,11 @@ def main():
                 if s['cleanup'] != 'complete': raise RuntimeError('Cleanup incomplete; see session report')
             else: report(s)
             return
-        s = new_session(args.sandbox or bookmark_probe, fixture_count=10 if review_probe else topic_fixtures.get(args.command, 2),
+        s = new_session(args.sandbox or bookmark_probe, fixture_count=10 if review_probe else (15 if search_probe else topic_fixtures.get(args.command, 2)),
                         bookmark_probe=bookmark_probe, import_review=review_probe)
         try:
+            if search_probe:
+                s.update(searchFiltersProbe=True, ui='running'); save(s)
             if review_probe:
                 s.update(importReviewProbe=True, ui='running')
                 save(s)
@@ -778,7 +786,7 @@ def main():
             if is_topic_probe:
                 s.update(topicProbe=args.command, characterHeroAppearance=args.value or 'light', ui='running')
                 save(s)
-            if not args.startup_only and not is_topic_probe and not bookmark_probe and not review_probe:
+            if not args.startup_only and not is_topic_probe and not bookmark_probe and not review_probe and not search_probe:
                 run(['swift', 'build'], s['log'], environment(s)); s['build'] = 'passed'; save(s)
                 s['tests'] = 'running'; save(s)
                 run(['swift', 'test'], s['log'], environment(s), pass_fds=(workspace_lock.fileno(),))
@@ -797,6 +805,9 @@ def main():
                 s['ui'] = 'passed'
             if bookmark_probe:
                 import_sandbox.verify(s, run, lambda: stop(s), lambda: launch(s), REPORTS)
+            if search_probe:
+                character_hero.finish(s, REPORTS, lambda: apps(s), probe='search-filters')
+                s['ui'] = 'passed'
             if is_topic_probe:
                 character_hero.finish(s, REPORTS, lambda: apps(s))
                 s['ui'] = 'passed'
@@ -808,7 +819,7 @@ def main():
                 print(f'Session {s["id"]}: passed; cleanup {s["cleanup"]}')
                 if s['cleanup'] != 'complete': raise RuntimeError('Cleanup incomplete; see session report')
         except BaseException as error:
-            if is_topic_probe or review_probe:
+            if is_topic_probe or review_probe or search_probe:
                 s['ui'] = 'failed'
             issues = list(s.get('issues', []))
             if str(error) not in issues:

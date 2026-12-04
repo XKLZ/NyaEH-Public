@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 @testable import NyaEHCore
 
@@ -58,6 +59,113 @@ struct AdvancedSearchTests {
             LibrarySearchRequest(rawQuery: #"f:tom.*"#, isRegexEnabled: true, mode: .exact)
         )
         #expect(Set(tagRegex.items.compactMap(\.databaseID)) == Set([first.databaseID, second.databaseID]))
+    }
+
+    @Test("Calendar ranges filter editions before pagination, grouping and facet counts")
+    func calendarRangePredicates() throws {
+        let context = try makeContext()
+        let day = SearchDay(.now)
+        let interval = try #require(day.interval())
+        let firstSecond = Int64(interval.start.timeIntervalSince1970)
+        let nextDay = Int64(interval.end.timeIntervalSince1970)
+        let dates = SearchDateRange(field: .posted, from: day, through: day)
+        let before = try insertBook(context, title: "Atlas 1", filepath: "/before.cbz", tags: #"["female:blue"]"#, posted: firstSecond - 1)
+        let first = try insertBook(context, title: "Atlas 2", filepath: "/first.cbz", tags: #"["female:blue"]"#, posted: firstSecond)
+        let last = try insertBook(context, title: "Atlas 3", filepath: "/last.cbz", tags: #"["female:blue"]"#, posted: nextDay - 1)
+        _ = try insertBook(context, title: "Atlas 4", filepath: "/next.cbz", tags: #"["female:blue"]"#, posted: nextDay)
+        _ = try insertBook(context, title: "Atlas 5", filepath: "/unknown.cbz", tags: #"["female:blue"]"#)
+        _ = try insertBook(context, title: "Outside", filepath: "/wrong-title.cbz", tags: #"["female:blue"]"#, posted: firstSecond)
+        _ = try insertBook(context, title: "Atlas 6", filepath: "/wrong-tag.cbz", tags: #"["male:red"]"#, posted: firstSecond)
+        _ = try context.versionGroups.createVersionGroup(bookIDs: [try #require(before.databaseID), try #require(first.databaseID)])
+        for regex in [false, true] {
+            var q = LibrarySearchRequest(rawQuery: "Atlas f:blue", isRegexEnabled: regex, filters: .init(dates: dates),
+                                         pageSize: 1, sortKey: .title, sortDirection: .ascending)
+            let page = try context.search.search(q)
+            #expect(page.totalCount == 2)
+            #expect(page.items.first?.matchedBookIDs == [first.id])
+            let facets = try context.search.tagFacets(q)
+            #expect(facets.first { $0.tag.name == "blue" }?.availableCount == 2)
+            q.page = 2
+            #expect(try context.search.search(q).items.first?.matchedBookIDs == [last.id])
+            q.page = 1
+            q.filters.dates?.through = nil
+            #expect(try context.search.search(q).totalCount == 3)
+            q.filters.dates = .init(field: .posted, through: day)
+            q.showsIndividualBooks = true
+            #expect(try context.search.search(q).totalCount == 3)
+            q.filters.dates = .init(field: .posted, from: day, through: SearchDay(interval.end))
+            #expect(try context.search.search(q).totalCount == 3)
+        }
+    }
+
+    @Test("History routes by snapshot arrival dates including removed members and earlier scans")
+    func batchArrivalDates() throws {
+        let ctx = try makeContext()
+        let repo = SQLiteImportPipelineRepository(dbQueue: ctx.database.dbQueue)
+        let day = SearchDay(Date(timeIntervalSince1970: 1_710_000_000))
+        let start = Int64(try #require(day.interval()).start.timeIntervalSince1970) * 1000
+        func book(_ name: String, time: Int64) throws -> LibraryBook {
+            try ctx.books.insert(LibraryBook(title: name, hash: name, filepath: "/\(name).cbz", createdAt: time))
+        }
+        let a = try book("a", time: start)
+        let b = try book("b", time: start - 1)
+        let removed = try book("removed", time: start - 3 * 86_400_000)
+        try repo.reconcile(books: [a, b, removed])
+        let one = try #require(try repo.createBatchFromPendingItems())
+        try ctx.database.dbQueue.write { db in
+            try db.execute(sql: "UPDATE import_pipeline_batches SET status='completed', stage='completed' WHERE id=?", arguments: [one.id])
+        }
+        try ctx.books.delete(id: try #require(removed.databaseID))
+        let c = try book("c", time: start)
+        try repo.reconcile(books: [c])
+        let two = try #require(try repo.createBatchFromPendingItems())
+        let first = try repo.importReviewMembers(batchID: one.id)
+        let second = try repo.importReviewMembers(batchID: two.id)
+        let span = try #require(BookSearchFilters.arrivals(for: first))
+        #expect(span.dates?.from == SearchDay(Date(timeIntervalSince1970: Double(removed.createdAt) / 1000)))
+        #expect(span.dates?.through == day)
+        let onDay = try #require(BookSearchFilters.arrivals(for: second))
+        #expect(onDay == .arrivals(on: try #require(day.interval()).start))
+        #expect(Set(try ctx.search.search(.init(filters: onDay)).items.map(\.representativeBook.id)) == [a.id, c.id])
+        #expect(Set(try ctx.search.search(.init(filters: span)).items.map(\.representativeBook.id)) == [a.id, b.id, c.id])
+        #expect(BookSearchFilters.arrivals(for: []) == nil)
+        var legacy = try #require(second.first)
+        legacy.bookAtImport = nil
+        #expect(BookSearchFilters.arrivals(for: [legacy]) == onDay)
+        legacy.book.createdAt = 0
+        #expect(BookSearchFilters.arrivals(for: [legacy]) == nil)
+
+    }
+
+    @Test("Calendar days survive daylight saving transitions and saved search round trips")
+    func civilDatesAndSavedSearches() throws {
+        let zone = try #require(TimeZone(identifier: "America/New_York"))
+        for (stamp, hours) in [("2025-03-09T12:00:00Z", 23.0), ("2025-11-02T12:00:00Z", 25.0)] {
+            let date = try #require(ISO8601DateFormatter().date(from: stamp))
+            let day = SearchDay(date, timeZone: zone)
+            let interval = try #require(day.interval(in: zone))
+            #expect(interval.duration == hours * 3600)
+            let nextDay = SearchDay(interval.end, timeZone: zone)
+            #expect(!SearchDateRange(from: nextDay, through: day).isOrdered)
+            #expect(SearchDateRange(from: day, through: nextDay).isOrdered)
+            let range = SearchDateRange(field: .added, from: day, through: day)
+            let saved = SavedBookSearch(name: "Dates", query: "Atlas", scope: .all, filters: .init(dates: range),
+                                        mode: .exact, sortKey: .added, sortDirection: .descending, layout: .card)
+            let encoded = try JSONEncoder().encode(saved)
+            #expect(try JSONDecoder().decode(SavedBookSearch.self, from: encoded) == saved)
+            var old = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            old.removeValue(forKey: "filters")
+            let legacy = try JSONDecoder().decode(SavedBookSearch.self, from: JSONSerialization.data(withJSONObject: old))
+            #expect(legacy.filters == BookSearchFilters())
+        }
+    }
+
+    @Test("Date input validates real Gregorian days and accepts explicit short months and days")
+    func dateInput() {
+        #expect(SearchDay(input: "2024-2-29")?.inputText == "2024-02-29")
+        for invalid in ["", "2026-", "2025-02-29", "2025-13-01", "2025-05-00", "0000-01-03"] {
+            #expect(SearchDay(input: invalid) == nil)
+        }
     }
 
     @Test("SQLite search supports filename terms")
@@ -492,8 +600,8 @@ struct AdvancedSearchTests {
     }
 
     @MainActor
-    @Test("selecting a suggestion changes the draft without submitting a search")
-    func selectingSuggestionOnlyChangesDraft() throws {
+    @Test("selecting a suggestion immediately searches the whole token")
+    func selectingSuggestionSubmits() async throws {
         let context = try makeContext()
         let service = BookLibraryService(
             bookRepository: context.books,
@@ -519,13 +627,14 @@ struct AdvancedSearchTests {
 
         store.insertAdvancedSearchSuggestion(
             suggestion,
-            activeRange: store.advancedSearchActiveTokenRange
+            activeRange: store.advancedSearchActiveTokenRange, isTagTranslationEnabled: false
         )
 
         #expect(store.advancedSearchText == #"comic f:"magical girl"$"#)
         #expect(store.advancedSearchSuggestions.isEmpty)
         #expect(store.advancedSearchActiveTokenRange?.location == (store.advancedSearchText as NSString).length)
-        #expect(!store.isAdvancedSearchLoading)
+        #expect(store.submittedSearchText == store.advancedSearchText)
+        await waitForAdvancedSearch(store)
         #expect(store.advancedSearchResults.isEmpty)
     }
 
@@ -731,7 +840,7 @@ struct AdvancedSearchTests {
     }
 
     @MainActor
-    @Test("recent additions opens the complete edition search in descending import order")
+    @Test("a home arrival day replaces previous filters and opens editions in descending import order")
     func searchRecentlyAddedBooks() async throws {
         let context = try makeContext()
         let older = try context.books.insert(LibraryBook(title: "A", hash: "a", filepath: "/a.cbz", createdAt: 100))
@@ -750,7 +859,8 @@ struct AdvancedSearchTests {
         store.isCoverImageSearchActive = true
         store.advancedSearchActiveTokenRange = NSRange(location: 0, length: 5)
 
-        store.searchRecentlyAddedBooks(isTagTranslationEnabled: false)
+        store.advancedSearchFilters = .arrivals(on: .now)
+        store.openFilteredBookSearch(.arrivals(on: Date(timeIntervalSince1970: 0)), isTagTranslationEnabled: false)
         await waitForAdvancedSearch(store)
 
         #expect(store.advancedSearchPage == 1)
@@ -764,6 +874,18 @@ struct AdvancedSearchTests {
         #expect(!store.isCoverImageSearchActive)
         #expect(store.advancedSearchActiveTokenRange == nil)
         #expect(store.advancedSearchResults.map(\.id) == [newer.id, older.id])
+
+        store.advancedSearchText = "file:z.cbz"
+        store.submitAdvancedSearch(isTagTranslationEnabled: false)
+        await waitForAdvancedSearch(store)
+        store.advancedSearchText = "A"
+        store.updateAdvancedSearchDraft()
+        store.advancedSearchFilters = .init()
+        store.submitAdvancedSearch(isTagTranslationEnabled: false, useDraftText: false)
+        await waitForAdvancedSearch(store)
+        #expect(store.advancedSearchResults.map(\.id) == [newer.id])
+        #expect(store.advancedSearchText == "A")
+        #expect(store.advancedSearchParsedQuery == SearchQueryParser.parse("A"))
     }
 
     @MainActor
@@ -1214,12 +1336,79 @@ struct AdvancedSearchTests {
         )
     }
 
-    private func makeService(_ context: SearchRepositoryContext) -> BookLibraryService {
+    @MainActor
+    @Test("live edits coalesce, dates retain pending text, immediate choices consume the timer")
+    func liveSearchScheduling() async throws {
+        let context = try makeContext()
+        let probe = ControlledSearchRepository(base: context.search)
+        let store = CatalogStore(service: makeService(context, search: probe))
+        let gate = AsyncStream<Void>.makeStream()
+        let wait: @Sendable () async -> Void = { for await _ in gate.stream {} }
+        store.scheduleTextSearch("old", isTagTranslationEnabled: false, delay: wait)
+        let finalGate = AsyncStream<Void>.makeStream()
+        store.scheduleTextSearch("new", isTagTranslationEnabled: false) { for await _ in finalGate.stream {} }
+        gate.continuation.finish()
+        store.advancedSearchFilters = .arrivals(on: .now)
+        store.submitAdvancedSearch(isTagTranslationEnabled: false, useDraftText: false)
+        await waitForAdvancedSearch(store)
+        #expect(probe.requests.withLock { $0.map(\.rawQuery) } == [""])
+        finalGate.continuation.finish()
+        await waitUntil { store.submittedSearchText == "new" }
+        await waitForAdvancedSearch(store)
+        #expect(probe.requests.withLock { $0.map(\.rawQuery) } == ["", "new"])
+        #expect(probe.requests.withLock { $0.last?.filters } == store.advancedSearchFilters)
+        let enterGate = AsyncStream<Void>.makeStream()
+        store.scheduleTextSearch("now", isTagTranslationEnabled: false) { for await _ in enterGate.stream {} }
+        store.submitAdvancedSearch(isTagTranslationEnabled: false)
+        enterGate.continuation.finish()
+        await waitForAdvancedSearch(store)
+        let suggestionGate = AsyncStream<Void>.makeStream()
+        store.scheduleTextSearch("mag", isTagTranslationEnabled: false) { for await _ in suggestionGate.stream {} }
+        let tag = SearchTagSuggestion(tag: TagDisplaySummary(id: 1, namespace: "female", name: "magic",
+            rawValue: "female:magic", displayName: "magic", count: 1), intro: nil)
+        store.insertAdvancedSearchSuggestion(tag, activeRange: nil, isTagTranslationEnabled: false)
+        suggestionGate.continuation.finish()
+        await waitForAdvancedSearch(store)
+        #expect(probe.requests.withLock { $0.map(\.rawQuery) } == ["", "new", "now", store.advancedSearchText])
+        #expect(store.submittedSearchText.contains("magic"))
+    }
+
+    @MainActor
+    @Test("late search rows and facet counts cannot replace a newer response")
+    func lateSearchResponses() async throws {
+        for holdFacets in [false, true] {
+            let context = try makeContext()
+            _ = try insertBook(context, title: "Old", filepath: "/old.cbz", tags: #"["female:old"]"#)
+            _ = try insertBook(context, title: "New", filepath: "/new.cbz", tags: #"["female:new"]"#)
+            let probe = ControlledSearchRepository(base: context.search, holdFacets: holdFacets)
+            let store = CatalogStore(service: makeService(context, search: probe))
+            store.advancedSearchText = "Old"
+            store.submitAdvancedSearch(isTagTranslationEnabled: false)
+            await waitUntil { probe.waiting.withLock { $0 } }
+            #expect(probe.waiting.withLock { $0 })
+            store.advancedSearchText = "New"
+            store.submitAdvancedSearch(isTagTranslationEnabled: false)
+            await waitForAdvancedSearch(store)
+            probe.release.signal()
+            await waitUntil { probe.returned.withLock { $0 } }
+            #expect(store.advancedSearchResults.map(\.title) == ["New"])
+            #expect(store.advancedSearchTagFacets.first { $0.tag.name == "new" }?.availableCount == 1)
+            #expect(store.advancedSearchError == nil)
+        }
+    }
+
+    @MainActor
+    private func waitUntil(_ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    private func makeService(_ context: SearchRepositoryContext, search: LibrarySearchRepository? = nil) -> BookLibraryService {
         BookLibraryService(
             bookRepository: context.books,
             metadataRepository: context.metadata,
             tagRepository: context.tags,
-            searchRepository: context.search,
+            searchRepository: search ?? context.search,
             collectionRepository: context.collections,
             versionGroupRepository: context.versionGroups
         )
@@ -1241,4 +1430,43 @@ private struct SearchRepositoryContext {
     let search: SQLiteLibrarySearchRepository
     let collections: SQLiteCollectionRepository
     let versionGroups: SQLiteVersionGroupRepository
+}
+
+/// Gates one deliberately uncooperative repository call. All mutable probe state is locked.
+private final class ControlledSearchRepository: LibrarySearchRepository {
+    let base: SQLiteLibrarySearchRepository
+    let holdFacets: Bool?
+    let requests = Mutex<[LibrarySearchRequest]>([])
+    let waiting = Mutex(false)
+    let returned = Mutex(false)
+    let release = DispatchSemaphore(value: 0)
+
+    init(base: SQLiteLibrarySearchRepository, holdFacets: Bool? = nil) {
+        self.base = base
+        self.holdFacets = holdFacets
+    }
+
+    func search(_ request: LibrarySearchRequest) throws -> LibrarySearchResponse {
+        requests.withLock { $0.append(request) }
+        let response = try base.search(request)
+        blockIfNeeded(request, facets: false)
+        return response
+    }
+
+    func tagFacets(_ request: LibrarySearchRequest, knownTotalCount: Int?) throws -> [SearchTagFacet] {
+        let facets = try base.tagFacets(request, knownTotalCount: knownTotalCount)
+        blockIfNeeded(request, facets: true)
+        return facets
+    }
+
+    func tagSuggestions(_ request: SearchTagSuggestionRequest) throws -> [SearchTagSuggestion] {
+        try base.tagSuggestions(request)
+    }
+
+    private func blockIfNeeded(_ request: LibrarySearchRequest, facets: Bool) {
+        guard request.rawQuery == "Old", holdFacets == facets else { return }
+        waiting.withLock { $0 = true }
+        _ = release.wait(timeout: .now() + 6)
+        returned.withLock { $0 = true }
+    }
 }

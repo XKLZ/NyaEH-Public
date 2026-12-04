@@ -11,6 +11,7 @@ struct ImportLibraryView: View {
     @Binding var pageSize: Int
     let localizer: AppLocalizer
     let onSelect: (LibraryDisplayItem) -> Void
+    let onSearchArrivals: (BookSearchFilters) -> Void
     let onOpenVersionReview: () -> Void
     let onOpenCollectionReview: () -> Void
 
@@ -197,8 +198,11 @@ struct ImportLibraryView: View {
 
     private func historyDetails(_ batch: ImportPipelineBatch, members: [ImportReviewMember]) -> some View {
         ImportBatchHistoryView(batch: batch, members: members, localizer: localizer,
-                               proxy: metadataBatchConfiguration.fetchConfiguration.proxySettings)
-            .id(batch.id)
+                               proxy: metadataBatchConfiguration.fetchConfiguration.proxySettings) { dates in
+            showsHistory = false
+            onSearchArrivals(dates)
+        }
+        .id(batch.id)
     }
 
     private func confirmReview() {

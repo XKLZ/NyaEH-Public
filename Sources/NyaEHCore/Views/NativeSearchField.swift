@@ -6,6 +6,7 @@ struct NativeSearchField: NSViewRepresentable {
     let placeholder: String
     @Binding var activeTokenRange: NSRange?
     let isActive: Bool
+    var onCompositionBegan: () -> Void = {}
     let onCommit: () -> Void
     let onMoveSuggestion: (SearchSuggestionSelection.Direction) -> Bool
     let onDismissSuggestions: () -> Bool
@@ -20,6 +21,7 @@ struct NativeSearchField: NSViewRepresentable {
 
     func makeSearchField(coordinator: Coordinator) -> NSSearchField {
         let field = NSSearchField()
+        field.setAccessibilityIdentifier("search-query-field")
         field.placeholderString = normalizedPlaceholder
         field.font = .systemFont(ofSize: 16)
         field.controlSize = .large
@@ -54,6 +56,7 @@ struct NativeSearchField: NSViewRepresentable {
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         private var parent: NativeSearchField
         private var isSynchronizing = false
+        private var compositionBase: String?
         private weak var observedEditor: NSTextView?
         private weak var editingField: NSSearchField?
         private let selectionUpdate = SearchDeferredAction()
@@ -69,7 +72,10 @@ struct NativeSearchField: NSViewRepresentable {
             self.parent = parent
             isSynchronizing = true
             defer { isSynchronizing = false }
-            if field.stringValue != parent.text {
+            let hasMarkedText = (field.currentEditor() as? NSTextView)?.hasMarkedText() == true
+            let ownsComposition = hasMarkedText && (compositionBase == nil || compositionBase == parent.text)
+            if field.stringValue != parent.text, !ownsComposition {
+                compositionBase = nil
                 selectionUpdate.cancel()
                 field.stringValue = parent.text
                 if let editor = field.currentEditor() {
@@ -95,7 +101,7 @@ struct NativeSearchField: NSViewRepresentable {
         }
 
         @objc func commitSearch(_ sender: NSSearchField) {
-            guard !isSynchronizing else { return }
+            guard !isSynchronizing, parent.isActive, (sender.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
             publishDraft(sender)
             parent.onCommit()
         }
@@ -105,7 +111,7 @@ struct NativeSearchField: NSViewRepresentable {
             textView: NSTextView,
             doCommandBy commandSelector: Selector
         ) -> Bool {
-            guard !isSynchronizing, let field = control as? NSSearchField else { return false }
+            guard !isSynchronizing, parent.isActive, !textView.hasMarkedText(), let field = control as? NSSearchField else { return false }
             switch commandSelector {
             case #selector(NSResponder.moveDown(_:)):
                 return parent.onMoveSuggestion(.next)
@@ -141,8 +147,18 @@ struct NativeSearchField: NSViewRepresentable {
         }
 
         private func publishDraft(_ field: NSSearchField) {
+            guard parent.isActive else { return }
             selectionUpdate.cancel()
-            if parent.text != field.stringValue {
+            if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true {
+                if compositionBase == nil {
+                    compositionBase = parent.text
+                    parent.onCompositionBegan()
+                }
+                return
+            }
+            let finishedComposition = compositionBase != nil
+            compositionBase = nil
+            if parent.text != field.stringValue || finishedComposition {
                 parent.text = field.stringValue
             }
             updateActiveTokenRange(field)
@@ -179,9 +195,12 @@ struct NativeSearchField: NSViewRepresentable {
 
         private func deferActiveTokenRangeUpdate(_ field: NSSearchField) {
             selectionUpdate.schedule { [weak self, weak field] in
-                guard let self, let field, self.parent.isActive,
-                      field.stringValue == self.parent.text else { return }
-                self.updateActiveTokenRange(field)
+                guard let self, let field, self.parent.isActive else { return }
+                if self.compositionBase != nil || (field.currentEditor() as? NSTextView)?.hasMarkedText() == true {
+                    self.publishDraft(field)
+                } else if field.stringValue == self.parent.text {
+                    self.updateActiveTokenRange(field)
+                }
             }
         }
 

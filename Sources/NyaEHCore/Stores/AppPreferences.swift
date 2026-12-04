@@ -273,6 +273,7 @@ final class AppPreferences {
         savedSearches = [savedSearch] + savedSearches.filter {
             $0.query != savedSearch.query
                 || $0.scope != savedSearch.scope
+                || $0.filters != savedSearch.filters
                 || $0.mode != savedSearch.mode
         }
     }
@@ -562,8 +563,14 @@ final class AppPreferences {
         versionCandidatePageSizeStorage = Self.normalizedManagementCandidatePageSize(userDefaults.object(forKey: Keys.versionCandidatePageSize) as? Int ?? Self.managementCandidatePageSizeDefault)
         proxyPortStorage = min(max(userDefaults.object(forKey: Keys.proxyPort) as? Int ?? 7890, 1), 65_535)
         localHighlightServerPortStorage = Self.normalizedLocalHighlightServerPort(userDefaults.object(forKey: Keys.localHighlightServerPort) as? Int ?? 23_786)
-        savedSearches = userDefaults.data(forKey: Keys.savedSearches)
-            .flatMap { try? JSONDecoder().decode([SavedBookSearch].self, from: $0) } ?? []
+        let savedEntries = userDefaults.data(forKey: Keys.savedSearches)
+            .flatMap { try? JSONDecoder().decode([SavedSearchPreferenceEntry].self, from: $0) }
+        let retainedSearches = savedEntries?.compactMap(\.search) ?? []
+        savedSearches = retainedSearches
+        if let savedEntries, savedEntries.count != retainedSearches.count,
+           let data = try? JSONEncoder().encode(retainedSearches) {
+            userDefaults.set(data, forKey: Keys.savedSearches)
+        }
         themeMode = ThemeMode(rawValue: userDefaults.string(forKey: Keys.themeMode) ?? "") ?? .system
         accentColorMode = AppAccentColor(rawValue: userDefaults.string(forKey: Keys.accentColorMode) ?? "") ?? .blue
         customAccentColorHex = NSColor.nyaehColor(hex: userDefaults.string(forKey: Keys.customAccentColorHex) ?? "")?.nyaehHexString ?? "#0A84FFFF"
