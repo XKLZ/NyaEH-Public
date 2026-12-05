@@ -6,6 +6,36 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/XKLZ/NyaEH-Public/releases</link>
     <description>Signed updates for the public edition of NyaEH.</description>
     <item>
+      <title>NyaEH 1.6.3</title>
+      <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.3</link>
+      <description>&lt;p&gt;本次更新让找书更及时，并统一窗口导航与工具栏体验。&lt;/p&gt;
+&lt;h3&gt;新增&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;strong&gt;日期筛选&lt;/strong&gt;：按画廊上传日期或导入日期找书，支持日历、手输日期和保存搜索，也可从首页与导入历史直达对应日期的书目。&lt;/li&gt;
+&lt;li&gt;
+&lt;strong&gt;最近入库排序&lt;/strong&gt;：作者与社团、作品与角色、标签页面支持按关联书目的最近入库时间排序。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;改进&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;
+&lt;strong&gt;实时搜索&lt;/strong&gt;：输入停顿后自动更新结果，选择标签建议立即筛选，并保留输入法组字体验。&lt;/li&gt;
+&lt;li&gt;
+&lt;strong&gt;窗口导航&lt;/strong&gt;：统一侧边栏与页面入口，改善页面切换和 Liquid Glass 工具栏过渡。&lt;/li&gt;
+&lt;li&gt;
+&lt;strong&gt;紧凑窗口&lt;/strong&gt;：调整搜索日期、模式和布局控件，窄窗口可通过系统溢出菜单使用折叠操作。&lt;/li&gt;
+&lt;li&gt;
+&lt;strong&gt;管理操作&lt;/strong&gt;：统一系列、版本、收藏和书籍详情的工具栏布局与任务中心入口。&lt;/li&gt;
+&lt;/ul&gt;
+</description>
+      <pubDate>Sat, 05 Dec 2026 10:08:50 +0000</pubDate>
+      <sparkle:version>163</sparkle:version>
+      <sparkle:shortVersionString>1.6.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/XKLZ/NyaEH-Public/releases/download/1.6.3/NyaEH-Public-1.6.3-163.app.zip" length="10022156" type="application/octet-stream" sparkle:edSignature="kNe8ajSc/zwjnP/+5zoeI/Z4G88WDxHgNcB5I11qPaWdRSFaIURaVziceUaoYBSdghKUhnUkbuSjdnW14RaeAw=="></enclosure>
+    </item>
+    <item>
       <title>NyaEH 1.6.2</title>
       <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.2</link>
       <description>修复 GitHub API 预检阻止更新的问题；新增智能导入整批元数据审核与持久任务历史。数据库升级至 v25，升级前建议导出备份。需要 macOS 26 或更新版本及 Apple 芯片。本版未经过 Apple 公证。</description>
@@ -50,6 +80,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: sB3ctf9gESat73tYEyVK3DsyVzXBlFxszorHLZwWFlWNRjCNKUAoeWhZkRB3rt+xitXNaiSs0nlPpb3rCe3DAw==
-length: 4357
+edSignature: W7fJKwrUuaqZtwe+hbi7LygPizv+CzYKfv69kCby2fk1JgKoTWUoDZ/O23PzmAc+rzzB+vJY1PFOKaFeX1nDDg==
+length: 6358
 -->
