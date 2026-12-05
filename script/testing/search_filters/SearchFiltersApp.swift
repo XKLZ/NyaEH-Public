@@ -33,7 +33,7 @@ struct SearchFiltersApp: App {
                 for index in 1...14 {
                     let offset = index <= 7 ? 0 : (index <= 13 ? -1 : -2)
                     try Self.insert(index, date: Calendar.current.date(byAdding: .day, value: offset, to: today)!,
-                                    runtime: runtime, books: books, categoryFixture: windowProbe == "category-toolbar")
+                                    runtime: runtime, books: books, categoryFixture: ["category-toolbar", "root-transitions"].contains(windowProbe))
                     if index == 2 || index == 7 {
                         try pipeline.reconcile(books: books.fetchAll())
                         guard let batch = try pipeline.createBatchFromPendingItems() else { throw TestRuntime.failure("Missing fixture batch") }
@@ -57,9 +57,9 @@ struct SearchFiltersApp: App {
                 collectionRecommendationRepository: SQLiteCollectionRecommendationRepository(dbQueue: db),
                 importPipelineRepository: pipeline, coverVectorRepository: vectors, coverFeatureQueryGenerator: query,
                 tagTranslationUpdateService: nil, coverCache: nil)
-            if windowProbe == "management-toolbar", fresh, let book = try books.fetch(id: 1) {
+            if ["management-toolbar", "root-transitions"].contains(windowProbe), fresh, let book = try books.fetch(id: 1) {
                 _ = try service.setMarked(true, for: book)
-                try service.addBook(book, to: service.createCollection(name: "QA Series"))
+                if windowProbe == "management-toolbar" { try service.addBook(book, to: service.createCollection(name: "QA Series")) }
             }
             model = NyaEHAppModel(catalog: CatalogStore(service: service))
             UserDefaults.standard.set(["zh-Hans"], forKey: "AppleLanguages")
@@ -85,7 +85,8 @@ struct SearchFiltersApp: App {
 
     var body: some Scene {
         Window("Search filters QA", id: "verification") {
-            ContentView(appModel: model, preferences: preferences, developmentConfiguration: nil,
+            ContentView(appModel: model, preferences: preferences,
+                        developmentConfiguration: windowProbe == "root-transitions" ? .init(readerTestArchiveURL: runtime.sourceRoot.appending(path: "QA-1.cbz")) : nil,
                         environmentTitle: windowProbe == "search-filters" ? nil : runtime.name)
                 .tint(.pink)
                 .preferredColorScheme(probeScheme)
@@ -97,6 +98,9 @@ struct SearchFiltersApp: App {
                     await run()
                 }
         }.defaultSize(width: 1120, height: 780)
+        .commands {
+            if windowProbe == "root-transitions" { NyaEHCommands(preferences: preferences, updateManager: nil) }
+        }
     }
 
     @MainActor
@@ -121,7 +125,10 @@ struct SearchFiltersApp: App {
                 reducedMotion = reduced
             }
             if windowProbe != "search-filters" {
-                if windowProbe == "management-toolbar" {
+                if windowProbe == "root-transitions" {
+                    try await toolbarProbe.checkRootTransitions()
+                    report["checks"] = "100 sidebar pairs, five representative round trips, native task button continuity, interrupted search, detail navigation, menu focus, reduced motion and overflow"
+                } else if windowProbe == "management-toolbar" {
                     try await toolbarProbe.checkManagement()
                     report["checks"] = "management actions, candidate preferences, compact sheets, favorites, book detail and overflow"
                 } else {

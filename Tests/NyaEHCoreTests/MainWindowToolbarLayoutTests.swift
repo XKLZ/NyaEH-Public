@@ -50,6 +50,46 @@ struct MainWindowToolbarLayoutTests {
         }
     }
 
+    @Test("Every sidebar route can transition directly to every other route")
+    func sidebarTransitionMatrix() {
+        let pages: [LibraryDestination] = [.home, .search, .tagCategory(.work), .tagCategory(.creator), .tagCategory(.tags),
+                                            .favoriteManagement, .collectionManagement, .versionManagement, .importLibrary, .developmentTools]
+        func frames(_ layout: RootToolbarLayout) -> RootToolbarMorph.Frames {
+            var right: CGFloat = 1120
+            var result: RootToolbarMorph.Frames = [:]
+            for group in layout.groups.reversed() {
+                if group.id == .nativeSearch { right -= 90; continue }
+                let width = CGFloat(group.items.count * 34)
+                let x = group.id == .categoryPages ? 500 : right - width
+                result[group.id] = CGRect(x: x, y: 8, width: width, height: 36)
+                right -= width + 12
+            }
+            return result
+        }
+        for page in pages {
+            let layout = RootToolbarLayout(page)
+            #expect(layout.groups.flatMap(\.items).filter { $0 == "root-task-center" }.count == 1)
+            for next in pages {
+                let source = frames(layout), target = frames(RootToolbarLayout(next))
+                let morph = RootToolbarMorph(source: source, target: target)
+                #expect(morph.shapes(at: 0) == source)
+                #expect(morph.shapes(at: 1) == target)
+                for step in 1..<12 {
+                    let visible = morph.shapes(at: CGFloat(step) / 12)
+                    #expect(visible[.task] != nil)
+                    #expect(visible.values.allSatisfy { !$0.isEmpty && !$0.isInfinite && !$0.isNull })
+                    if let center = visible[.categoryPages] {
+                        #expect(abs(center.midX - (source[.categoryPages] ?? target[.categoryPages])!.midX) < 1)
+                    }
+                    let reversed = RootToolbarMorph(source: visible, target: source)
+                    #expect(reversed.shapes(at: 0) == visible)
+                }
+            }
+        }
+        #expect(RootToolbarLayout(.collectionManagement) == RootToolbarLayout(.versionManagement))
+        #expect(RootToolbarLayout(.tagCategory(.work)) == RootToolbarLayout(.tagCategory(.creator)))
+    }
+
     private func actionIDs(in toolbar: NSToolbar?) -> [String] {
         toolbar?.items.map(\.itemIdentifier.rawValue).filter { Page.allActionIDs.contains($0) } ?? []
     }
@@ -59,22 +99,22 @@ private enum Page {
     case home, search, coverSearch, categoryWide, categoryCompact, management, favorites, detail
 
     var isCategory: Bool { self == .categoryWide || self == .categoryCompact }
-    var ownsToolbar: Bool { isCategory || self == .management || self == .detail }
+    var ownsToolbar: Bool { self == .detail }
 
     var actionIDs: [String] { groups.flatMap { $0 } }
 
     var groups: [[String]] {
         switch self {
-        case .home: [["home-shuffle"], ["home-task-center"]]
+        case .home: [["home-shuffle"], ["root-task-center"]]
         case .detail: [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["book-task-center"]]
-        case .management: [["management-create", "management-update"], ["management-task-center"], ["management-candidates"]]
-        case .favorites: [["favorites-task-center"]]
+        case .management: [["management-create", "management-update"], ["root-task-center"], ["management-candidates"]]
+        case .favorites: [["root-task-center"]]
         case .search: [["search-mode-broad", "search-mode-exact"],
                        ["search-sort-menu", "search-sort-direction", "search-grouping"],
                        ["search-layout-card", "search-layout-row", "search-layout-expandedRow"],
-                       ["search-help", "search-task-center"]]
-        case .coverSearch: [["search-grouping"], ["search-layout-menu"], ["search-help", "search-task-center"]]
-        case .categoryWide, .categoryCompact: [["category-sort", "category-direction"], ["category-tasks"]]
+                       ["search-help", "root-task-center"]]
+        case .coverSearch: [["search-grouping"], ["search-layout-menu"], ["search-help", "root-task-center"]]
+        case .categoryWide, .categoryCompact: [["category-sort", "category-direction"], ["root-task-center"]]
         }
     }
 
@@ -90,7 +130,7 @@ private final class FixtureState {
 }
 
 /// Uses the production split/toolbar boundary and placement, with inert actions
-/// in place of database-backed pages. Category toolbars belong to the child.
+/// in place of database-backed pages. Book details contribute their own actions.
 private struct Fixture: View {
     let state: FixtureState
     let identity: Bool
@@ -102,11 +142,7 @@ private struct Fixture: View {
             Text("Content")
                 .navigationTitle("Content")
                 .toolbar {
-                    if state.page.isCategory {
-                        ToolbarItem(id: "category-pages", placement: .principal) {
-                            Button("Category") {}
-                        }
-                    } else if state.page == .detail {
+                    if state.page == .detail {
                         ToolbarItem(id: "detail-back", placement: .navigation) {
                             Button("Back") {}
                         }
@@ -114,16 +150,19 @@ private struct Fixture: View {
                     if state.page.ownsToolbar { FixtureActions(groups: state.page.groups) }
                 }
         } actions: {
-            if !state.page.ownsToolbar {
-                FixtureActions(groups: state.page.groups)
+            if identity {
+                if state.page.isCategory {
+                    ToolbarItem(id: "category-identity", placement: .navigation) { Text("Development") }
+                } else {
+                    ToolbarItem(id: "test-identity", placement: .principal) { Text("Development") }
+                }
             }
+            if state.page.isCategory {
+                ToolbarItem(id: "category-pages", placement: .principal) { Button("Category") {} }
+            }
+            if !state.page.ownsToolbar { FixtureActions(groups: state.page.groups) }
         }
         .toolbar(removing: .title)
-        .toolbar {
-            if identity {
-                ToolbarItem(id: "test-identity", placement: state.page.isCategory ? .navigation : .principal) { Text("Development") }
-            }
-        }
     }
 }
 
@@ -131,18 +170,14 @@ private struct FixtureActions: ToolbarContent {
     let groups: [[String]]
 
     var body: some ToolbarContent {
-        ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
-        ForEach(groups, id: \.self) { ids in
-            ForEach(ids, id: \.self) { id in
-                ToolbarItem(id: id, placement: MainWindowToolbarLayout.actionPlacement) {
-                    Button(id) {}
-                }
-            }
-            // Match production ownership: a disappearing group takes its
-            // following gap with it, including the text-search mode group.
-            if ids != groups.last {
-                ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-            }
+        let task = groups.firstIndex { $0.contains("root-task-center") || $0.contains("book-task-center") }!
+        MainWindowToolbarGroups(groups: groups, anchor: task, actions: buttons, anchoredActions: buttons)
+    }
+
+    @ToolbarContentBuilder
+    private func buttons(_ ids: [String]) -> some ToolbarContent {
+        ForEach(ids, id: \.self) { id in
+            ToolbarItem(id: id, placement: MainWindowToolbarLayout.actionPlacement) { Button(id) {} }
         }
     }
 }

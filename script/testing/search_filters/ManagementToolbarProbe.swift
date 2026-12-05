@@ -5,9 +5,9 @@ import SwiftUI
 @MainActor
 extension SearchToolbarProbe {
     func checkManagement() async throws {
-        let management = [["management-create", "management-update"], ["management-task-center"], ["management-candidates"]]
+        let management = [["management-create", "management-update"], ["root-task-center"], ["management-candidates"]]
         let detail = [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["book-task-center"]]
-        let favorites = [["favorites-task-center"]]
+        let favorites = [["root-task-center"]]
         let environmentName = try TestRuntime.current.get()?.name ?? ""
         let allActions = Set((management + detail + favorites).flatMap { $0 })
 
@@ -115,7 +115,7 @@ extension SearchToolbarProbe {
                         "Incorrect wide pane action name")
             if series {
                 for (target, neighbor) in [("management-create", "management-update"), ("management-update", "management-create"),
-                                           ("management-task-center", "management-candidates"), ("management-candidates", "management-task-center")] {
+                                           ("root-task-center", "management-candidates"), ("management-candidates", "root-task-center")] {
                     try await verifyHover(targetID: target, neighborID: neighbor, prefix: target + "-")
                 }
             }
@@ -135,11 +135,11 @@ extension SearchToolbarProbe {
         try await visit(4)
         try layout(favorites)
         try await taskCenter()
-        try await verifyHover(targetID: "favorites-task-center", neighborID: "environment-title", prefix: "favorite-tasks-")
+        try await verifyHover(targetID: "root-task-center", neighborID: "environment-title", prefix: "favorite-tasks-")
         try await photo("favorites")
         try await appearance(true)
         try await photo("favorites-dark")
-        try checkDarkTaskIcon(in: "favorites-dark", id: "favorites-task-center")
+        try checkDarkTaskIcon(in: "favorites-dark", id: "root-task-center")
         try await clickFirstRow(.advancedSearchRows)
         try require(catalog.favoriteManagementLayout == .row, "Favorites layout picker did not switch to rows")
         try await clickFirstRow(.advancedSearchCards)
@@ -167,7 +167,7 @@ extension SearchToolbarProbe {
         NSApp.windows.first { $0.isVisible && $0.canBecomeKey && !previous.contains($0) }?.performClose(nil)
         try await input.activateSearchTestWindow()
         try await press("detail.back")
-        try await waitFor("favorites restored") { window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "favorites-task-center" } == true }
+        try await waitFor("favorites restored") { window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "root-task-center" } == true }
         try layout(favorites)
 
         try await visit(5)

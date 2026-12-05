@@ -51,6 +51,7 @@ struct LibrarySidebarView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("sidebar-import")
             .background(importButtonBackground)
             .padding(.horizontal, 8)
             .padding(.vertical, 8)

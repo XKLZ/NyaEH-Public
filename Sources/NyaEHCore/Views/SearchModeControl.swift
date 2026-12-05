@@ -17,14 +17,19 @@ enum SearchModeKeyboardSelection {
 struct SearchModeControl: ToolbarContent {
     @Binding var selection: SearchMode
     let localizer: AppLocalizer
+    var isEnabled = true
 
     var body: some ToolbarContent {
         ToolbarItem(id: "search-mode-broad", placement: MainWindowToolbarLayout.actionPlacement) {
             SearchModeButton(mode: .broad, title: localizer.string(.advancedSearchBroad), selection: $selection)
+                .disabled(!isEnabled)
         }
+        .sharedBackgroundVisibility(.hidden)
         ToolbarItem(id: "search-mode-exact", placement: MainWindowToolbarLayout.actionPlacement) {
             SearchModeButton(mode: .exact, title: localizer.string(.advancedSearchExact), selection: $selection)
+                .disabled(!isEnabled)
         }
+        .sharedBackgroundVisibility(.hidden)
     }
 }
 
@@ -40,7 +45,7 @@ private struct SearchModeButton: View {
         } label: {
             Label(title, systemImage: mode == .broad ? "viewfinder" : "plus.viewfinder")
         }
-        .buttonStyle(SearchToolbarButtonStyle(isSelected: selection == mode, showsHover: true))
+        .buttonStyle(SearchToolbarButtonStyle(isSelected: selection == mode, showsHover: true, rootItem: "search-mode-" + mode.rawValue))
         .help(title)
         .accessibilityIdentifier("search-mode-" + mode.rawValue)
         .focused($isFocused)

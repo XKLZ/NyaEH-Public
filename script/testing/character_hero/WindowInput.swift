@@ -224,8 +224,9 @@ final class WindowFrames: NSObject, SCStreamOutput {
     }
 
     @MainActor
-    func start(_ window: NSWindow) async throws {
+    func start(_ window: NSWindow, framesPerSecond: Int32 = 30) async throws {
         let (filter, config) = try await Self.source(for: window)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: framesPerSecond)
         let stream = SCStream(filter: filter, configuration: config, delegate: nil)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()

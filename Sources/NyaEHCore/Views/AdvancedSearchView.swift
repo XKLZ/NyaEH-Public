@@ -1433,6 +1433,7 @@ private struct SearchFocusRequestModifier: ViewModifier {
             .task(id: focusRequest) {
                 guard isActive, focusRequest > 0 else { return }
                 await Task.yield()
+                guard !Task.isCancelled else { return }
                 isSearchFocused = true
             }
     }

@@ -4,31 +4,24 @@ import AppKit
 import SwiftUI
 
 struct TagCategoryView: View {
-    let environmentTitle: String?
+    @Bindable var toolbarSelection: CategoryToolbarSelection
     @Bindable var store: TagDiscoveryStore
-    let taskCenterStore: TaskCenterStore
     let category: TagCategory
     let isActive: Bool
     let isTagTranslationEnabled: Bool
     @Binding var pageSize: Int
-    @Binding var isTaskCenterPresented: Bool
+    @Binding var sortStrategy: TagSortStrategy
+    @Binding var sortDirection: SortDirection
     let localizer: AppLocalizer
     let onSelectTag: (TagDisplaySummary) -> Void
 
-    @State private var sortStrategy: TagSortStrategy = .count
-    @State private var sortDirection: SortDirection = .descending
-    @FocusState private var focusedSegment: String?
-    @State private var selectedTab: TagCategoryTab = .artist
-    @State private var displayMode: TagNamespaceDisplayMode = .grouped
-    @State private var selectedNamespaceGroup: TagNamespaceGroup?
     @State private var showsFollowedOnly = false
-    @State private var searchText = ""
     @State private var page = 1
     @State private var presentation = TagCategoryPresentation()
     @State private var footerOverlayHeight = TagCategoryFloatingMetrics.defaultFooterHeight
 
     var body: some View {
-        GeometryReader { proxy in
+        GeometryReader { _ in
             ZStack(alignment: .bottom) {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -49,41 +42,7 @@ struct TagCategoryView: View {
                 }
             }
             .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
-            .toolbar {
-                if isActive {
-                    if let environmentTitle {
-                        ToolbarItem(id: "category-environment", placement: .navigation) {
-                            Text(environmentTitle).font(.caption)
-                        }
-                        .sharedBackgroundVisibility(.hidden)
-                    }
-                    ToolbarItem(id: "category-pages", placement: .principal) {
-                        pageSwitcher(compact: TagCategoryToolbarLayout.isCompact(detailWidth: proxy.size.width))
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                    ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
-                    ToolbarItem(id: "category-sort", placement: MainWindowToolbarLayout.actionPlacement) {
-                        sortMenu
-                    }
-                    ToolbarItem(id: "category-direction", placement: MainWindowToolbarLayout.actionPlacement) {
-                        ToolbarSortDirectionButton(direction: $sortDirection, localizer: localizer)
-                            .accessibilityIdentifier("category-direction")
-                    }
-                    ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-                    ToolbarItem(id: "category-tasks", placement: MainWindowToolbarLayout.actionPlacement) {
-                        TaskCenterToolbarButton(store: taskCenterStore, isPresented: $isTaskCenterPresented, localizer: localizer)
-                            .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
-                    }
-                    ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-                    DefaultToolbarItem(kind: .search, placement: MainWindowToolbarLayout.actionPlacement)
-                }
-            }
         }
-        .modifier(ActiveTagCategorySearch(
-            isActive: isActive,
-            text: $searchText,
-            prompt: localizer.string(.tagCategorySearchPlaceholder)
-        ))
         .navigationTitle(localizer.string(category.titleKey))
         .focusedSceneValue(\.nyaehViewCommands, viewCommandContext)
         .onPreferenceChange(TagCategoryFooterHeightPreferenceKey.self) { height in
@@ -100,23 +59,23 @@ struct TagCategoryView: View {
             syncSelectedTab()
             resetPresentationPage()
         }
-        .onChange(of: selectedTab) { _, _ in
+        .onChange(of: toolbarSelection.selectedTab) { _, _ in
             resetPresentationPage()
         }
-        .onChange(of: displayMode) { _, _ in
+        .onChange(of: toolbarSelection.displayMode) { _, _ in
             resetPresentationPage()
         }
-        .onChange(of: selectedNamespaceGroup) { _, _ in
+        .onChange(of: toolbarSelection.selectedNamespaceGroup) { _, _ in
             resetPresentationPage()
         }
         .onChange(of: searchScope) { oldScope, newScope in
-            searchText = TagCategorySearchScope.query(
-                searchText,
+            toolbarSelection.searchText = TagCategorySearchScope.query(
+                toolbarSelection.searchText,
                 afterChangingFrom: oldScope,
                 to: newScope
             )
         }
-        .onChange(of: searchText) { _, _ in
+        .onChange(of: toolbarSelection.searchText) { _, _ in
             resetPresentationPage()
         }
         .onChange(of: showsFollowedOnly) { _, _ in
@@ -171,104 +130,6 @@ struct TagCategoryView: View {
             sortDirection: sortDirection,
             setSortDirection: { sortDirection = $0 }
         )
-    }
-
-    private func pageSwitcher(compact: Bool) -> some View {
-        HStack(spacing: 2) {
-            if category == .tags {
-                segments(TagNamespaceToolbarMenu.displayOrder, selection: $displayMode, compact: compact)
-                if let selectedNamespaceGroup, TagNamespaceToolbarMenu.shouldShow(displayMode: displayMode, hasGroups: !availableNamespaceGroups.isEmpty) {
-                    Divider().frame(height: 17)
-                    namespaceMenu(selected: selectedNamespaceGroup)
-                }
-            } else {
-                segments(category.tabs, selection: $selectedTab, compact: compact)
-            }
-        }
-        .padding(3)
-        .glassEffect(.regular, in: Capsule())
-        .fixedSize()
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("category-pages")
-    }
-
-    private func segments<Option: CategoryToolbarOption>(_ options: [Option], selection: Binding<Option>, compact: Bool) -> some View {
-        ForEach(options) { option in
-            let title = localizer.string(option.titleKey)
-            let selected = selection.wrappedValue == option
-            Button {
-                selection.wrappedValue = option
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: option.toolbarSystemImage)
-                    if !compact { Text(title).font(.body) }
-                }
-                .frame(minWidth: compact ? 26 : 81)
-            }
-            .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true))
-            .focusable()
-            .focused($focusedSegment, equals: option.rawValue)
-            .onKeyPress(keys: [.leftArrow, .rightArrow, .space, .return]) { key in
-                if key.key == .space || key.key == .return {
-                    selection.wrappedValue = option
-                    return .handled
-                }
-                guard let next = key.key == .leftArrow ? options.first : options.last else { return .ignored }
-                selection.wrappedValue = next
-                focusedSegment = next.rawValue
-                return .handled
-            }
-            .help(title)
-            .accessibilityLabel(title)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityIdentifier("category-page-" + option.rawValue)
-        }
-    }
-
-    private func namespaceMenu(selected: TagNamespaceGroup) -> some View {
-        let title = localizer.string(selected.titleKey)
-        return Menu {
-            Picker(localizer.string(.tagDisplayGrouped), selection: $selectedNamespaceGroup) {
-                ForEach(availableNamespaceGroups) { group in
-                    Label(localizer.string(group.titleKey), systemImage: group.toolbarSystemImage).tag(Optional(group))
-                }
-            }
-            .pickerStyle(.inline).labelsHidden().labelStyle(.titleAndIcon)
-        } label: {
-            ToolbarChoiceMenuLabel(title: title, systemImage: selected.toolbarSystemImage)
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
-        .tint(.primary)
-        .help(title)
-        .accessibilityLabel(localizer.string(.tagDisplayGrouped))
-        .accessibilityValue(title)
-        .accessibilityIdentifier("category-namespace")
-    }
-
-    private var sortMenu: some View {
-        let title = localizer.string(.tagSortStrategy)
-        let value = localizer.string(sortStrategy.titleKey)
-        return Menu {
-            Picker(title, selection: $sortStrategy) {
-                ForEach(TagSortStrategy.allCases) { strategy in
-                    Label(localizer.string(strategy.titleKey), systemImage: strategy.toolbarSystemImage).tag(strategy)
-                }
-            }
-            .pickerStyle(.inline).labelsHidden().labelStyle(.titleAndIcon)
-        } label: {
-            ToolbarChoiceMenuLabel(title: title, systemImage: sortStrategy.toolbarSystemImage,
-                                   abbreviation: sortStrategy == .alphabetical ? "Ab" : nil)
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
-        .tint(.primary)
-        .help(value)
-        .accessibilityLabel(title)
-        .accessibilityValue(value)
-        .accessibilityIdentifier("category-sort")
     }
 
     private var followedToggle: some View {
@@ -351,7 +212,7 @@ struct TagCategoryView: View {
     private var tagContent: some View {
         TagSummaryGrid(
             sections: presentation.sections,
-            cardLayout: TagSummaryCardLayout.resolve(category: category, selectedTab: selectedTab),
+            cardLayout: TagSummaryCardLayout.resolve(category: category, selectedTab: toolbarSelection.selectedTab),
             localizer: localizer,
             assetURL: store.catalog.tagVisualAssetURL(relativePath:),
             onSelectTag: onSelectTag,
@@ -375,15 +236,16 @@ struct TagCategoryView: View {
 
     private func syncSelectedTab() {
         guard let defaultTab = category.defaultTab,
-              !category.tabs.contains(selectedTab) else {
+              !category.tabs.contains(toolbarSelection.selectedTab) else {
             return
         }
-        selectedTab = defaultTab
+        toolbarSelection.selectedTab = defaultTab
     }
 
     private func rebuildPresentation() {
         if usesNamespaceGroupSubpages {
             let groups = groupedTagSummaries()
+            toolbarSelection.namespaceGroups = groups.map(\.group)
             guard let group = syncSelectedNamespaceGroup(in: groups) else {
                 updatePage(forItemCount: 0)
                 presentation = TagCategoryPresentation()
@@ -391,7 +253,7 @@ struct TagCategoryView: View {
             }
             let tags = TagSummarySearch.filtered(
                 groups.first { $0.group == group }?.tags ?? [],
-                query: searchText
+                query: toolbarSelection.searchText
             )
             updatePage(forItemCount: tags.count)
             presentation = TagCategoryPresentation(tags: tags, page: page, pageSize: pageSize)
@@ -415,27 +277,20 @@ struct TagCategoryView: View {
     }
 
     private var usesNamespaceGroupSubpages: Bool {
-        category == .tags && displayMode == .grouped
+        category == .tags && toolbarSelection.displayMode == .grouped
     }
 
     private var isSearchActive: Bool {
-        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !toolbarSelection.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var searchScope: TagCategorySearchScope {
         TagCategorySearchScope.resolve(
             category: category,
             tab: activeTab,
-            displayMode: displayMode,
-            group: selectedNamespaceGroup
+            displayMode: toolbarSelection.displayMode,
+            group: toolbarSelection.selectedNamespaceGroup
         )
-    }
-
-    private var availableNamespaceGroups: [TagNamespaceGroup] {
-        TagNamespaceGroup.allCases.filter { group in
-            let tags = store.catalog.tagSummaries(for: group, isTagTranslationEnabled: isTagTranslationEnabled)
-            return showsFollowedOnly ? tags.contains(where: \.isFollowed) : !tags.isEmpty
-        }
     }
 
     private func groupedTagSummaries() -> [(group: TagNamespaceGroup, tags: [TagDisplaySummary])] {
@@ -458,13 +313,13 @@ struct TagCategoryView: View {
         in groups: [(group: TagNamespaceGroup, tags: [TagDisplaySummary])]
     ) -> TagNamespaceGroup? {
         let availableGroups = groups.map(\.group)
-        if let selectedNamespaceGroup,
+        if let selectedNamespaceGroup = toolbarSelection.selectedNamespaceGroup,
            availableGroups.contains(selectedNamespaceGroup) {
             return selectedNamespaceGroup
         }
 
         let firstGroup = availableGroups.first
-        selectedNamespaceGroup = firstGroup
+        toolbarSelection.selectedNamespaceGroup = firstGroup
         return firstGroup
     }
 
@@ -490,8 +345,8 @@ struct TagCategoryView: View {
         guard !category.tabs.isEmpty else {
             return nil
         }
-        if category.tabs.contains(selectedTab) {
-            return selectedTab
+        if category.tabs.contains(toolbarSelection.selectedTab) {
+            return toolbarSelection.selectedTab
         }
         return category.defaultTab
     }
@@ -499,10 +354,105 @@ struct TagCategoryView: View {
     private func sorted(_ tags: [TagDisplaySummary], applyingSearch: Bool = true) -> [TagDisplaySummary] {
         let followedTags = showsFollowedOnly ? tags.filter(\.isFollowed) : tags
         return TagSummarySorter.sorted(
-            applyingSearch ? TagSummarySearch.filtered(followedTags, query: searchText) : followedTags,
+            applyingSearch ? TagSummarySearch.filtered(followedTags, query: toolbarSelection.searchText) : followedTags,
             strategy: sortStrategy,
             direction: sortDirection
         )
+    }
+}
+
+@MainActor @Observable
+final class CategoryToolbarSelection {
+    var selectedTab: TagCategoryTab
+    var displayMode: TagNamespaceDisplayMode = .grouped
+    var selectedNamespaceGroup: TagNamespaceGroup?
+    var namespaceGroups: [TagNamespaceGroup] = []
+    var searchText = ""
+
+    init(category: TagCategory? = nil) {
+        selectedTab = category?.defaultTab ?? .artist
+    }
+}
+
+struct CategoryPageSwitcher: View {
+    let category: TagCategory
+    @Bindable var selection: CategoryToolbarSelection
+    let compact: Bool
+    let localizer: AppLocalizer
+    @FocusState private var focusedSegment: String?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if category == .tags {
+                segments(TagNamespaceToolbarMenu.displayOrder, selection: $selection.displayMode, compact: compact)
+                if let selectedNamespaceGroup = selection.selectedNamespaceGroup, TagNamespaceToolbarMenu.shouldShow(displayMode: selection.displayMode, hasGroups: !selection.namespaceGroups.isEmpty) {
+                    Divider().frame(height: 17)
+                    namespaceMenu(selected: selectedNamespaceGroup)
+                }
+            } else {
+                segments(category.tabs, selection: $selection.selectedTab, compact: compact)
+            }
+        }
+        .padding(3)
+        .modifier(RootToolbarLabelMask(item: "category-pages"))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("category-pages")
+    }
+
+    private func segments<Option: CategoryToolbarOption>(_ options: [Option], selection: Binding<Option>, compact: Bool) -> some View {
+        ForEach(options) { option in
+            let title = localizer.string(option.titleKey)
+            let selected = selection.wrappedValue == option
+            Button {
+                selection.wrappedValue = option
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: option.toolbarSystemImage)
+                    if !compact { Text(title).font(.body) }
+                }
+                .frame(minWidth: compact ? 26 : 81)
+            }
+            .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true))
+            .focusable()
+            .focused($focusedSegment, equals: option.rawValue)
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .space, .return]) { key in
+                if key.key == .space || key.key == .return {
+                    selection.wrappedValue = option
+                    return .handled
+                }
+                guard let next = key.key == .leftArrow ? options.first : options.last else { return .ignored }
+                selection.wrappedValue = next
+                focusedSegment = next.rawValue
+                return .handled
+            }
+            .help(title)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("category-page-" + option.rawValue)
+        }
+    }
+
+    private func namespaceMenu(selected: TagNamespaceGroup) -> some View {
+        let title = localizer.string(selected.titleKey)
+        return Menu {
+            Picker(localizer.string(.tagDisplayGrouped), selection: $selection.selectedNamespaceGroup) {
+                ForEach(selection.namespaceGroups) { group in
+                    Label(localizer.string(group.titleKey), systemImage: group.toolbarSystemImage).tag(Optional(group))
+                }
+            }
+            .pickerStyle(.inline).labelsHidden().labelStyle(.titleAndIcon)
+        } label: {
+            ToolbarChoiceMenuLabel(title: title, systemImage: selected.toolbarSystemImage)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .tint(.primary)
+        .help(title)
+        .accessibilityLabel(localizer.string(.tagDisplayGrouped))
+        .accessibilityValue(title)
+        .accessibilityIdentifier("category-namespace")
     }
 }
 
@@ -516,21 +466,6 @@ enum TagNamespaceToolbarMenu {
 
     static func shouldShow(displayMode: TagNamespaceDisplayMode, hasGroups: Bool) -> Bool {
         displayMode == .grouped && hasGroups
-    }
-}
-
-private struct ActiveTagCategorySearch: ViewModifier {
-    let isActive: Bool
-    @Binding var text: String
-    let prompt: String
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isActive {
-            content.searchable(text: $text, placement: .toolbar, prompt: prompt)
-        } else {
-            content
-        }
     }
 }
 
@@ -986,4 +921,33 @@ private extension View {
         }
     }
 
+}
+
+struct CategoryToolbarSortMenu: View {
+    @Binding var sortStrategy: TagSortStrategy
+    let localizer: AppLocalizer
+
+    var body: some View {
+        let title = localizer.string(.tagSortStrategy)
+        let value = localizer.string(sortStrategy.titleKey)
+        return Menu {
+            Picker(title, selection: $sortStrategy) {
+                ForEach(TagSortStrategy.allCases) { strategy in
+                    Label(localizer.string(strategy.titleKey), systemImage: strategy.toolbarSystemImage).tag(strategy)
+                }
+            }
+            .pickerStyle(.inline).labelsHidden().labelStyle(.titleAndIcon)
+        } label: {
+            ToolbarChoiceMenuLabel(title: title, systemImage: sortStrategy.toolbarSystemImage,
+                                   abbreviation: sortStrategy == .alphabetical ? "Ab" : nil)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "category-sort"))
+        .tint(.primary)
+        .help(value)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityIdentifier("category-sort")
+    }
 }

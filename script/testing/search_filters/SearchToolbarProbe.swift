@@ -72,12 +72,15 @@ struct SearchToolbarProbe {
         return nil
     }
 
-    func select(_ title: String, from button: NSObject) async throws {
+    func select(_ title: String, from button: NSObject, inspect: @escaping (NSMenuItem) -> Void = { _ in }) async throws {
         try await input.activateSearchTestWindow()
         func item(in menu: NSMenu) -> (NSMenu, Int)? {
             for (index, row) in menu.items.enumerated() {
                 if row.title == title, row.submenu == nil { return (menu, index) }
-                if let sub = row.submenu, let result = item(in: sub) { return result }
+                if let sub = row.submenu {
+                    sub.update()
+                    if let result = item(in: sub) { return result }
+                }
             }
             return nil
         }
@@ -91,6 +94,7 @@ struct SearchToolbarProbe {
                     MainActor.assumeIsolated {
                         titles = menu.items.map { $0.title + " " + ($0.submenu?.items.map(\.title).joined(separator: "/") ?? "") }
                         if let (owner, index) = item(in: menu) {
+                            inspect(owner.items[index])
                             owner.performActionForItem(at: index)
                             chosen = true
                         }
@@ -104,6 +108,15 @@ struct SearchToolbarProbe {
         input.click(at: window.convertPoint(fromScreen: .init(x: frame.midX, y: frame.midY)))
         try await Task.sleep(for: .milliseconds(240))
         try require(chosen, "Menu did not offer " + title + " from " + input.strings(button).description + ": " + titles.description)
+    }
+
+    private func presentedPanel(_ id: String) async throws -> WindowInput? {
+        for _ in 0..<20 {
+            let windows = NSApp.windows.filter(\.isVisible).map(WindowInput.init(window:))
+            if let panel = windows.first(where: { $0.find(id) != nil }) { return panel }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        return nil
     }
 
     func verifyHover(targetID: String, neighborID: String, prefix: String = "") async throws {
@@ -256,9 +269,12 @@ struct SearchToolbarProbe {
         try await photo("category-overflow")
         try await select(localizer.string(.tagSortRecentlyAdded), from: overflow)
         try await select(localizer.string(ascending ? .sortSwitchToDescending : .sortSwitchToAscending), from: overflow)
-        try await select(localizer.string(.taskCenter), from: overflow)
-        guard let panel = NSApp.windows.filter(\.isVisible).map(WindowInput.init(window:)).first(where: { $0.find("task-center-panel") != nil })
-        else { throw TestRuntime.failure("Category overflow did not present task center") }
+        var chosenTask = ""
+        try await select(localizer.string(.taskCenter), from: overflow) { item in
+            chosenTask = "id=\(item.identifier?.rawValue ?? "-") action=\(String(describing: item.action)) target=\(String(describing: item.target)) enabled=\(item.isEnabled)"
+        }
+        guard let panel = try await presentedPanel("task-center-panel")
+        else { throw TestRuntime.failure("Category overflow did not present task center (\(chosenTask))") }
         panel.key(53, characters: "\u{1b}")
         try await resize(1240)
         window.appearance = NSAppearance(named: .aqua)
@@ -286,15 +302,15 @@ struct SearchToolbarProbe {
             try await resize(width)
             let ids = window.toolbar?.visibleItems?.map(\.itemIdentifier) ?? []
             guard let shuffle = ids.firstIndex(where: { $0.rawValue == "home-shuffle" }),
-                  let tasks = ids.firstIndex(where: { $0.rawValue == "home-task-center" }) else {
+                  let tasks = ids.firstIndex(where: { $0.rawValue == "root-task-center" }) else {
                 throw TestRuntime.failure("Missing Home toolbar items")
             }
             try require(shuffle + 2 == tasks && ids[shuffle + 1] == .space && !ids.contains(.init("global-actions")),
                         "Home toolbar must show Shuffle and Task Center in separate capsules")
             try await photo(width == 1120 ? "home-wide" : "home-narrow")
         }
-        try await verifyHover(targetID: "home-shuffle", neighborID: "home-task-center", prefix: "home-shuffle-")
-        try await verifyHover(targetID: "home-task-center", neighborID: "home-shuffle", prefix: "home-tasks-")
+        try await verifyHover(targetID: "home-shuffle", neighborID: "root-task-center", prefix: "home-shuffle-")
+        try await verifyHover(targetID: "root-task-center", neighborID: "home-shuffle", prefix: "home-tasks-")
         func featuredCover() throws -> NSObject {
             guard let cover = input.elements(window).first(where: { node in
                 input.isButton(node) && input.frame(node).height > 100 && input.strings(node).contains { $0.hasPrefix("QA ") }
@@ -380,9 +396,11 @@ struct SearchToolbarProbe {
         try require(catalog.advancedSearchResultLayout == .card, "Overflow layout choice did not apply")
         for (action, panel) in [(L10nKey.advancedSearchSyntaxHelp, "search-syntax-panel"),
                                 (.taskCenter, "task-center-panel")] {
-            try await select(localizer.string(action), from: overflow)
-            let panels = NSApp.windows.filter(\.isVisible).map(WindowInput.init(window:))
-            try require(panels.contains { $0.find(panel) != nil }, "Overflow did not present " + panel)
+            var chosen = ""
+            try await select(localizer.string(action), from: overflow) { item in
+                chosen = "id=\(item.identifier?.rawValue ?? "-") action=\(String(describing: item.action)) target=\(String(describing: item.target)) enabled=\(item.isEnabled)"
+            }
+            try require(try await presentedPanel(panel) != nil, "Overflow did not present " + panel + ": " + chosen)
             input.click(at: .init(x: 96, y: window.frame.height - 24))
             try await Task.sleep(for: .milliseconds(180))
         }

@@ -3,6 +3,73 @@
 import AppKit
 import SwiftUI
 
+/// The native toolbar can retain these responders across both management pages.
+/// Resolve the current destination and window preferences inside each live button.
+struct ManagementToolbarButton: View {
+    enum Action: String {
+        case create = "management-create"
+        case update = "management-update"
+        case candidates = "management-candidates"
+    }
+
+    let action: Action
+    @Binding var destination: LibraryDestination
+    let store: CatalogStore
+    let preferences: AppPreferences
+    @Binding var compact: Bool
+    @Binding var compactCandidates: Bool
+    let localizer: AppLocalizer
+
+    private var series: Bool { destination == .collectionManagement }
+    private var paneVisible: Bool {
+        compact ? compactCandidates : (series ? preferences.isCollectionCandidateAreaVisible : preferences.isVersionCandidateAreaVisible)
+    }
+    private var title: String {
+        let key: L10nKey = switch action {
+        case .create: series ? .newCollection : .newVersionGroup
+        case .update: series ? .updateCollectionRecommendations : .updateVersionRecommendations
+        case .candidates: paneVisible ? .hideCandidateArea : .showCandidateArea
+        }
+        return localizer.string(key)
+    }
+    private var symbol: String {
+        switch action {
+        case .create: "plus.app"
+        case .update: "sparkles"
+        case .candidates: paneVisible ? "sidebar.right" : "sidebar.trailing"
+        }
+    }
+
+    var body: some View {
+        Button(action: perform) { Label(title, systemImage: symbol) }
+            .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: action.rawValue))
+            .disabled(action == .update && (series ? store.isRefreshingCollectionRecommendations : store.isRefreshingVersionRecommendations))
+            .help(title)
+            .accessibilityIdentifier(action.rawValue)
+    }
+
+    private func perform() {
+        guard destination == .collectionManagement || destination == .versionManagement else { return }
+        switch action {
+        case .create:
+            if series { store.createCollection(localizer: localizer) }
+            else { store.createVersionGroup(with: nil) }
+        case .update:
+            if series {
+                store.updateCollectionRecommendationsIncrementally(useSemanticSimilarity: preferences.isSemanticSeriesRecommendationEnabled,
+                                                                  localizer: localizer)
+            } else {
+                store.updateVersionRecommendationsIncrementally(useCoverSimilarity: preferences.isCoverSimilarityVersionRecommendationEnabled,
+                                                                maximumCoverDistance: preferences.coverSimilarityMaximumDistance, localizer: localizer)
+            }
+        case .candidates:
+            if compact { compactCandidates.toggle() }
+            else if series { preferences.isCollectionCandidateAreaVisible.toggle() }
+            else { preferences.isVersionCandidateAreaVisible.toggle() }
+        }
+    }
+}
+
 struct CollectionManagementView: View {
     @Binding var requestedGroupID: String?
     @Bindable var store: OrganizationStore
@@ -11,15 +78,13 @@ struct CollectionManagementView: View {
     let isSemanticSeriesRecommendationEnabled: Bool
     @Binding var candidatePageSize: Int
     @Binding var isCandidateAreaVisible: Bool
-    let showsManagementToolbar: Bool
-    let taskCenterButton: TaskCenterToolbarButton
+    @Binding var isCompactCandidatePresented: Bool
     let localizer: AppLocalizer
     let onSelect: (LibraryBook) -> Void
 
     @State private var listTab: ManagementListTab = .groups
     @State private var candidateTab: ManagementCandidateTab = .candidates
     @State private var isCompactLayout = false
-    @State private var isCompactCandidatePresented = false
     @State private var candidateSearch = ""
     @State private var collectionListSearch = ""
     @State private var candidatePage = 1
@@ -135,32 +200,8 @@ struct CollectionManagementView: View {
             get: { isCompactCandidatePresented ? nil : seriesConflictConfirmation },
             set: { seriesConflictConfirmation = $0 }
         ), localizer: localizer)
-        .modifier(ManagementPageToolbar(
-            taskCenterButton: taskCenterButton,
-            navigationTitle: localizer.string(.collectionManagement),
-            updateTitle: localizer.string(.updateCollectionRecommendations),
-            newTitle: localizer.string(.newCollection),
-            candidateAreaTitle: localizer.string(isCandidateAreaHidden ? .showCandidateArea : .hideCandidateArea),
-            isCandidateAreaHidden: isCandidateAreaHidden,
-            isRefreshing: store.catalog.isRefreshingCollectionRecommendations,
-            showsActions: showsManagementToolbar,
-            onUpdate: {
-                store.catalog.updateCollectionRecommendationsIncrementally(
-                    useSemanticSimilarity: isSemanticSeriesRecommendationEnabled,
-                    localizer: localizer
-                )
-            },
-            onCreate: {
-                store.catalog.createCollection(localizer: localizer)
-            },
-            onToggleCandidateArea: {
-                if isCompactLayout {
-                    isCompactCandidatePresented.toggle()
-                } else {
-                    isCandidateAreaVisible.toggle()
-                }
-            }
-        ))
+        .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
+        .navigationTitle(localizer.string(.collectionManagement))
         .onAppear {
             if store.catalog.selectedCollectionID == nil {
                 store.catalog.selectedCollectionID = filteredCollections.first?.id ?? store.catalog.collections.first?.id
@@ -809,12 +850,9 @@ struct VersionManagementView: View {
     @Bindable var store: OrganizationStore
     let titleDisplayMode: BookTitleDisplayMode
     let isTagTranslationEnabled: Bool
-    let isCoverSimilarityVersionRecommendationEnabled: Bool
-    let coverSimilarityMaximumDistance: Double
     @Binding var candidatePageSize: Int
     @Binding var isCandidateAreaVisible: Bool
-    let showsManagementToolbar: Bool
-    let taskCenterButton: TaskCenterToolbarButton
+    @Binding var isCompactCandidatePresented: Bool
     let localizer: AppLocalizer
     let onSelect: (LibraryBook) -> Void
     let onOpenReader: (LibraryBook) -> Void
@@ -822,7 +860,6 @@ struct VersionManagementView: View {
     @State private var listTab: ManagementListTab = .groups
     @State private var candidateTab: ManagementCandidateTab = .candidates
     @State private var isCompactLayout = false
-    @State private var isCompactCandidatePresented = false
     @State private var candidateSearch = ""
     @State private var versionGroupListSearch = ""
     @State private var candidatePage = 1
@@ -913,33 +950,8 @@ struct VersionManagementView: View {
                     ))
                 }
             }
-            .modifier(ManagementPageToolbar(
-                taskCenterButton: taskCenterButton,
-                navigationTitle: localizer.string(.versionManagement),
-                updateTitle: localizer.string(.updateVersionRecommendations),
-                newTitle: localizer.string(.newVersionGroup),
-                candidateAreaTitle: localizer.string(isCandidateAreaHidden ? .showCandidateArea : .hideCandidateArea),
-                isCandidateAreaHidden: isCandidateAreaHidden,
-                isRefreshing: store.catalog.isRefreshingVersionRecommendations,
-                showsActions: showsManagementToolbar,
-                onUpdate: {
-                    store.catalog.updateVersionRecommendationsIncrementally(
-                        useCoverSimilarity: isCoverSimilarityVersionRecommendationEnabled,
-                        maximumCoverDistance: coverSimilarityMaximumDistance,
-                        localizer: localizer
-                    )
-                },
-                onCreate: {
-                    store.catalog.createVersionGroup(with: nil)
-                },
-                onToggleCandidateArea: {
-                    if isCompactLayout {
-                        isCompactCandidatePresented.toggle()
-                    } else {
-                        isCandidateAreaVisible.toggle()
-                    }
-                }
-            ))
+            .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
+            .navigationTitle(localizer.string(.versionManagement))
             .modifier(
                 VersionManagementChrome(
                     isCandidateAreaHidden: isCandidateAreaHidden,
@@ -1467,40 +1479,6 @@ private struct VersionManagementChrome: ViewModifier {
             .onChange(of: titleDisplayMode) { _, _ in onTitleDisplayModeChange() }
             .onChange(of: isTagTranslationEnabled) { _, _ in onTagTranslationChange() }
             .onDisappear(perform: onDisappear)
-    }
-}
-
-private struct ManagementPageToolbar: ViewModifier {
-    let taskCenterButton: TaskCenterToolbarButton
-    let navigationTitle: String
-    let updateTitle: String
-    let newTitle: String
-    let candidateAreaTitle: String
-    let isCandidateAreaHidden: Bool
-    let isRefreshing: Bool
-    let showsActions: Bool
-    let onUpdate: () -> Void
-    let onCreate: () -> Void
-    let onToggleCandidateArea: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
-            .navigationTitle(navigationTitle)
-            .toolbar {
-                if showsActions {
-                    ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
-                    MainWindowActionItem(id: "management-create", title: newTitle, systemImage: "plus.app", action: onCreate)
-                    MainWindowActionItem(id: "management-update", title: updateTitle, systemImage: "sparkles",
-                                         isEnabled: !isRefreshing, action: onUpdate)
-                    ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-                    taskCenterButton.toolbarItem(id: "management-task-center")
-                    ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-                    MainWindowActionItem(id: "management-candidates", title: candidateAreaTitle,
-                                         systemImage: isCandidateAreaHidden ? "sidebar.trailing" : "sidebar.right",
-                                         action: onToggleCandidateArea)
-                }
-            }
     }
 }
 

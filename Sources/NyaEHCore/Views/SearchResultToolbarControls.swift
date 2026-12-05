@@ -4,37 +4,46 @@ import SwiftUI
 struct SearchResultSortToolbarMenu: View {
     let store: SearchStore
     let localizer: AppLocalizer
+    var isEnabled = true
+
+    var selection: Binding<SearchResultSortKey> {
+        Binding(get: { store.catalog.advancedSearchSortKey }, set: { store.catalog.advancedSearchSortKey = $0 })
+    }
+
+    var picker: some View {
+        Picker(localizer.string(.viewSortStrategy), selection: selection) {
+            ForEach(SearchResultSortKey.allCases) { key in
+                Label(localizer.string(key.titleKey), systemImage: key.systemImage)
+                    .tag(key)
+            }
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
+        .labelStyle(.titleAndIcon)
+        .buttonStyle(.automatic)
+        .disabled(!isEnabled)
+    }
 
     var body: some View {
         Menu {
-            Picker(localizer.string(.viewSortStrategy), selection: Binding(
-                get: { store.catalog.advancedSearchSortKey },
-                set: { store.catalog.advancedSearchSortKey = $0 }
-            )) {
-                ForEach(SearchResultSortKey.allCases) { key in
-                    Label(localizer.string(key.titleKey), systemImage: key.systemImage)
-                        .tag(key)
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            .labelStyle(.titleAndIcon)
-            .buttonStyle(.automatic)
+            picker
         } label: {
             ToolbarChoiceMenuLabel(title: localizer.string(.viewSortStrategy), systemImage: store.catalog.advancedSearchSortKey.systemImage)
         }
         .menuStyle(.button)
-        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "search-sort-menu"))
         .menuIndicator(.hidden)
         .tint(.primary)
         .help(localizer.string(store.catalog.advancedSearchSortKey.titleKey))
         .accessibilityLabel(localizer.string(.viewSortStrategy))
         .accessibilityValue(localizer.string(store.catalog.advancedSearchSortKey.titleKey))
         .accessibilityIdentifier("search-sort-menu")
+        .disabled(!isEnabled)
     }
 }
 
 struct ToolbarSortDirectionButton: View {
+    var rootItem = "search-sort-direction"
     @Binding var direction: SortDirection
     let localizer: AppLocalizer
 
@@ -58,7 +67,7 @@ struct ToolbarSortDirectionButton: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: ascending)
             }
         }
-        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: rootItem))
         .help(next)
         .accessibilityLabel(localizer.string(.sortDirection))
         .accessibilityValue(localizer.string(direction.titleKey))
@@ -83,7 +92,7 @@ struct SearchGroupingToolbarButton: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isIndividual)
             }
         }
-        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "search-grouping"))
         .help(next)
         .accessibilityLabel(localizer.string(.searchGroupingMode))
         .accessibilityValue(localizer.string(isIndividual ? .searchIndividualResults : .searchGroupedResults))
@@ -109,6 +118,7 @@ enum SearchToolbarSpace: Equatable {
 struct SearchResultLayoutControl: ToolbarContent {
     let store: SearchStore
     let localizer: AppLocalizer
+    var isEnabled = true
     let expanded: Bool
 
     var body: some ToolbarContent {
@@ -116,12 +126,15 @@ struct SearchResultLayoutControl: ToolbarContent {
             ForEach(SearchResultLayout.allCases) { layout in
                 ToolbarItem(id: "search-layout-" + layout.rawValue, placement: MainWindowToolbarLayout.actionPlacement) {
                     SearchLayoutButton(store: store, layout: layout, localizer: localizer)
+                        .disabled(!isEnabled)
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
         } else {
             ToolbarItem(id: "search-layout-menu", placement: MainWindowToolbarLayout.actionPlacement) {
-                SearchLayoutMenu(store: store, localizer: localizer)
+                SearchLayoutMenu(store: store, localizer: localizer, isEnabled: isEnabled)
             }
+            .sharedBackgroundVisibility(.hidden)
         }
     }
 }
@@ -138,7 +151,7 @@ private struct SearchLayoutButton: View {
         } label: {
             Label(localizer.string(layout.titleKey), systemImage: layout.searchToolbarSymbol)
         }
-        .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true))
+        .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true, rootItem: "search-layout-" + layout.rawValue))
         .help(localizer.string(layout.titleKey))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("search-layout-" + layout.rawValue)
@@ -148,35 +161,119 @@ private struct SearchLayoutButton: View {
 private struct SearchLayoutMenu: View {
     let store: SearchStore
     let localizer: AppLocalizer
+    let isEnabled: Bool
+
+    var selection: Binding<SearchResultLayout> {
+        Binding(get: { store.catalog.advancedSearchResultLayout }, set: { store.catalog.advancedSearchResultLayout = $0 })
+    }
+
+    var picker: some View {
+        Picker(localizer.string(.advancedSearchLayout), selection: selection) {
+            ForEach(SearchResultLayout.allCases) { layout in
+                Label(localizer.string(layout.titleKey), systemImage: layout.searchToolbarSymbol)
+                    .tag(layout)
+            }
+        }
+        .pickerStyle(.inline)
+        .labelsHidden()
+        .labelStyle(.titleAndIcon)
+        .buttonStyle(.automatic)
+        .disabled(!isEnabled)
+    }
 
     var body: some View {
         let selected = store.catalog.advancedSearchResultLayout
         Menu {
-            Picker(localizer.string(.advancedSearchLayout), selection: Binding(
-                get: { store.catalog.advancedSearchResultLayout },
-                set: { store.catalog.advancedSearchResultLayout = $0 }
-            )) {
-                ForEach(SearchResultLayout.allCases) { layout in
-                    Label(localizer.string(layout.titleKey), systemImage: layout.searchToolbarSymbol)
-                        .tag(layout)
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            .labelStyle(.titleAndIcon)
-            .buttonStyle(.automatic)
+            picker
         } label: {
             ToolbarChoiceMenuLabel(title: localizer.string(.advancedSearchLayout), systemImage: selected.searchToolbarSymbol)
         }
         .menuStyle(.button)
-        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "search-layout-menu"))
         .menuIndicator(.hidden)
         .tint(.primary)
         .help(localizer.string(selected.titleKey))
         .accessibilityLabel(localizer.string(.advancedSearchLayout))
         .accessibilityValue(localizer.string(selected.titleKey))
         .accessibilityIdentifier("search-layout-menu")
+        .disabled(!isEnabled)
     }
+}
+
+/// A menu created while its toolbar item is already clipped does not receive
+/// SwiftUI's normal submenu. Give that item the same choices and selection.
+@MainActor
+struct SearchToolbarOverflowMenus {
+    let store: SearchStore
+    let localizer: AppLocalizer
+    let glass: RootToolbarGlass
+
+    func install(on item: NSToolbarItem) {
+        switch item.itemIdentifier.rawValue {
+        case "search-layout-menu":
+            repair(item, title: .advancedSearchLayout, choices: SearchResultLayout.allCases,
+                   selection: SearchLayoutMenu(store: store, localizer: localizer, isEnabled: true).selection,
+                   label: \.titleKey, symbol: \.searchToolbarSymbol)
+        case "search-sort-menu":
+            repair(item, title: .viewSortStrategy, choices: SearchResultSortKey.allCases,
+                   selection: SearchResultSortToolbarMenu(store: store, localizer: localizer, isEnabled: true).selection,
+                   label: \.titleKey, symbol: \.systemImage)
+        default: break
+        }
+    }
+
+    private func repair<Choice: Equatable>(_ item: NSToolbarItem, title: L10nKey, choices: [Choice],
+                                           selection: Binding<Choice>, label: KeyPath<Choice, L10nKey>,
+                                           symbol: KeyPath<Choice, String>) {
+        let identifier = NSUserInterfaceItemIdentifier("search-overflow-" + item.itemIdentifier.rawValue)
+        if item.menuFormRepresentation?.identifier == identifier { return }
+        if let submenu = item.menuFormRepresentation?.submenu, !submenu.items.isEmpty { return }
+        let title = localizer.string(title)
+        let menu = NSMenu(title: title)
+        for choice in choices {
+            let action = OptionAction(glass: glass, itemID: item.itemIdentifier.rawValue, selected: { selection.wrappedValue == choice },
+                                      choose: { selection.wrappedValue = choice })
+            let row = NSMenuItem(title: localizer.string(choice[keyPath: label]),
+                                 action: #selector(OptionAction.performChoice(_:)), keyEquivalent: "")
+            row.image = NSImage(systemSymbolName: choice[keyPath: symbol], accessibilityDescription: nil)
+            row.state = action.selected() ? .on : .off
+            row.target = action
+            // AppKit copies items into the overflow menu. Both copies retain the
+            // same action, which reads the current selection and window route.
+            row.representedObject = action
+            menu.addItem(row)
+        }
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        parent.identifier = identifier
+        parent.submenu = menu
+        item.menuFormRepresentation = parent
+    }
+
+    @MainActor
+    private final class OptionAction: NSObject, NSMenuItemValidation {
+        weak var glass: RootToolbarGlass?
+        let itemID: String
+        let selected: () -> Bool
+        let choose: () -> Void
+
+        init(glass: RootToolbarGlass, itemID: String, selected: @escaping () -> Bool, choose: @escaping () -> Void) {
+            self.glass = glass
+            self.itemID = itemID
+            self.selected = selected
+            self.choose = choose
+        }
+
+        @objc func performChoice(_ sender: NSMenuItem) {
+            if glass?.layout?.group(for: itemID) != nil { choose() }
+        }
+
+        func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+            menuItem.state = selected() ? .on : .off
+            return glass?.layout?.group(for: itemID) != nil
+        }
+    }
+
+
 }
 
 struct ToolbarChoiceMenuLabel: View {
@@ -229,9 +326,10 @@ struct SearchToolbarButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     var isSelected = false
     var showsHover = false
+    var rootItem: String?
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let label = configuration.label
             .labelStyle(.iconOnly)
             .font(.system(size: 17))
             .symbolRenderingMode(.monochrome)
@@ -241,10 +339,15 @@ struct SearchToolbarButtonStyle: ButtonStyle {
             .modifier(SearchToolbarHighlight(selected: isSelected, pressed: configuration.isPressed, tracksHover: showsHover && isEnabled))
             .contentShape(Capsule())
             .opacity(isEnabled ? 1 : 0.4)
+        if let rootItem {
+            label.modifier(RootToolbarLabelMask(item: rootItem))
+        } else {
+            label
+        }
     }
 }
 
-private struct SearchToolbarHighlight: ViewModifier {
+struct SearchToolbarHighlight: ViewModifier {
     let selected: Bool
     let pressed: Bool
     let tracksHover: Bool

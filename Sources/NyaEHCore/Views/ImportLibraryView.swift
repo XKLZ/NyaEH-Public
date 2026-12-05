@@ -14,10 +14,12 @@ struct ImportLibraryView: View {
     let onSearchArrivals: (BookSearchFilters) -> Void
     let onOpenVersionReview: () -> Void
     let onOpenCollectionReview: () -> Void
+    var windowHistory: Binding<Bool>? = nil
 
     @SceneStorage("importLibrary.searchText") private var searchText = ""
     @SceneStorage("importLibrary.inboxFilter") private var inboxFilterRawValue = ImportInboxFilter.pending.rawValue
-    @State private var showsHistory = false
+    @State private var standaloneHistory = false
+    private var history: Binding<Bool> { windowHistory ?? $standaloneHistory }
     @State private var libraryRootError: L10nKey?
     @State private var pendingScrollTarget: String?
     @State private var expandedReviewID: Int64?
@@ -91,20 +93,22 @@ struct ImportLibraryView: View {
     var body: some View {
         pageLayers
         .toolbar {
-            ToolbarItem(placement: MainWindowToolbarLayout.actionPlacement) {
-                Button { showsHistory = true } label: {
-                    Label(localizer.string(.reviewHistory), systemImage: "clock.arrow.circlepath")
+            if windowHistory == nil {
+                ToolbarItem(placement: MainWindowToolbarLayout.actionPlacement) {
+                    Button { history.wrappedValue = true } label: {
+                        Label(localizer.string(.reviewHistory), systemImage: "clock.arrow.circlepath")
+                    }
+                    .help(localizer.string(.reviewHistory))
+                    .accessibilityIdentifier("import-history")
                 }
-                .help(localizer.string(.reviewHistory))
-                .accessibilityIdentifier("import-history")
             }
         }
-        .sheet(isPresented: $showsHistory) {
+        .sheet(isPresented: history) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text(localizer.string(.reviewHistory)).font(.title2.bold())
                     Spacer()
-                    Button(localizer.string(.close)) { showsHistory = false }
+                    Button(localizer.string(.close)) { history.wrappedValue = false }
                         .keyboardShortcut(.cancelAction)
                         .accessibilityIdentifier("import-close-history")
                 }.padding()
@@ -199,7 +203,7 @@ struct ImportLibraryView: View {
     private func historyDetails(_ batch: ImportPipelineBatch, members: [ImportReviewMember]) -> some View {
         ImportBatchHistoryView(batch: batch, members: members, localizer: localizer,
                                proxy: metadataBatchConfiguration.fetchConfiguration.proxySettings) { dates in
-            showsHistory = false
+            history.wrappedValue = false
             onSearchArrivals(dates)
         }
         .id(batch.id)
