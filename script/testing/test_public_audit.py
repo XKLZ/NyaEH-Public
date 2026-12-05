@@ -24,6 +24,24 @@ class PublicAuditTests(unittest.TestCase):
         root = b"/some/private/staging-root"
         self.assertEqual(audit.payload_issue(root + b"/test", [root]), "private build path")
 
+    def test_does_not_join_independent_binary_identifiers_into_a_key(self):
+        identifiers = b"root-task-center\0category-page-character\0search-sort-direction\0sidebar-import-action"
+        self.assertIsNotNone(audit.SECRET.search(identifiers.replace(b"\0", b"")))
+        self.assertIsNone(audit.payload_issue(identifiers, []))
+
+    def test_rejects_real_key_shapes_between_binary_identifiers(self):
+        token = b"sk-" + b"A" * 48
+        self.assertEqual(audit.payload_issue(b"root-task-center\0" + token + b"\0other-identifier", []),
+                         "potential credential")
+
+    def test_rejects_wide_credentials_at_each_alignment(self):
+        token = "sk-" + "A" * 48
+        for encoding, width in (("utf-16-le", 2), ("utf-16-be", 2), ("utf-32-le", 4), ("utf-32-be", 4)):
+            for offset in range(width):
+                with self.subTest(encoding=encoding, alignment=offset):
+                    data = b"\xff" * offset + token.encode(encoding) + b"\0" * width
+                    self.assertEqual(audit.payload_issue(data, []), "potential credential")
+
     def test_rejects_embedded_database(self):
         with self.assertRaisesRegex(ValueError, "fixture or credential payload"):
             audit.check([(PurePosixPath("App.app/database.sqlite"), b"not used")], [])

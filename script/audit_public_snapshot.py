@@ -22,8 +22,14 @@ def payload_issue(data, prefixes):
             return "absolute home path"
         if any(prefix in view for prefix in prefixes):
             return "private build path"
-        if SECRET.search(view):
-            return "potential credential"
+    if SECRET.search(data):
+        return "potential credential"
+    # Decode wide strings without concatenating unrelated NUL-terminated identifiers.
+    for encoding, width in (("utf-16-le", 2), ("utf-16-be", 2), ("utf-32-le", 4), ("utf-32-be", 4)):
+        for offset in range(width):
+            view = data[offset:].decode(encoding, errors="replace").encode("utf-8")
+            if SECRET.search(view):
+                return "potential credential"
     return None
 
 
