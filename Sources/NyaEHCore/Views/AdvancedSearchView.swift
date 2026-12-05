@@ -34,7 +34,6 @@ struct AdvancedSearchView: View {
     @State private var isPreviewPresented = false
     @State private var previewFocusOnDismiss: SearchPreviewTarget?
     @State private var collectionPopoverState = SearchCollectionPopoverState()
-    @State private var pinnedHeaderHeight: CGFloat?
     @State private var isSavedSearchPopoverPresented = false
     @State private var expandedTagBookIDs: Set<LibraryBook.ID> = []
     @State private var expandedCollectionIDs: Set<BookCollection.ID> = []
@@ -217,9 +216,6 @@ struct AdvancedSearchView: View {
         .onChange(of: store.catalog.advancedSearchSortDirection) { _, _ in
             applyAdvancedSearchSortChange()
         }
-        .onChange(of: isHeaderPinned) { _, _ in
-            pinnedHeaderHeight = nil
-        }
         .onChange(of: pageSize) { _, newPageSize in
             resetResultInteractions()
             page = 1
@@ -373,151 +369,114 @@ struct AdvancedSearchView: View {
     }
 
     private func searchContent(showsPreviewButton: Bool) -> some View {
-        GeometryReader { proxy in
-            let topContentClearance = SearchPinnedHeaderLayout.topContentClearance(
-                isPinned: isHeaderPinned,
-                measuredHeight: pinnedHeaderHeight
-            )
-            let isResultContentReady = SearchPinnedHeaderLayout.isResultContentReady(
-                isPinned: isHeaderPinned,
-                measuredHeight: pinnedHeaderHeight
-            )
+        ZStack(alignment: .top) {
+            SearchResultsView(
+                store: store,
+                snapshot: currentResultPresentationSnapshot,
+                isHeaderPinned: isHeaderPinned,
+                bottomContentInset: bottomOverlayHeight + SearchFooterMetrics.contentGap,
+                isTagTranslationEnabled: isTagTranslationEnabled,
+                titleDisplayMode: titleDisplayMode,
+                cardMetrics: cardMetrics,
+                showsMatchContext: store.catalog.isCoverImageSearchActive
+                    || !store.catalog.advancedSearchText
+                    .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || store.catalog.advancedSearchScope != .all
+                    || store.catalog.advancedSearchFilters != BookSearchFilters(),
+                selectedBookIDs: selectionState.selectedBookIDs,
+                collectionPopoverState: collectionPopoverState,
+                isSearchActive: isActive,
+                localizer: localizer,
+                onPrimaryActivate: activateItem,
+                onCollectionMember: activateCollectionMember,
+                onCollectionDetails: { presentationID, item in
+                    guard store.catalog.advancedSearchResultLayout == .card,
+                          collectionPopoverState.presentation?.id == presentationID else { return }
+                    openFullDetail(item)
+                },
+                expandedCollectionIDs: expandedCollectionIDs,
+                expandedTagBookIDs: $expandedTagBookIDs,
+                onToggleCollection: toggleCollectionExpansion,
+                onOpenCollectionDetails: openFullDetail,
+                onToggleSelection: toggleSelection,
+                onClearSelection: clearSelection,
+                onToggleMarked: { book in
+                    store.catalog.toggleAdvancedSearchMarked(
+                        for: book,
+                        isTagTranslationEnabled: isTagTranslationEnabled
+                    )
+                },
+                showsPreviewButton: showsPreviewButton,
+                focusedCompactRow: $focusedCompactRow,
+                onPreview: updatePreview,
+                onShowPreview: showPreview,
+                onUserScroll: { collectionPopoverState.clear() },
+                onScrollActivity: {
+                    if !isHeaderPinned {
+                        areSuggestionsDismissed = true
+                        isSuggestionHovered = false
+                        suggestionSelection.clear()
+                    }
+                }
+            ) {
+                searchHeader
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+            }
+            .zIndex(0)
 
-            ZStack(alignment: .top) {
-                SearchResultsView(
-                    store: store,
-                    snapshot: currentResultPresentationSnapshot,
-                    topContentClearance: topContentClearance,
-                    bottomContentInset: bottomOverlayHeight + SearchFooterMetrics.contentGap,
-                    isTagTranslationEnabled: isTagTranslationEnabled,
-                    titleDisplayMode: titleDisplayMode,
-                    cardMetrics: cardMetrics,
-                    showsMatchContext: store.catalog.isCoverImageSearchActive
-                        || !store.catalog.advancedSearchText
-                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || store.catalog.advancedSearchScope != .all
-                        || store.catalog.advancedSearchFilters != BookSearchFilters(),
-                    selectedBookIDs: selectionState.selectedBookIDs,
-                    collectionPopoverState: collectionPopoverState,
-                    isSearchActive: isActive,
-                    localizer: localizer,
-                    onPrimaryActivate: activateItem,
-                    onCollectionMember: activateCollectionMember,
-                    onCollectionDetails: { presentationID, item in
-                        guard store.catalog.advancedSearchResultLayout == .card,
-                              collectionPopoverState.presentation?.id == presentationID else { return }
-                        openFullDetail(item)
-                    },
-                    expandedCollectionIDs: expandedCollectionIDs,
-                    expandedTagBookIDs: $expandedTagBookIDs,
-                    onToggleCollection: toggleCollectionExpansion,
-                    onOpenCollectionDetails: openFullDetail,
-                    onToggleSelection: toggleSelection,
-                    onClearSelection: clearSelection,
-                    onToggleMarked: { book in
-                        store.catalog.toggleAdvancedSearchMarked(
-                            for: book,
-                            isTagTranslationEnabled: isTagTranslationEnabled
-                        )
-                    },
-                    showsPreviewButton: showsPreviewButton,
-                    focusedCompactRow: $focusedCompactRow,
-                    onPreview: updatePreview,
-                    onShowPreview: showPreview,
-                    onUserScroll: { collectionPopoverState.clear() },
-                    onScrollActivity: {
-                        if !isHeaderPinned {
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                VStack(spacing: 12) {
+                    if !selectionState.selectedBookIDs.isEmpty {
+                        batchActionBar
+                    }
+
+                    searchFooter
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+                .readSearchBottomOverlayHeight()
+            }
+            .zIndex(45)
+        }
+        .overlayPreferenceValue(SearchHeaderAnchors.self) { anchors in
+            GeometryReader { overlayProxy in
+                if shouldShowSuggestions,
+                   let inputAnchor = anchors.field,
+                   let placement = SearchSuggestionPlacement.make(
+                       inputFrame: overlayProxy[inputAnchor],
+                       trailingActionX: anchors.tags.map { overlayProxy[$0].minX },
+                       containerSize: overlayProxy.size,
+                       footerHeight: bottomOverlayHeight,
+                       suggestionCount: store.catalog.advancedSearchSuggestions.count
+                   ) {
+                    SearchSuggestionList(
+                        suggestions: store.catalog.advancedSearchSuggestions,
+                        selectedID: suggestionSelection.selectedID,
+                        isTagTranslationEnabled: isTagTranslationEnabled,
+                        localizer: localizer,
+                        maxHeight: placement.height,
+                        onSelect: insertSuggestion
+                    )
+                    .frame(width: placement.width)
+                    .onHover { hovering in
+                        isSuggestionHovered = hovering
+                        if !hovering && !isSearchFocused {
                             areSuggestionsDismissed = true
-                            isSuggestionHovered = false
                             suggestionSelection.clear()
                         }
                     }
-                ) {
-                    if !isHeaderPinned {
-                        searchHeader
-                            .padding(.horizontal, 16)
-                            .padding(.top, 12)
-                            .padding(.bottom, 12)
-                            .zIndex(20)
-                    }
-                }
-                .opacity(isResultContentReady ? 1 : 0)
-                .allowsHitTesting(isResultContentReady)
-                .zIndex(0)
-
-                if isHeaderPinned {
-                    searchHeader
-                        .padding(.horizontal, 16)
-                        .padding(.top, 12)
-                        .padding(.bottom, 12)
-                        .background {
-                            GeometryReader { headerProxy in
-                                Color.clear.preference(
-                                    key: SearchPinnedHeaderHeightPreferenceKey.self,
-                                    value: headerProxy.size.height
-                                )
-                            }
-                        }
-                        .zIndex(20)
-                }
-
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    VStack(spacing: 12) {
-                        if !selectionState.selectedBookIDs.isEmpty {
-                            batchActionBar
-                        }
-
-                        searchFooter
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-                    .readSearchBottomOverlayHeight()
-                }
-                .zIndex(45)
-
-            }
-            .overlayPreferenceValue(SearchHeaderAnchors.self) { anchors in
-                GeometryReader { overlayProxy in
-                    if shouldShowSuggestions,
-                       let inputAnchor = anchors.field,
-                       let placement = SearchSuggestionPlacement.make(
-                           inputFrame: overlayProxy[inputAnchor],
-                           trailingActionX: anchors.tags.map { overlayProxy[$0].minX },
-                           containerSize: overlayProxy.size,
-                           footerHeight: bottomOverlayHeight,
-                           suggestionCount: store.catalog.advancedSearchSuggestions.count
-                       ) {
-                        SearchSuggestionList(
-                            suggestions: store.catalog.advancedSearchSuggestions,
-                            selectedID: suggestionSelection.selectedID,
-                            isTagTranslationEnabled: isTagTranslationEnabled,
-                            localizer: localizer,
-                            maxHeight: placement.height,
-                            onSelect: insertSuggestion
-                        )
-                        .frame(width: placement.width)
-                        .onHover { hovering in
-                            isSuggestionHovered = hovering
-                            if !hovering && !isSearchFocused {
-                                areSuggestionsDismissed = true
-                                suggestionSelection.clear()
-                            }
-                        }
-                        .position(x: placement.center.x, y: placement.center.y)
-                    }
+                    .position(x: placement.center.x, y: placement.center.y)
                 }
             }
-            .overlayPreferenceValue(SearchCalendarAnchor.self) { calendar in
-                if isActive, let calendar { SearchCalendarOverlay(presentation: calendar) }
-            }
-            .onPreferenceChange(SearchPinnedHeaderHeightPreferenceKey.self) { height in
-                updatePinnedHeaderHeight(height)
-            }
-            .onPreferenceChange(SearchBottomOverlayHeightPreferenceKey.self) { height in
-                guard height > 0 else { return }
-                bottomOverlayHeight = height
-            }
+        }
+        .overlayPreferenceValue(SearchCalendarAnchor.self) { calendar in
+            if isActive, let calendar { SearchCalendarOverlay(presentation: calendar) }
+        }
+        .onPreferenceChange(SearchBottomOverlayHeightPreferenceKey.self) { height in
+            guard height > 0 else { return }
+            bottomOverlayHeight = height
         }
         .onChange(of: resultPresentationInput, initial: true) { _, input in
             resultPresentationSnapshot.updateIfNeeded(input: input)
@@ -538,13 +497,6 @@ struct AdvancedSearchView: View {
 
     private var hasUnsubmittedText: Bool {
         !store.catalog.isCoverImageSearchActive && store.catalog.advancedSearchText != store.catalog.submittedSearchText
-    }
-
-    private func updatePinnedHeaderHeight(_ height: CGFloat) {
-        guard isHeaderPinned,
-              let normalizedHeight = SearchPinnedHeaderLayout.normalizedMeasuredHeight(height) else { return }
-        guard pinnedHeaderHeight.map({ abs($0 - normalizedHeight) > 0.5 }) ?? true else { return }
-        pinnedHeaderHeight = normalizedHeight
     }
 
     private var batchActionBar: some View {
@@ -1550,14 +1502,6 @@ private struct SavedSearchPopoverView: View {
     }
 }
 
-private struct SearchPinnedHeaderHeightPreferenceKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 private struct SearchHeaderAnchors: PreferenceKey {
     var field: Anchor<CGRect>?
     var tags: Anchor<CGRect>?
@@ -1617,22 +1561,6 @@ struct SearchSuggestionPlacement: Equatable {
         let height = min(CGFloat(suggestionCount) * 38 + 12, 260, bottom - top)
         guard height >= 38 else { return nil }
         return Self(left: left, top: top, width: width, height: height)
-    }
-}
-
-enum SearchPinnedHeaderLayout {
-    static func normalizedMeasuredHeight(_ height: CGFloat) -> CGFloat? {
-        guard height.isFinite, height > 0 else { return nil }
-        return ceil(height)
-    }
-
-    static func topContentClearance(isPinned: Bool, measuredHeight: CGFloat?) -> CGFloat {
-        guard isPinned, let measuredHeight else { return 0 }
-        return measuredHeight
-    }
-
-    static func isResultContentReady(isPinned: Bool, measuredHeight: CGFloat?) -> Bool {
-        !isPinned || measuredHeight != nil
     }
 }
 
@@ -1708,7 +1636,7 @@ struct SearchResultPresentationEntry: Identifiable, Equatable {
 private struct SearchResultsView<TopContent: View>: View {
     let store: SearchStore
     let snapshot: SearchResultPresentationSnapshot
-    let topContentClearance: CGFloat
+    let isHeaderPinned: Bool
     let bottomContentInset: CGFloat
     let isTagTranslationEnabled: Bool
     let titleDisplayMode: BookTitleDisplayMode
@@ -1785,7 +1713,6 @@ private struct SearchResultsView<TopContent: View>: View {
         GeometryReader { proxy in
             ScrollViewReader { scrollProxy in
                 resultsScrollView(containerSize: proxy.size)
-                    .coordinateSpace(name: "SearchResultsViewport")
                     .onChange(of: collectionPopoverState.restoreRequestID) { _, requestID in
                         guard requestID != nil,
                               let session = collectionPopoverState.returnSession,
@@ -1800,42 +1727,40 @@ private struct SearchResultsView<TopContent: View>: View {
                     }
             }
         }
+        .coordinateSpace(name: "SearchResultsViewport")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if isHeaderPinned { topContent() }
+        }
     }
 
     private func resultsScrollView(containerSize: CGSize) -> some View {
         ScrollView {
-                if topContentClearance > 0 {
-                    Color.clear
-                        .frame(height: topContentClearance)
+            if !isHeaderPinned { topContent().zIndex(20) }
+
+            ZStack(alignment: .top) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onClearSelection)
+
+                if snapshot.input.items.isEmpty {
+                    ContentUnavailableView(
+                        localizer.string(.advancedSearchNoResults),
+                        systemImage: "magnifyingglass",
+                        description: Text(localizer.string(.advancedSearchNoResultsDescription))
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 360)
+                    .padding(24)
+                } else {
+                    content(viewport: containerSize)
                 }
+            }
+            .frame(maxWidth: .infinity, minHeight: containerSize.height, alignment: .top)
+            .zIndex(0)
 
-                topContent()
-                    .zIndex(20)
-
-                ZStack(alignment: .top) {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: onClearSelection)
-
-                    if snapshot.input.items.isEmpty {
-                        ContentUnavailableView(
-                            localizer.string(.advancedSearchNoResults),
-                            systemImage: "magnifyingglass",
-                            description: Text(localizer.string(.advancedSearchNoResultsDescription))
-                        )
-                        .frame(maxWidth: .infinity, minHeight: 360)
-                        .padding(24)
-                    } else {
-                        content(viewport: containerSize)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: containerSize.height, alignment: .top)
-                .zIndex(0)
-
-                if bottomContentInset > 0 {
-                    Color.clear
-                        .frame(height: bottomContentInset)
-                }
+            if bottomContentInset > 0 {
+                Color.clear
+                    .frame(height: bottomContentInset)
+            }
         }
         .onScrollPhaseChange { _, phase in
             if phase == .tracking || phase == .interacting || phase == .decelerating {
@@ -2136,7 +2061,6 @@ private struct SearchResultsView<TopContent: View>: View {
                 state: collectionPopoverState,
                 isSearchActive: isSearchActive,
                 viewport: viewport,
-                topInset: topContentClearance,
                 titleDisplayMode: titleDisplayMode,
                 cardMetrics: cardMetrics,
                 localizer: localizer,

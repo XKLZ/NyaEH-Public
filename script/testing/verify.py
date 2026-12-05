@@ -175,7 +175,7 @@ def stage_swiftpm(s, profile='qa', products=None):
         sources = [ROOT / 'script/testing' / app_source,
                    ROOT / 'script/testing/character_hero/WindowInput.swift']
         if s.get('searchFiltersProbe'):
-            sources.extend(ROOT / 'script/testing/search_filters' / name for name in ('SearchToolbarProbe.swift', 'ManagementToolbarProbe.swift', 'RootTransitionProbe.swift'))
+            sources.extend(ROOT / 'script/testing/search_filters' / name for name in ('SearchToolbarProbe.swift', 'ManagementToolbarProbe.swift', 'RootTransitionProbe.swift', 'SearchPinProbe.swift'))
         character_hero.build(ROOT, binpath, executable_path, log, run, sources=sources)
     elif 'characterHeroAppearance' in s:
         character_hero.build(ROOT, Path(binpath), executable_path, log, run)

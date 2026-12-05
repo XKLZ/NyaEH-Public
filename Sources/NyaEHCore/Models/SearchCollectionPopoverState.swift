@@ -179,8 +179,8 @@ struct SearchCollectionPopoverMetrics: Equatable {
         min(max(0, offset), max(0, contentHeight - viewportHeight))
     }
 
-    static func isAnchorVisible(_ frame: CGRect, viewport: CGSize, topInset: CGFloat) -> Bool {
-        let visible = CGRect(x: 0, y: topInset, width: viewport.width, height: max(0, viewport.height - topInset))
+    static func isAnchorVisible(_ frame: CGRect, viewport: CGSize) -> Bool {
+        let visible = CGRect(origin: .zero, size: viewport)
         return frame.width > 0 && frame.height > 0 && !visible.isEmpty && frame.intersects(visible)
     }
 }

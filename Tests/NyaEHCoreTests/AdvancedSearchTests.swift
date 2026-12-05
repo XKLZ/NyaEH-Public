@@ -1227,22 +1227,6 @@ struct AdvancedSearchTests {
         #expect(!SearchSecondaryClickHitPolicy.accepts(eventType: .mouseMoved))
     }
 
-    @Test("pinned search header waits for a dynamic measurement and uses it as scroll clearance")
-    func pinnedHeaderLayoutUsesDynamicMeasurement() {
-        #expect(SearchPinnedHeaderLayout.normalizedMeasuredHeight(123.4) == 124)
-        #expect(SearchPinnedHeaderLayout.normalizedMeasuredHeight(0) == nil)
-        #expect(SearchPinnedHeaderLayout.normalizedMeasuredHeight(.infinity) == nil)
-
-        #expect(SearchPinnedHeaderLayout.topContentClearance(isPinned: true, measuredHeight: nil) == 0)
-        #expect(!SearchPinnedHeaderLayout.isResultContentReady(isPinned: true, measuredHeight: nil))
-
-        #expect(SearchPinnedHeaderLayout.topContentClearance(isPinned: true, measuredHeight: 287) == 287)
-        #expect(SearchPinnedHeaderLayout.isResultContentReady(isPinned: true, measuredHeight: 287))
-
-        #expect(SearchPinnedHeaderLayout.topContentClearance(isPinned: false, measuredHeight: 287) == 0)
-        #expect(SearchPinnedHeaderLayout.isResultContentReady(isPinned: false, measuredHeight: nil))
-    }
-
     @Test("search suggestion popup fits the available viewport")
     func suggestionPlacementRespectsViewport() {
         let regular = SearchSuggestionPlacement.make(

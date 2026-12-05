@@ -284,13 +284,13 @@ struct SearchCollectionPopoverTests {
         }
     }
 
-    @Test("restoration waits for a visible positive-size anchor below the pinned header")
+    @Test("restoration waits for a positive-size anchor inside the inset result viewport")
     func anchorReadiness() {
         let viewport = CGSize(width: 600, height: 500)
-        #expect(!SearchCollectionPopoverMetrics.isAnchorVisible(.zero, viewport: viewport, topInset: 100))
-        #expect(!SearchCollectionPopoverMetrics.isAnchorVisible(CGRect(x: 10, y: 10, width: 120, height: 70), viewport: viewport, topInset: 100))
-        #expect(!SearchCollectionPopoverMetrics.isAnchorVisible(CGRect(x: 10, y: 510, width: 120, height: 70), viewport: viewport, topInset: 100))
-        #expect(SearchCollectionPopoverMetrics.isAnchorVisible(CGRect(x: 10, y: 110, width: 120, height: 70), viewport: viewport, topInset: 100))
+        #expect(!SearchCollectionPopoverMetrics.isAnchorVisible(.zero, viewport: viewport))
+        #expect(!SearchCollectionPopoverMetrics.isAnchorVisible(CGRect(x: 10, y: -80, width: 120, height: 70), viewport: viewport))
+        #expect(!SearchCollectionPopoverMetrics.isAnchorVisible(CGRect(x: 10, y: 510, width: 120, height: 70), viewport: viewport))
+        #expect(SearchCollectionPopoverMetrics.isAnchorVisible(CGRect(x: 10, y: 24, width: 120, height: 70), viewport: viewport))
     }
 
     @Test("every layout retains the series anchor and members from the current result")

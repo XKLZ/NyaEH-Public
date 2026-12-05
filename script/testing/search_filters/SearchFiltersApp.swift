@@ -203,6 +203,7 @@ struct SearchFiltersApp: App {
             try Self.insert(15, date: today, runtime: runtime, books: .init(dbQueue: db))
             catalog.refresh()
             try await openDay(8)
+            try await toolbarProbe.checkPinnedResultLayouts()
             let batches = catalog.importReviewHistory.sorted { $0.id < $1.id }
             guard batches.count == 2 else { throw TestRuntime.failure("Expected two batches") }
             let todaysIDs = Set((1...7).map(String.init) + ["15"])
@@ -481,6 +482,13 @@ struct SearchFiltersApp: App {
                 throw error
             }
             try check(!catalog.isCoverImageSearchActive && window.firstResponder === editor, "Typing did not leave cover search with focus")
+            try await typeQuery("NoSuchBookInPinFixture")
+            try await results([])
+            for _ in 0..<2 {
+                try await toolbarProbe.togglePin()
+                _ = try await wait("visible empty result message") { input.find(preferences.localizer.string(.advancedSearchNoResults)) }
+            }
+            try await toolbarProbe.photo("pinned-empty-results")
             try await typeQuery("f:ink f:paper")
             try await results(["1"])
             try await press("search-mode-broad", owner: input)
@@ -553,7 +561,8 @@ struct SearchFiltersApp: App {
             let pinned = preferences.isAdvancedSearchHeaderPinned
             let individual = catalog.advancedSearchShowsIndividualBooks
             for expected in [!pinned, pinned] {
-                try await press("search-pin-header", owner: input)
+                try await toolbarProbe.togglePin()
+                try await toolbarProbe.openFirstPinnedResult()
                 _ = try await wait("cover panel pin") { preferences.isAdvancedSearchHeaderPinned == expected ? true : nil }
                 try await Task.sleep(for: .milliseconds(300))
             }
@@ -562,6 +571,32 @@ struct SearchFiltersApp: App {
                 _ = try await wait("cover search grouping") { catalog.advancedSearchShowsIndividualBooks == expected ? true : nil }
             }
             try await WindowFrames.photograph(window, to: folder.appending(path: "toolbar-cover-search.png"))
+            // Make a real series after the individual-book fixture checks have finished.
+            catalog.createCollection(localizer: preferences.localizer)
+            await catalog.waitForOrganizationMutations()
+            guard let series = catalog.collections.first, let one = catalog.book(id: "1"), let two = catalog.book(id: "2")
+            else { throw TestRuntime.failure("Missing series fixture") }
+            catalog.addBooks([one, two], to: series)
+            await catalog.waitForOrganizationMutations()
+            catalog.advancedSearchResultLayout = .card
+            catalog.advancedSearchShowsIndividualBooks = false
+            catalog.advancedSearchText = "f:ink"
+            catalog.submitAdvancedSearch(isTagTranslationEnabled: false)
+            _ = try await wait("series search result") { catalog.advancedSearchDisplayItems.first { $0.id == "collection.\(series.id)" } }
+            if !preferences.isAdvancedSearchHeaderPinned { try await toolbarProbe.togglePin() }
+            let seriesCard = try await wait("series card") { input.find(series.name, prefix: true, role: "AXButton") }
+            _ = input.press(seriesCard)
+            func seriesPopover() -> WindowInput? {
+                NSApp.windows.filter { $0.isVisible && $0 !== window }.map(WindowInput.init(window:)).first {
+                    $0.find(preferences.localizer.string(.searchSeriesDetails)) != nil
+                }
+            }
+            let popover = try await wait("series members under pinned header", read: seriesPopover)
+            let member = try await wait("first series member") { popover.find("QA 1", prefix: true, role: "AXButton") }
+            _ = popover.press(member)
+            try await press("detail.back", owner: input)
+            _ = try await wait("restored series at its visible card", read: seriesPopover)
+            report["pinChecks"] = "30 text detail round trips across card, row and expanded row, rapid toggles, narrow panel scrolling, empty and cover results, series popover restoration"
             report["dateCalendar"] = "field remains editable, month browsing, day/today selection, Escape, Option-Down, Tab/Shift-Tab, narrow pinned and scrolling headers, pink accent"
             report["toolbar"] = "title hidden in text and cover search, wide, compact and overflow actions, keyboard selection, hover, light/dark, text and cover panel pins"
             report["headerHeights"] = "collapsed=\(collapsed), expanded=\(expanded), empty=\(empty), applied=\(applied)"

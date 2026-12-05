@@ -6,7 +6,6 @@ struct SearchCollectionPopoverAnchor<Content: View>: View {
     let state: SearchCollectionPopoverState
     let isSearchActive: Bool
     let viewport: CGSize
-    let topInset: CGFloat
     let titleDisplayMode: BookTitleDisplayMode
     let cardMetrics: BookCardMetrics
     let localizer: AppLocalizer
@@ -37,11 +36,10 @@ struct SearchCollectionPopoverAnchor<Content: View>: View {
                 .editionDeckHost()
                 .id(session.id)
             }
-            .onGeometryChange(for: Bool.self) { [viewport, topInset] geometry in
+            .onGeometryChange(for: Bool.self) { [viewport] geometry in
                 SearchCollectionPopoverMetrics.isAnchorVisible(
                     geometry.frame(in: .named("SearchResultsViewport")),
-                    viewport: viewport,
-                    topInset: topInset
+                    viewport: viewport
                 )
             } action: { isVisible in
                 guard case .collection(let item) = source.item else { return }
