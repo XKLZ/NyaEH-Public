@@ -23,7 +23,7 @@ struct MainWindowToolbarLayoutTests {
             window.close()
         }
         // Never order the window on screen, activate the app, or instantiate stores.
-        for page in [Page.home, .search, .coverSearch, .home, .categoryWide, .categoryCompact, .detail, .home, .search] {
+        for page in [Page.home, .search, .coverSearch, .home, .categoryWide, .categoryCompact, .management, .detail, .management, .favorites, .detail, .home, .search] {
             state.page = page
             let deadline = Date().addingTimeInterval(1)
             repeat {
@@ -42,10 +42,10 @@ struct MainWindowToolbarLayoutTests {
                     "Page: \(String(describing: page)), items: \(toolbar.items.map(\.itemIdentifier.rawValue))")
             let trailingItems = toolbar.items[firstIndex...]
             #expect(!trailingItems.contains { $0.itemIdentifier == .flexibleSpace })
-            #expect(trailingItems.filter { $0.itemIdentifier == .space }.count == page.actionIDs.count - 1)
+            #expect(trailingItems.filter { $0.itemIdentifier == .space }.count == page.groups.count - 1)
             let centered = Set(toolbar.centeredItemIdentifiers.map(\.rawValue))
             #expect(centered.isDisjoint(with: actual))
-            #expect(centered == (identity ? ["test-identity"] : []))
+            #expect(centered == (page.isCategory ? ["category-pages"] : (identity ? ["test-identity"] : [])))
             #expect(!window.isVisible)
         }
     }
@@ -56,23 +56,30 @@ struct MainWindowToolbarLayoutTests {
 }
 
 private enum Page {
-    case home, search, coverSearch, categoryWide, categoryCompact, detail
+    case home, search, coverSearch, categoryWide, categoryCompact, management, favorites, detail
 
     var isCategory: Bool { self == .categoryWide || self == .categoryCompact }
-    var hidesTitle: Bool { isCategory || self == .detail }
+    var ownsToolbar: Bool { isCategory || self == .management || self == .detail }
 
-    var actionIDs: [String] {
+    var actionIDs: [String] { groups.flatMap { $0 } }
+
+    var groups: [[String]] {
         switch self {
-        case .home, .detail: ["global-actions"]
-        case .search: ["search-sorting", "search-display", "search-tools", "search-inspector"]
-        case .coverSearch: ["search-display", "search-tools", "search-inspector"]
-        case .categoryWide: ["category-sorting", "category-direction", "category-global"]
-        case .categoryCompact: ["category-compact", "category-global"]
+        case .home: [["home-shuffle"], ["home-task-center"]]
+        case .detail: [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["book-task-center"]]
+        case .management: [["management-create", "management-update"], ["management-task-center"], ["management-candidates"]]
+        case .favorites: [["favorites-task-center"]]
+        case .search: [["search-mode-broad", "search-mode-exact"],
+                       ["search-sort-menu", "search-sort-direction", "search-grouping"],
+                       ["search-layout-card", "search-layout-row", "search-layout-expandedRow"],
+                       ["search-help", "search-task-center"]]
+        case .coverSearch: [["search-grouping"], ["search-layout-menu"], ["search-help", "search-task-center"]]
+        case .categoryWide, .categoryCompact: [["category-sort", "category-direction"], ["category-tasks"]]
         }
     }
 
     static let allActionIDs: Set<String> = Set(
-        [Page.home, .search, .coverSearch, .categoryWide, .categoryCompact, .detail].flatMap(\.actionIDs)
+        [Page.home, .search, .coverSearch, .categoryWide, .categoryCompact, .management, .favorites, .detail].flatMap(\.actionIDs)
     )
 }
 
@@ -96,42 +103,44 @@ private struct Fixture: View {
                 .navigationTitle("Content")
                 .toolbar {
                     if state.page.isCategory {
-                        ToolbarItem(id: "category-navigation", placement: .navigation) {
+                        ToolbarItem(id: "category-pages", placement: .principal) {
                             Button("Category") {}
                         }
-                        FixtureActions(ids: state.page.actionIDs)
                     } else if state.page == .detail {
                         ToolbarItem(id: "detail-back", placement: .navigation) {
                             Button("Back") {}
                         }
                     }
+                    if state.page.ownsToolbar { FixtureActions(groups: state.page.groups) }
                 }
         } actions: {
-            if !state.page.isCategory {
-                FixtureActions(ids: state.page.actionIDs)
+            if !state.page.ownsToolbar {
+                FixtureActions(groups: state.page.groups)
             }
         }
-        .toolbar(removing: state.page.hidesTitle ? .title : nil)
+        .toolbar(removing: .title)
         .toolbar {
             if identity {
-                ToolbarItem(id: "test-identity", placement: .principal) { Text("Development") }
+                ToolbarItem(id: "test-identity", placement: state.page.isCategory ? .navigation : .principal) { Text("Development") }
             }
         }
     }
 }
 
 private struct FixtureActions: ToolbarContent {
-    let ids: [String]
+    let groups: [[String]]
 
     var body: some ToolbarContent {
         ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
-        ForEach(ids, id: \.self) { id in
-            ToolbarItem(id: id, placement: MainWindowToolbarLayout.actionPlacement) {
-                Button(id) {}
+        ForEach(groups, id: \.self) { ids in
+            ForEach(ids, id: \.self) { id in
+                ToolbarItem(id: id, placement: MainWindowToolbarLayout.actionPlacement) {
+                    Button(id) {}
+                }
             }
             // Match production ownership: a disappearing group takes its
-            // following gap with it, including the cover-search sorting group.
-            if id != ids.last {
+            // following gap with it, including the text-search mode group.
+            if ids != groups.last {
                 ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
             }
         }

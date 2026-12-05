@@ -138,7 +138,8 @@ final class SQLiteTagRepository: TagRepository {
                     translationIntro: row["intro"],
                     translationLinks: links,
                     isFollowed: (row["is_followed"] as Int) != 0,
-                    count: row["count"]
+                    count: row["count"],
+                    latestBookAddedAt: row["latest_book_added_at"]
                 )
             }
         }
@@ -185,7 +186,8 @@ final class SQLiteTagRepository: TagRepository {
                     translationIntro: row["intro"],
                     translationLinks: links,
                     isFollowed: (row["is_followed"] as Int) != 0,
-                    count: row["count"]
+                    count: row["count"],
+                    latestBookAddedAt: row["latest_book_added_at"]
                 )
             }
         }
@@ -464,9 +466,11 @@ final class SQLiteTagRepository: TagRepository {
                    tags.raw_value,
                    \(translationColumns)
                    followed_tags.tag_id IS NOT NULL AS is_followed,
+                   MAX(library_books.created_at) AS latest_book_added_at,
                    COUNT(book_tags.book_id) AS count
             FROM tags
-            JOIN book_tags ON book_tags.tag_id = tags.id\(translationJoin)
+            JOIN book_tags ON book_tags.tag_id = tags.id
+            JOIN library_books ON library_books.id = book_tags.book_id\(translationJoin)
             LEFT JOIN followed_tags ON followed_tags.tag_id = tags.id
             \(namespaceFilter)
             GROUP BY tags.id
@@ -514,9 +518,11 @@ final class SQLiteTagRepository: TagRepository {
                    tags.raw_value,
                    \(translationColumns)
                    followed_tags.tag_id IS NOT NULL AS is_followed,
+                   MAX(library_books.created_at) AS latest_book_added_at,
                    COUNT(book_tags.book_id) AS count
             FROM tags
-            JOIN book_tags ON book_tags.tag_id = tags.id\(translationJoin)
+            JOIN book_tags ON book_tags.tag_id = tags.id
+            JOIN library_books ON library_books.id = book_tags.book_id\(translationJoin)
             LEFT JOIN followed_tags ON followed_tags.tag_id = tags.id
             WHERE tags.namespace IN (\(namespacePlaceholders))
             GROUP BY tags.id

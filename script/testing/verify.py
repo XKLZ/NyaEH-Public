@@ -174,6 +174,8 @@ def stage_swiftpm(s, profile='qa', products=None):
         app_source = 'search_filters/SearchFiltersApp.swift' if s.get('searchFiltersProbe') else 'import_review/ImportReviewApp.swift'
         sources = [ROOT / 'script/testing' / app_source,
                    ROOT / 'script/testing/character_hero/WindowInput.swift']
+        if s.get('searchFiltersProbe'):
+            sources.extend(ROOT / 'script/testing/search_filters' / name for name in ('SearchToolbarProbe.swift', 'ManagementToolbarProbe.swift'))
         character_hero.build(ROOT, binpath, executable_path, log, run, sources=sources)
     elif 'characterHeroAppearance' in s:
         character_hero.build(ROOT, Path(binpath), executable_path, log, run)
@@ -197,6 +199,7 @@ def stage_swiftpm(s, profile='qa', products=None):
         info['NyaEHImportReviewProbe'] = True
     if s.get('searchFiltersProbe'):
         info['NyaEHSearchFiltersProbe'] = True
+        info['NyaEHWindowProbe'] = s.get('windowProbe', 'search-filters')
     if 'characterHeroAppearance' in s:
         info['NyaEHCharacterHeroAppearance'] = s['characterHeroAppearance']
         info['NyaEHNativeTopicProbe'] = s.get('topicProbe', 'character-hero')
@@ -710,7 +713,7 @@ def main():
             expire()
         return owned_runs.scratch(BASE, ROOT, sys.argv[3:])
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', nargs='?', default='run', choices=['run', 'import-sandbox', 'import-review', 'search-filters', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
+    parser.add_argument('command', nargs='?', default='run', choices=['run', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
     parser.add_argument('value', nargs='?')
     parser.add_argument('--ui', action='store_true'); parser.add_argument('--sandbox', action='store_true')
     parser.add_argument('--startup-only', action='store_true'); parser.add_argument('--expired', action='store_true')
@@ -723,16 +726,16 @@ def main():
     is_topic_probe = args.command in topic_fixtures
     if is_topic_probe and (args.value not in (None, 'light', 'dark-reduced') or args.sandbox or args.ui):
         parser.error(f'usage: verify.sh {args.command} [light|dark-reduced]')
-    search_probe = args.command == 'search-filters'
+    search_probe = args.command in ('search-filters', 'category-toolbar', 'management-toolbar')
     if search_probe and (args.ui or args.sandbox or args.value):
-        parser.error('usage: verify.sh search-filters')
+        parser.error(f'usage: verify.sh {args.command}')
     review_probe = args.command == 'import-review'
     if review_probe and (args.ui or args.sandbox or args.value):
         parser.error('usage: verify.sh import-review')
     bookmark_probe = args.command == 'import-sandbox'
     if bookmark_probe and (args.ui or args.value or args.sandbox):
         parser.error('usage: verify.sh import-sandbox')
-    if args.command in ('run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review', 'search-filters'):
+    if args.command in ('run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar'):
         qa_input.check_sources()
     with lock() as workspace_lock:
         ensure_helper()
@@ -777,7 +780,7 @@ def main():
                         bookmark_probe=bookmark_probe, import_review=review_probe)
         try:
             if search_probe:
-                s.update(searchFiltersProbe=True, ui='running'); save(s)
+                s.update(searchFiltersProbe=True, windowProbe=args.command, ui='running'); save(s)
             if review_probe:
                 s.update(importReviewProbe=True, ui='running')
                 save(s)
@@ -806,7 +809,7 @@ def main():
             if bookmark_probe:
                 import_sandbox.verify(s, run, lambda: stop(s), lambda: launch(s), REPORTS)
             if search_probe:
-                character_hero.finish(s, REPORTS, lambda: apps(s), probe='search-filters')
+                character_hero.finish(s, REPORTS, lambda: apps(s), probe=args.command)
                 s['ui'] = 'passed'
             if is_topic_probe:
                 character_hero.finish(s, REPORTS, lambda: apps(s))

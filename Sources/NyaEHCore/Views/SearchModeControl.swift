@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Keeps value selection separate from the search field's suggestion key handling.
@@ -13,86 +14,66 @@ enum SearchModeKeyboardSelection {
     }
 }
 
-struct SearchModeControl: View {
+struct SearchModeControl: ToolbarContent {
     @Binding var selection: SearchMode
     let localizer: AppLocalizer
-    let height: CGFloat
-    @FocusState private var focusedMode: SearchMode?
+
+    var body: some ToolbarContent {
+        ToolbarItem(id: "search-mode-broad", placement: MainWindowToolbarLayout.actionPlacement) {
+            SearchModeButton(mode: .broad, title: localizer.string(.advancedSearchBroad), selection: $selection)
+        }
+        ToolbarItem(id: "search-mode-exact", placement: MainWindowToolbarLayout.actionPlacement) {
+            SearchModeButton(mode: .exact, title: localizer.string(.advancedSearchExact), selection: $selection)
+        }
+    }
+}
+
+private struct SearchModeButton: View {
+    let mode: SearchMode
+    let title: String
+    @Binding var selection: SearchMode
+    @FocusState private var isFocused: Bool
 
     var body: some View {
-        SearchModeEqualWidthLayout {
-            modeButton(.broad, titleKey: .advancedSearchBroad)
-            modeButton(.exact, titleKey: .advancedSearchExact)
+        Button {
+            selection = mode
+        } label: {
+            Label(title, systemImage: mode == .broad ? "viewfinder" : "plus.viewfinder")
         }
-        .padding(2)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        .fixedSize()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(localizer.string(.advancedSearchMode))
+        .buttonStyle(SearchToolbarButtonStyle(isSelected: selection == mode, showsHover: true))
+        .help(title)
+        .accessibilityIdentifier("search-mode-" + mode.rawValue)
+        .focused($isFocused)
+        .accessibilityAddTraits(selection == mode ? .isSelected : [])
         .onKeyPress(keys: [.leftArrow, .rightArrow, .space], phases: .down) { press in
-            guard let mode = SearchModeKeyboardSelection.selection(for: press.key, focusedMode: focusedMode) else {
+            guard let next = SearchModeKeyboardSelection.selection(for: press.key, focusedMode: mode) else {
                 return .ignored
             }
-            selection = mode
-            focusedMode = mode
+            selection = next
+            if next != mode { focusPeer(next) }
             return .handled
         }
     }
 
-    private func modeButton(_ mode: SearchMode, titleKey: L10nKey) -> some View {
-        Button {
-            selection = mode
-        } label: {
-            Text(localizer.string(titleKey))
-                .font(Font(SearchScopeMenuMetrics.font))
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .frame(height: height - 4)
-                .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(SearchModeSegmentStyle(isSelected: selection == mode))
-        .accessibilityIdentifier("search-mode-" + mode.rawValue)
-        .focused($focusedMode, equals: mode)
-        .accessibilityAddTraits(selection == mode ? .isSelected : [])
-    }
-}
-
-private struct SearchModeSegmentStyle: ButtonStyle {
-    let isSelected: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(.primary)
-            .background {
-                Capsule().fill(
-                    isSelected
-                        ? Color.primary.opacity(configuration.isPressed ? 0.23 : 0.16)
-                        : Color.primary.opacity(configuration.isPressed ? 0.1 : 0)
-                )
+    // Separate toolbar items have separate SwiftUI focus scopes. Transfer the
+    // window's key view after the current segment finishes handling its arrow.
+    private func focusPeer(_ next: SearchMode) {
+        guard let window = NSApp.keyWindow, let responder = window.firstResponder as? NSView,
+              let items = window.toolbar?.items,
+              let source = items.first(where: { $0.itemIdentifier.rawValue == "search-mode-" + mode.rawValue })?.view,
+              responder === source || responder.isDescendant(of: source),
+              let peer = items.first(where: { $0.itemIdentifier.rawValue == "search-mode-" + next.rawValue })?.view
+        else { return }
+        func keyView(in view: NSView) -> NSView? {
+            for child in view.subviews.reversed() {
+                if let key = keyView(in: child) { return key }
             }
-            .contentShape(Capsule())
-    }
-}
-
-/// Both segments use the longest localized label's natural width, without a fixed overall width.
-private struct SearchModeEqualWidthLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        return CGSize(
-            width: (sizes.map(\.width).max() ?? 0) * CGFloat(subviews.count),
-            height: sizes.map(\.height).max() ?? 0
-        )
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard !subviews.isEmpty else { return }
-        let width = bounds.width / CGFloat(subviews.count)
-        for (index, subview) in subviews.enumerated() {
-            subview.place(
-                at: CGPoint(x: bounds.minX + CGFloat(index) * width, y: bounds.minY),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: width, height: bounds.height)
-            )
+            return view.acceptsFirstResponder ? view : nil
+        }
+        guard let key = keyView(in: peer) else { return }
+        DispatchQueue.main.async { [weak window, weak key, weak responder] in
+            guard let window, let key, window.firstResponder === responder, key.window === window else { return }
+            window.makeFirstResponder(key)
         }
     }
 }

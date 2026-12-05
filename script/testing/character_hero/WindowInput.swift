@@ -77,11 +77,11 @@ struct WindowInput {
         NSApp.sendEvent(event(.leftMouseDown))
     }
 
-    func key(_ code: UInt16, characters: String, flags: NSEvent.ModifierFlags = []) {
+    func key(_ code: UInt16, characters: String, flags: NSEvent.ModifierFlags = [], ignoringModifiers: String? = nil) {
         for kind in [NSEvent.EventType.keyDown, .keyUp] {
             let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: flags,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+                characters: characters, charactersIgnoringModifiers: ignoringModifiers ?? characters, isARepeat: false, keyCode: code)!
             window.sendEvent(event)
         }
     }

@@ -149,6 +149,7 @@ struct AdvancedSearchView: View {
 
     private var searchKeyboardView: some View {
         searchWorkspace
+            .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
             .navigationTitle(localizer.string(.advancedSearch))
             .focusedSceneValue(\.nyaehViewCommands, viewCommandContext)
             .background {
@@ -476,12 +477,13 @@ struct AdvancedSearchView: View {
                 .zIndex(45)
 
             }
-            .overlayPreferenceValue(SearchInputRowAnchorPreferenceKey.self) { inputAnchor in
+            .overlayPreferenceValue(SearchHeaderAnchors.self) { anchors in
                 GeometryReader { overlayProxy in
                     if shouldShowSuggestions,
-                       let inputAnchor,
+                       let inputAnchor = anchors.field,
                        let placement = SearchSuggestionPlacement.make(
                            inputFrame: overlayProxy[inputAnchor],
+                           trailingActionX: anchors.tags.map { overlayProxy[$0].minX },
                            containerSize: overlayProxy.size,
                            footerHeight: bottomOverlayHeight,
                            suggestionCount: store.catalog.advancedSearchSuggestions.count
@@ -505,6 +507,9 @@ struct AdvancedSearchView: View {
                         .position(x: placement.center.x, y: placement.center.y)
                     }
                 }
+            }
+            .overlayPreferenceValue(SearchCalendarAnchor.self) { calendar in
+                if isActive, let calendar { SearchCalendarOverlay(presentation: calendar) }
             }
             .onPreferenceChange(SearchPinnedHeaderHeightPreferenceKey.self) { height in
                 updatePinnedHeaderHeight(height)
@@ -857,7 +862,7 @@ struct AdvancedSearchView: View {
             .focused($isSearchFocused)
             .frame(minWidth: 0, maxWidth: .infinity)
             .frame(height: SearchHeaderMenuMetrics.height)
-            .anchorPreference(key: SearchInputRowAnchorPreferenceKey.self, value: .bounds) { $0 }
+            .anchorPreference(key: SearchHeaderAnchors.self, value: .bounds) { .init(field: $0) }
 
             headerIconButton("photo.badge.magnifyingglass", label: localizer.string(.coverImageSearchChoose)) {
                 isCoverImageImporterPresented = true
@@ -914,6 +919,8 @@ struct AdvancedSearchView: View {
             }
             .help(localizer.string(.coverImageSearchClear))
             .accessibilityLabel(localizer.string(.coverImageSearchClear))
+
+            headerPinButton
         }
         .controlSize(.small)
         .frame(height: 28)
@@ -1016,6 +1023,7 @@ struct AdvancedSearchView: View {
                             searchScopeMenu
                             SearchDateFilterButton(applied: store.catalog.advancedSearchFilters.dates,
                                                    localizer: localizer, height: SearchHeaderMenuMetrics.height) { dates in
+                                guard dates != store.catalog.advancedSearchFilters.dates else { return }
                                 store.catalog.advancedSearchFilters.dates = dates
                                 submitSearch(useDraftText: false)
                             }
@@ -1034,6 +1042,7 @@ struct AdvancedSearchView: View {
                     .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                     .frame(height: SearchHeaderMenuMetrics.height)
                     facetPanelToggleButton
+                    headerPinButton
                 }
 
             }
@@ -1141,11 +1150,21 @@ struct AdvancedSearchView: View {
         submitSearch()
     }
 
+    private var headerPinButton: some View {
+        headerIconButton(isHeaderPinned ? "pin.fill" : "pin.slash",
+                         label: localizer.string(isHeaderPinned ? .advancedSearchUnpinHeader : .advancedSearchPinHeader)) {
+            withAnimation(accessibilityReduceMotion ? nil : .snappy(duration: 0.24)) { isHeaderPinned.toggle() }
+        }
+        .accessibilityAddTraits(isHeaderPinned ? .isSelected : [])
+        .accessibilityIdentifier("search-pin-header")
+    }
+
     private var facetPanelToggleButton: some View {
         headerIconButton("tag", label: localizer.string(isFacetPanelExpanded ? .advancedSearchCollapseTags : .advancedSearchExpandTags),
                          action: toggleFacetPanel)
             .background(.primary.opacity(isFacetPanelExpanded ? 0.13 : 0), in: Capsule())
             .accessibilityIdentifier("search-tags-toggle")
+            .anchorPreference(key: SearchHeaderAnchors.self, value: .bounds) { .init(tags: $0) }
     }
 
     private func headerIconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -1538,11 +1557,15 @@ private struct SearchPinnedHeaderHeightPreferenceKey: PreferenceKey {
     }
 }
 
-private struct SearchInputRowAnchorPreferenceKey: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
+private struct SearchHeaderAnchors: PreferenceKey {
+    var field: Anchor<CGRect>?
+    var tags: Anchor<CGRect>?
+    static var defaultValue: Self { Self() }
 
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
+    static func reduce(value: inout Self, nextValue: () -> Self) {
+        let next = nextValue()
+        value.field = next.field ?? value.field
+        value.tags = next.tags ?? value.tags
     }
 }
 
@@ -1566,6 +1589,7 @@ struct SearchSuggestionPlacement: Equatable {
 
     static func make(
         inputFrame: CGRect,
+        trailingActionX: CGFloat? = nil,
         containerSize: CGSize,
         footerHeight: CGFloat,
         suggestionCount: Int
@@ -1583,7 +1607,10 @@ struct SearchSuggestionPlacement: Equatable {
         let margin: CGFloat = 16
         let gap: CGFloat = 8
         let top = inputFrame.maxY + gap
-        let width = min(560, inputFrame.width, containerSize.width - margin * 2)
+        // The second row ends with Tags and Pin. Keep both buttons clickable while typing.
+        let availableWidth = trailingActionX.map { $0 - inputFrame.minX - gap } ?? inputFrame.width
+        let width = min(560, inputFrame.width, containerSize.width - margin * 2, availableWidth)
+        guard width > 0 else { return nil }
         let left = min(max(inputFrame.minX, margin), containerSize.width - margin - width)
         let bottom = containerSize.height - max(margin, footerHeight + margin)
         let height = min(CGFloat(suggestionCount) * 38 + 12, 260, bottom - top)

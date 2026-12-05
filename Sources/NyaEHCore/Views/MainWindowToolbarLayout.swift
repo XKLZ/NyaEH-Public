@@ -7,6 +7,24 @@ enum MainWindowToolbarLayout {
     static let actionPlacement: ToolbarItemPlacement = .automatic
 }
 
+struct MainWindowActionItem: ToolbarContent {
+    let id: String
+    let title: String
+    let systemImage: String
+    var isEnabled = true
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(id: id, placement: MainWindowToolbarLayout.actionPlacement) {
+            Button(action: action) { Label(title, systemImage: systemImage) }
+                .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+                .disabled(!isEnabled)
+                .help(title)
+                .accessibilityIdentifier(id)
+        }
+    }
+}
+
 /// Keep toolbar spacing in the content column, after the sidebar separator.
 /// Attaching these actions to the outer split view puts spacers in the sidebar.
 struct MainWindowSplitView<Sidebar: View, Detail: View, Actions: ToolbarContent>: View {

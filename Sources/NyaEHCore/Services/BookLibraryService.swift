@@ -1376,6 +1376,7 @@ struct BookLibraryService: @unchecked Sendable {
                 translationLinks: summary.translationLinks,
                 isFollowed: summary.isFollowed,
                 count: summary.count,
+                latestBookAddedAt: summary.latestBookAddedAt,
                 visualProfile: profiles[summary.id]
             )
         }

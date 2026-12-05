@@ -1,0 +1,209 @@
+import AppKit
+import SwiftUI
+@testable import NyaEHCore
+
+@MainActor
+extension SearchToolbarProbe {
+    func checkManagement() async throws {
+        let management = [["management-create", "management-update"], ["management-task-center"], ["management-candidates"]]
+        let detail = [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["book-task-center"]]
+        let favorites = [["favorites-task-center"]]
+        let environmentName = try TestRuntime.current.get()?.name ?? ""
+        let allActions = Set((management + detail + favorites).flatMap { $0 })
+
+        func waitFor(_ name: String, _ condition: () -> Bool) async throws {
+            for _ in 0..<60 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            throw TestRuntime.failure("Timed out waiting for " + name)
+        }
+        func layout(_ groups: [[String]]) throws {
+            let items = window.toolbar?.items ?? []
+            let ids = items.map { $0.itemIdentifier.rawValue }
+            let expected = groups.flatMap { $0 }
+            try require(ids.filter(allActions.contains) == expected && !ids.contains("global-actions")
+                        && ids.contains("environment-title"), "Unexpected toolbar: " + ids.description)
+            guard let start = ids.firstIndex(of: expected[0]), start > 0 else { throw TestRuntime.failure("Missing actions") }
+            let positions = items[start...].map(\.itemIdentifier)
+            let spaces = groups.map { $0.map(NSToolbarItem.Identifier.init(rawValue:)) }
+            try require(items[start - 1].itemIdentifier == .flexibleSpace
+                        && positions == Array(spaces.joined(separator: [.space])), "Wrong toolbar separators: " + ids.description)
+            let hasCombinedTitle = input.elements(window).contains {
+                input.strings($0).contains { $0.hasPrefix(environmentName + " · ") }
+                    && input.frame($0).height < 40 && input.frame($0).maxY > window.frame.maxY - 50
+            }
+            try require(!hasCombinedTitle, "Visible combined window title")
+        }
+        func taskCenter() async throws {
+            try await press("task-center-button")
+            func showing() -> Bool {
+                NSApp.windows.filter(\.isVisible).map(WindowInput.init(window:)).contains { $0.find("task-center-panel") != nil }
+            }
+            try await waitFor("task center", showing)
+            try await press("task-center-button")
+            try await waitFor("task center dismissal") { !showing() }
+        }
+        func appearance(_ dark: Bool) async throws {
+            setAppearance(dark ? .dark : .light, true)
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            try await input.activateSearchTestWindow()
+            // AppKit's toolbar transitions independently of the hosted SwiftUI content.
+            try await Task.sleep(for: .milliseconds(800))
+        }
+
+        try await resize(1440)
+        try await appearance(false)
+        guard let root = window.contentView,
+              let sidebar = input.views(root).compactMap({ $0 as? NSTableView }).first(where: { $0.numberOfRows == 4 })
+        else { throw TestRuntime.failure("Missing sidebar") }
+        let disclosure = sidebar.rect(ofRow: 3)
+        input.click(at: sidebar.convert(.init(x: disclosure.midX, y: disclosure.midY), to: nil))
+        try await waitFor("management sidebar rows") { sidebar.numberOfRows >= 7 }
+        func visit(_ row: Int) async throws {
+            sidebar.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            try await Task.sleep(for: .milliseconds(460))
+        }
+        func clickFirstRow(_ title: L10nKey) async throws {
+            let text = localizer.string(title)
+            guard let button = input.find(text, prefix: true) else { throw TestRuntime.failure("Missing first row control " + text) }
+            let box = input.frame(button)
+            try require(box.height > 0 && box.maxY < window.frame.maxY - 45, "First row overlaps the toolbar")
+            input.click(at: window.convertPoint(fromScreen: .init(x: box.midX, y: box.midY)))
+            try await Task.sleep(for: .milliseconds(230))
+        }
+        for (row, name) in [(5, "series"), (6, "versions")] {
+            let series = row == 5
+            try await visit(row)
+            try layout(management)
+            try await photo(name)
+            try await clickFirstRow(.managementNewRecommendationsTab)
+            try await waitFor("first row recommendations") { input.find(localizer.string(.managementNoRecommendations)) != nil }
+            try await clickFirstRow(series ? .managementCollectionTab : .managementVersionTab)
+            if series {
+                // Only the seeded series member uses the large, clickable 72 x 100 cover.
+                guard let cover = input.elements(window).first(where: { node in
+                    let box = input.frame(node)
+                    return input.isButton(node) && abs(box.width - 72) < 2 && abs(box.height - 100) < 2
+                }) else {
+                    throw TestRuntime.failure("Missing series member cover: " + input.elements(window).filter(input.isButton)
+                        .map { input.strings($0).description + input.frame($0).debugDescription }.joined(separator: ", "))
+                }
+                _ = input.press(cover)
+                try await waitFor("book from series") { input.find("book-edit-metadata") != nil }
+                try layout(detail)
+                try await press("detail.back")
+                try await waitFor("restored series") { input.find("management-create") != nil }
+                try layout(management)
+            }
+            let originalCount = series ? catalog.collections.count : catalog.versionGroups.count
+            try await press("management-create")
+            try await waitFor("new " + name) { (series ? catalog.collections.count : catalog.versionGroups.count) == originalCount + 1 }
+            try await press("management-update")
+            try await waitFor(name + " recommendations") {
+                series ? !catalog.isRefreshingCollectionRecommendations && catalog.collectionRecommendationMessage != nil
+                    : !catalog.isRefreshingVersionRecommendations && catalog.versionRecommendationMessage != nil
+            }
+            try require(catalog.loadError == nil, "Recommendation refresh failed: " + (catalog.loadError ?? ""))
+            try await taskCenter()
+            func paneVisible() -> Bool { series ? preferences.isCollectionCandidateAreaVisible : preferences.isVersionCandidateAreaVisible }
+            let initial = paneVisible()
+            try await press("management-candidates")
+            try require(paneVisible() != initial, "Wide toggle did not save " + name)
+            if paneVisible() == series { try await press("management-candidates") }
+            try require(input.strings(try control("management-candidates")).contains(localizer.string(series ? .showCandidateArea : .hideCandidateArea)),
+                        "Incorrect wide pane action name")
+            if series {
+                for (target, neighbor) in [("management-create", "management-update"), ("management-update", "management-create"),
+                                           ("management-task-center", "management-candidates"), ("management-candidates", "management-task-center")] {
+                    try await verifyHover(targetID: target, neighborID: neighbor, prefix: target + "-")
+                }
+            }
+            try await appearance(true)
+            try await resize(920)
+            try await photo(name + "-dark-compact")
+            try await press("management-candidates")
+            try await waitFor("compact candidate sheet") { window.attachedSheet != nil }
+            try require(paneVisible() != series, "Temporary sheet changed wide preference")
+            try await resize(1440)
+            try await waitFor("compact sheet automatically dismissed") { window.attachedSheet == nil }
+            try await appearance(false)
+        }
+        try await visit(5)
+        try require(!preferences.isCollectionCandidateAreaVisible && preferences.isVersionCandidateAreaVisible,
+                    "Page changes mixed independent candidate preferences")
+        try await visit(4)
+        try layout(favorites)
+        try await taskCenter()
+        try await verifyHover(targetID: "favorites-task-center", neighborID: "environment-title", prefix: "favorite-tasks-")
+        try await photo("favorites")
+        try await appearance(true)
+        try await photo("favorites-dark")
+        try checkDarkTaskIcon(in: "favorites-dark", id: "favorites-task-center")
+        try await clickFirstRow(.advancedSearchRows)
+        try require(catalog.favoriteManagementLayout == .row, "Favorites layout picker did not switch to rows")
+        try await clickFirstRow(.advancedSearchCards)
+        try require(catalog.favoriteManagementLayout == .card, "Favorites layout picker did not restore cards")
+        guard let details = input.find(localizer.string(.details), role: "AXButton") else {
+            throw TestRuntime.failure("Missing favorite book detail button")
+        }
+        _ = input.press(details)
+        try await waitFor("book from favorites") { input.find("book-edit-metadata") != nil }
+        try layout(detail)
+        try require(input.isEnabled(try control("book-edit-metadata")) == true &&
+                    input.isEnabled(try control("book-fetch-metadata")) == false &&
+                    input.isEnabled(try control("book-rescan-cover")) == true, "Incorrect fixture detail command availability")
+        try await photo("book-dark")
+        try checkDarkTaskIcon(in: "book-dark", id: "book-task-center")
+        try await taskCenter()
+        try await appearance(false)
+        try await verifyHover(targetID: "book-edit-metadata", neighborID: "book-rescan-cover", prefix: "book-edit-")
+        try await verifyHover(targetID: "book-rescan-cover", neighborID: "book-edit-metadata", prefix: "book-rescan-")
+        let previous = NSApp.windows.filter(\.isVisible)
+        try await press("book-edit-metadata")
+        try await waitFor("metadata editor window") {
+            NSApp.windows.contains { $0.isVisible && $0.canBecomeKey && !previous.contains($0) }
+        }
+        NSApp.windows.first { $0.isVisible && $0.canBecomeKey && !previous.contains($0) }?.performClose(nil)
+        try await input.activateSearchTestWindow()
+        try await press("detail.back")
+        try await waitFor("favorites restored") { window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "favorites-task-center" } == true }
+        try layout(favorites)
+
+        try await visit(5)
+        for width: CGFloat in [620, 460, 340] {
+            try await resize(width)
+            if overflowButton() != nil && window.toolbar?.visibleItems?.contains(where: { $0.itemIdentifier.rawValue == "management-candidates" }) == false { break }
+        }
+        guard let overflow = overflowButton() else { throw TestRuntime.failure("Missing native management overflow") }
+        try await photo("management-overflow")
+        try await select(localizer.string(.showCandidateArea), from: overflow)
+        try await waitFor("sheet from overflow menu") { window.attachedSheet != nil }
+        try await resize(1440)
+        try await waitFor("return from overflow") { window.attachedSheet == nil }
+        try require(!preferences.isCollectionCandidateAreaVisible, "Overflow changed saved series preference")
+        try layout(management)
+    }
+
+    private func checkDarkTaskIcon(in capture: String, id: String) throws {
+        let data = try Data(contentsOf: folder.appending(path: "toolbar-" + capture + ".png"))
+        guard let view = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == id })?.view,
+              let image = NSBitmapImageRep(data: data)?.cgImage else {
+            throw TestRuntime.failure("Missing dark toolbar capture")
+        }
+        let center = view.convert(.init(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        // Restrict the sample to the SF Symbol, excluding the glass capsule border.
+        let scale = CGFloat(image.width) / window.frame.width
+        let box = CGRect(x: (center.x - 9) * scale, y: (window.frame.height - center.y - 9) * scale,
+                         width: 18 * scale, height: 18 * scale)
+        guard let crop = image.cropping(to: box) else { throw TestRuntime.failure("Missing task icon pixels") }
+        let bitmap = NSBitmapImageRep(cgImage: crop)
+        let bright = (0..<bitmap.pixelsHigh).contains { row in
+            (0..<bitmap.pixelsWide).contains { column in
+                (bitmap.colorAt(x: column, y: row)?.usingColorSpace(.deviceGray)?.whiteComponent ?? 0) > 0.55
+            }
+        }
+        try require(bright, "Dark toolbar task symbol lacks a visible light stroke: " + capture)
+    }
+
+}

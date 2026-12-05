@@ -83,19 +83,12 @@ public struct NyaEHScene: Scene {
             ContentView(
                 appModel: appModel,
                 preferences: preferences,
-                developmentConfiguration: developmentConfiguration
+                developmentConfiguration: developmentConfiguration,
+                environmentTitle: (try? TestRuntime.current.get())?.name
             )
                 .managedFocusAppearance()
                 .background {
                     if let runtime = try? TestRuntime.current.get() { TestWindowIdentity(name: runtime.name) }
-                }
-                .toolbar {
-                    if let runtime = try? TestRuntime.current.get() {
-                        ToolbarItem(placement: .principal) {
-                            Text(runtime.name).font(.caption)
-                        }
-                        .sharedBackgroundVisibility(.hidden)
-                    }
                 }
                 .frame(
                     minWidth: MainWindowGeometry.minimumContentSize.width,

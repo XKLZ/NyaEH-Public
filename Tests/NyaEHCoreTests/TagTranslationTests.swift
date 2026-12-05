@@ -380,6 +380,38 @@ struct TagTranslationTests {
         #expect(translated.first { $0.rawValue == "female:schoolgirl" }?.displayName == "schoolgirl")
     }
 
+    @Test("recent category arrivals use the newest linked edition, with followed tags first and stable ties")
+    func recentCategoryArrivals() throws {
+        let context = try makeContext()
+        let service = BookLibraryService(bookRepository: context.books, metadataRepository: context.metadata, tagRepository: context.tags)
+        func insert(_ time: Int64, tags: String) throws -> Int64 {
+            var book = sampleBook(hash: "book-\(time)", filepath: "/tmp/\(time).cbz")
+            book.createdAt = time
+            let id = try #require(context.books.insert(book).databaseID)
+            try context.tags.rebuildTags(forBookID: id, tagsJSON: tags)
+            return id
+        }
+        func summaries() throws -> [TagDisplaySummary] {
+            try service.tagSummaries(namespace: "group", isTagTranslationEnabled: false)
+        }
+        _ = try insert(1000, tags: #"["group:old","group:favorite","group:alpha","group:beta"]"#)
+        _ = try insert(2000, tags: #"["group:middle"]"#)
+        let newest = try insert(3000, tags: #"["group:alpha","group:beta"]"#)
+        let favorite = try #require(try summaries().first { $0.name == "favorite" })
+        try context.tags.setFollowed(tagID: favorite.id, isFollowed: true)
+        let tags = try summaries()
+        #expect(TagSummarySorter.sorted(tags, strategy: .recentlyAdded, direction: .descending).map(\.name)
+                == ["favorite", "alpha", "beta", "middle", "old"])
+        #expect(TagSummarySorter.sorted(tags, strategy: .recentlyAdded, direction: .ascending).map(\.name)
+                == ["favorite", "old", "middle", "alpha", "beta"])
+        var sameNames = tags.filter { $0.name == "alpha" || $0.name == "beta" }
+        for index in sameNames.indices { sameNames[index].displayText = "Same" }
+        #expect(TagSummarySorter.sorted(sameNames.reversed(), strategy: .recentlyAdded, direction: .descending).map(\.id)
+                == sameNames.map(\.id).sorted())
+        try context.books.delete(id: newest)
+        #expect(try summaries().first { $0.name == "alpha" }?.latestBookAddedAt == 1000)
+    }
+
     @Test("tag summary sorter follows display name and count direction")
     func tagSummarySorterUsesDisplayNameAndCountDirection() {
         let tags = [

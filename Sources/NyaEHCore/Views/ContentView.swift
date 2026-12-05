@@ -14,6 +14,7 @@ struct ContentView: View {
     let appModel: NyaEHAppModel
     @Bindable var preferences: AppPreferences
     let developmentConfiguration: NyaEHDevelopmentConfiguration?
+    let environmentTitle: String?
     @State private var cardActions: BookCardActions
     @State private var initialSidebarWidth: CGFloat
     // 主导航拆成“侧边栏 base + 详情 overlay path”。这样从作品/合集进入书籍时，
@@ -25,6 +26,7 @@ struct ContentView: View {
     @State private var routeScrollOffsetStore = WorkDetailRouteScrollOffsetStore()
     @State private var developmentTopic: UnifiedTopicVisit?
     @State private var advancedSearchFocusRequest = 0
+    @State private var searchToolbarSpace = SearchToolbarSpace.wide
     @State private var isSearchSyntaxHelpPresented = false
     @State private var routeStateResetToken = 0
     @State private var isTaskCenterPresented = false
@@ -32,11 +34,13 @@ struct ContentView: View {
     init(
         appModel: NyaEHAppModel,
         preferences: AppPreferences,
-        developmentConfiguration: NyaEHDevelopmentConfiguration?
+        developmentConfiguration: NyaEHDevelopmentConfiguration?,
+        environmentTitle: String? = nil
     ) {
         _cardActions = State(initialValue: BookCardActions(store: appModel.catalog, preferences: preferences))
         self.appModel = appModel
         self.preferences = preferences
+        self.environmentTitle = environmentTitle
         self.developmentConfiguration = developmentConfiguration
         // A window takes its initial width once. AppKit owns the divider after that.
         _initialSidebarWidth = State(
@@ -68,6 +72,7 @@ struct ContentView: View {
             )
         } detail: {
             LibraryContentView(
+                environmentTitle: environmentTitle,
                 baseDestination: $baseDestination,
                 detailPath: $detailPath,
                 developmentTopic: $developmentTopic,
@@ -101,6 +106,9 @@ struct ContentView: View {
                 },
                 routeScrollOffsetStore: routeScrollOffsetStore
             )
+            .onGeometryChange(for: SearchToolbarSpace.self) { geometry in
+                SearchToolbarSpace(detailWidth: geometry.size.width)
+            } action: { searchToolbarSpace = $0 }
         } actions: {
             mainWindowActions
         }
@@ -124,7 +132,7 @@ struct ContentView: View {
         }
         .environment(\.bookCardCatalog, store)
         .environment(\.bookCardFields, preferences.bookCardFields)
-        .toolbar(removing: usesImmersiveToolbar || showsTagCategoryToolbar ? .title : nil)
+        .toolbar(removing: usesImmersiveToolbar ? .title : nil)
         .toolbarBackgroundVisibility(usesImmersiveToolbar ? .hidden : .automatic, for: .windowToolbar)
         .focusedSceneValue(\.nyaehAppCommands, appCommandContext)
         .onExitCommand {
@@ -137,151 +145,121 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var mainWindowActions: some ToolbarContent {
-        if !showsTagCategoryToolbar {
+        if !showsTagCategoryToolbar, let environmentTitle {
+            ToolbarItem(id: "environment-title", placement: .principal) {
+                Text(environmentTitle).font(.caption)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+        if trailingToolbar != .page {
             ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
         }
-        if isSearchBaseVisible {
-            if !appModel.search.catalog.isCoverImageSearchActive {
-                ToolbarItem(id: "search-mode", placement: MainWindowToolbarLayout.actionPlacement) {
-                    SearchModeControl(
-                        selection: Binding(
-                            get: { appModel.search.catalog.advancedSearchMode },
-                            set: { appModel.search.catalog.setAdvancedSearchMode($0, isTagTranslationEnabled: preferences.isTagTranslationEnabled) }
-                        ),
-                        localizer: localizer,
-                        height: SearchScopeMenuMetrics.height
-                    )
-                }
-                .sharedBackgroundVisibility(.hidden)
-
-                ToolbarItem(id: "search-sorting", placement: MainWindowToolbarLayout.actionPlacement) {
-                    ControlGroup {
-                        SearchResultSortToolbarMenu(store: appModel.search, localizer: localizer)
-                        SearchResultDirectionToolbarButton(store: appModel.search, localizer: localizer)
-                    } label: {
-                        Label(localizer.string(.viewSortStrategy), systemImage: "arrow.up.arrow.down")
-                    }
-                    .controlGroupStyle(SearchToolbarGlassControlGroupStyle())
-                }
-                .sharedBackgroundVisibility(.hidden)
-
-                ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-            }
-
-            ToolbarItem(id: "search-display", placement: MainWindowToolbarLayout.actionPlacement) {
-                searchDisplayControls
-            }
-            .sharedBackgroundVisibility(.hidden)
-
-            ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-
-            ToolbarItem(id: "search-tools", placement: MainWindowToolbarLayout.actionPlacement) {
-                searchToolControls
-            }
-            .sharedBackgroundVisibility(.hidden)
-
-        } else if !showsTagCategoryToolbar {
-            if let visit = visibleTopicVisit {
-                ToolbarItem(id: "unified-topic-layout", placement: MainWindowToolbarLayout.actionPlacement) {
-                    UnifiedTopicLayoutMenu(visit: visit, localizer: localizer)
-                }
-            }
-            ToolbarItem(id: "global-actions", placement: MainWindowToolbarLayout.actionPlacement) {
-                ControlGroup {
-                    SettingsToolbarButton(localizer: localizer)
-                        .buttonStyle(SearchToolbarButtonStyle())
-                    TaskCenterToolbarButton(
-                        store: appModel.taskCenter,
-                        isPresented: $isTaskCenterPresented,
-                        localizer: localizer
-                    )
-                    .buttonStyle(SearchToolbarButtonStyle())
-                } label: {
-                    Label(localizer.string(.toolbarGlobalActions), systemImage: "ellipsis")
-                }
-                .controlGroupStyle(SearchToolbarGlassControlGroupStyle())
-            }
-            .sharedBackgroundVisibility(.hidden)
-        }
+        if trailingToolbar == .home { homePageActions }
+        if trailingToolbar == .search { searchPageActions }
+        if trailingToolbar == .favorites { taskCenterItem(id: "favorites-task-center") }
+        if trailingToolbar == .global { globalPageActions }
     }
 
-    private var searchToolControls: some View {
-        ControlGroup {
+    @ToolbarContentBuilder
+    private var homePageActions: some ToolbarContent {
+        ToolbarItem(id: "home-shuffle", placement: MainWindowToolbarLayout.actionPlacement) {
+            Button {
+                // Interaction preview until the home book picker is implemented.
+            } label: {
+                Label(localizer.string(.homeShuffle), systemImage: "shuffle")
+            }
+            .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+            .help(localizer.string(.homeShufflePreview))
+            .accessibilityLabel(localizer.string(.homeShufflePreview))
+            .accessibilityIdentifier("home-shuffle")
+        }
+        ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
+        taskCenterItem(id: "home-task-center")
+    }
+
+    @ToolbarContentBuilder
+    private var globalPageActions: some ToolbarContent {
+        if let visit = visibleTopicVisit {
+            ToolbarItem(id: "unified-topic-layout", placement: MainWindowToolbarLayout.actionPlacement) {
+                UnifiedTopicLayoutMenu(visit: visit, localizer: localizer)
+            }
+        }
+        ToolbarItem(id: "global-actions", placement: MainWindowToolbarLayout.actionPlacement) {
+            ControlGroup {
+                SettingsToolbarButton(localizer: localizer)
+                    .buttonStyle(SearchToolbarButtonStyle())
+                TaskCenterToolbarButton(
+                    store: appModel.taskCenter,
+                    isPresented: $isTaskCenterPresented,
+                    localizer: localizer
+                )
+                .buttonStyle(SearchToolbarButtonStyle())
+            } label: {
+                Label(localizer.string(.toolbarGlobalActions), systemImage: "ellipsis")
+            }
+            .controlGroupStyle(SearchToolbarGlassControlGroupStyle())
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+
+    @ToolbarContentBuilder
+    private var searchPageActions: some ToolbarContent {
+        if !appModel.catalog.isCoverImageSearchActive {
+            SearchModeControl(selection: Binding(
+                get: { appModel.catalog.advancedSearchMode },
+                set: { appModel.catalog.setAdvancedSearchMode($0, isTagTranslationEnabled: preferences.isTagTranslationEnabled) }
+            ), localizer: localizer)
+            ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
+            ToolbarItem(id: "search-sort-menu", placement: MainWindowToolbarLayout.actionPlacement) {
+                SearchResultSortToolbarMenu(store: appModel.search, localizer: localizer)
+            }
+            ToolbarItem(id: "search-sort-direction", placement: MainWindowToolbarLayout.actionPlacement) {
+                ToolbarSortDirectionButton(direction: Binding(
+                    get: { appModel.catalog.advancedSearchSortDirection },
+                    set: { appModel.catalog.advancedSearchSortDirection = $0 }
+                ), localizer: localizer)
+                .accessibilityIdentifier("search-sort-direction")
+            }
+        }
+        ToolbarItem(id: "search-grouping", placement: MainWindowToolbarLayout.actionPlacement) {
+            SearchGroupingToolbarButton(isIndividual: Binding(
+                get: { appModel.catalog.advancedSearchShowsIndividualBooks },
+                set: {
+                    appModel.catalog.advancedSearchShowsIndividualBooks = $0
+                    preferences.isAdvancedSearchCollectionMembersExpanded = $0
+                }
+            ), localizer: localizer)
+        }
+        ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
+        SearchResultLayoutControl(store: appModel.search, localizer: localizer,
+                                  expanded: searchToolbarSpace.expandsLayout(coverSearch: appModel.catalog.isCoverImageSearchActive))
+        ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
+        searchToolControls
+    }
+
+    @ToolbarContentBuilder
+    private var searchToolControls: some ToolbarContent {
+        ToolbarItem(id: "search-help", placement: MainWindowToolbarLayout.actionPlacement) {
             Button {
                 isSearchSyntaxHelpPresented.toggle()
             } label: {
                 Label(localizer.string(.advancedSearchSyntaxHelp), systemImage: "questionmark.circle")
             }
-            .buttonStyle(SearchToolbarButtonStyle())
+            .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
             .help(localizer.string(.advancedSearchSyntaxHelp))
             .popover(isPresented: $isSearchSyntaxHelpPresented, arrowEdge: .bottom) {
                 SearchSyntaxHelpPopover(localizer: localizer)
                     .buttonStyle(.automatic)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("search-syntax-panel")
             }
-
-            TaskCenterToolbarButton(
-                store: appModel.taskCenter,
-                isPresented: $isTaskCenterPresented,
-                localizer: localizer
-            )
-            .buttonStyle(SearchToolbarButtonStyle())
-
-            SettingsToolbarButton(localizer: localizer)
-                .buttonStyle(SearchToolbarButtonStyle())
-        } label: {
-            Label(localizer.string(.searchToolbarTools), systemImage: "ellipsis")
         }
-        .controlGroupStyle(SearchToolbarGlassControlGroupStyle())
+        taskCenterItem(id: "search-task-center")
     }
 
-    private var searchDisplayControls: some View {
-        ControlGroup {
-            SearchResultLayoutToolbarMenu(store: appModel.search, localizer: localizer)
-
-            Toggle(isOn: Binding(
-                get: { preferences.isAdvancedSearchHeaderPinned },
-                set: { isPinned in
-                    withAnimation(.snappy(duration: 0.24)) {
-                        preferences.isAdvancedSearchHeaderPinned = isPinned
-                    }
-                }
-            )) {
-                Label(
-                    localizer.string(preferences.isAdvancedSearchHeaderPinned ? .advancedSearchUnpinHeader : .advancedSearchPinHeader),
-                    systemImage: preferences.isAdvancedSearchHeaderPinned ? "pin.fill" : "pin.slash"
-                )
-            }
-            .toggleStyle(SearchToolbarToggleStyle())
-            .help(localizer.string(preferences.isAdvancedSearchHeaderPinned ? .advancedSearchUnpinHeader : .advancedSearchPinHeader))
-
-            Toggle(isOn: Binding(
-                get: { appModel.catalog.advancedSearchShowsIndividualBooks },
-                set: { showsIndividualBooks in
-                    appModel.catalog.advancedSearchShowsIndividualBooks = showsIndividualBooks
-                    preferences.isAdvancedSearchCollectionMembersExpanded = showsIndividualBooks
-                }
-            )) {
-                Label(
-                    localizer.string(
-                        appModel.catalog.advancedSearchShowsIndividualBooks
-                            ? .advancedSearchHideCollectionMembers
-                            : .advancedSearchShowCollectionMembers
-                    ),
-                    systemImage: appModel.catalog.advancedSearchShowsIndividualBooks
-                        ? "rectangle.stack.fill"
-                        : "rectangle.stack"
-                )
-            }
-            .toggleStyle(SearchToolbarToggleStyle())
-            .help(localizer.string(
-                appModel.catalog.advancedSearchShowsIndividualBooks
-                    ? .advancedSearchHideCollectionMembers
-                    : .advancedSearchShowCollectionMembers
-            ))
-        } label: {
-            Label(localizer.string(.searchToolbarDisplay), systemImage: "square.grid.3x3")
-        }
-        .controlGroupStyle(SearchToolbarGlassControlGroupStyle())
+    private func taskCenterItem(id: String) -> some ToolbarContent {
+        TaskCenterToolbarButton(store: appModel.taskCenter, isPresented: $isTaskCenterPresented, localizer: localizer)
+            .toolbarItem(id: id)
     }
 
     private var visibleTopicVisit: UnifiedTopicVisit? {
@@ -289,25 +267,36 @@ struct ContentView: View {
         return baseDestination == .developmentTools ? developmentTopic : nil
     }
 
-    private var isSearchBaseVisible: Bool {
-        guard detailPath.isEmpty else {
-            return false
-        }
-        if case .search = baseDestination {
-            return true
-        }
-        return false
-    }
-
     private var usesImmersiveToolbar: Bool {
         guard let route = detailPath.last else {
-            return baseDestination == .home
+            switch baseDestination {
+            case .home, .search, .tagCategory, .collectionManagement, .versionManagement, .favoriteManagement: return true
+            default: return false
+            }
         }
         switch route {
         case .workDetail, .characterDetail, .bookDetail:
             return true
         case .collectionDetail:
             return false
+        }
+    }
+
+    private enum TrailingToolbar {
+        case home, search, favorites, page, global
+    }
+
+    private var trailingToolbar: TrailingToolbar {
+        if let route = detailPath.last {
+            if case .bookDetail = route { return .page }
+            return .global
+        }
+        switch baseDestination {
+        case .home: return .home
+        case .search: return .search
+        case .favoriteManagement: return .favorites
+        case .collectionManagement, .versionManagement, .tagCategory: return .page
+        default: return .global
         }
     }
 
@@ -395,6 +384,12 @@ struct TaskCenterToolbarButton: View {
     @Binding var isPresented: Bool
     let localizer: AppLocalizer
 
+    func toolbarItem(id: String) -> some ToolbarContent {
+        ToolbarItem(id: id, placement: MainWindowToolbarLayout.actionPlacement) {
+            self.buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        }
+    }
+
     var body: some View {
         Button {
             isPresented.toggle()
@@ -479,6 +474,7 @@ private struct LibraryContentFeedbackPill: View {
 }
 
 private struct LibraryContentView: View {
+    let environmentTitle: String?
     @Binding var baseDestination: LibraryDestination
     @Binding var detailPath: [LibraryRoute]
     @Binding var developmentTopic: UnifiedTopicVisit?
@@ -520,6 +516,10 @@ private struct LibraryContentView: View {
     @State private var transientFeedback: LibraryContentTransientFeedback?
     @State private var transientFeedbackTask: Task<Void, Never>?
     @State private var pendingReaderBookID: LibraryBook.ID?
+
+    private var taskCenterButton: TaskCenterToolbarButton {
+        TaskCenterToolbarButton(store: appModel.taskCenter, isPresented: $isTaskCenterPresented, localizer: localizer)
+    }
 
     private let routeTransitionDuration: TimeInterval = 0.35
 
@@ -669,6 +669,7 @@ private struct LibraryContentView: View {
             )
         case .tagCategory(let category):
             TagCategoryView(
+                environmentTitle: environmentTitle,
                 store: appModel.tagDiscovery,
                 taskCenterStore: appModel.taskCenter,
                 category: category,
@@ -699,6 +700,7 @@ private struct LibraryContentView: View {
                 candidatePageSize: $collectionCandidatePageSize,
                 isCandidateAreaVisible: $preferences.isCollectionCandidateAreaVisible,
                 showsManagementToolbar: detailPath.isEmpty,
+                taskCenterButton: taskCenterButton,
                 localizer: localizer,
                 onSelect: { book in openBook(book, source: .management) }
             )
@@ -720,6 +722,7 @@ private struct LibraryContentView: View {
                 candidatePageSize: $versionCandidatePageSize,
                 isCandidateAreaVisible: $preferences.isVersionCandidateAreaVisible,
                 showsManagementToolbar: detailPath.isEmpty,
+                taskCenterButton: taskCenterButton,
                 localizer: localizer,
                 onSelect: { book in openBook(book, source: .management) },
                 onOpenReader: { book in
@@ -822,6 +825,8 @@ private struct LibraryContentView: View {
         case .bookDetail(let bookID):
             BookDetailView(
                 store: appModel.reading,
+                showsToolbar: detailPath.last == route,
+                taskCenterButton: taskCenterButton,
                 book: store.selectedBook ?? store.book(id: bookID),
                 metadataConfiguration: metadataConfiguration,
                 isTagTranslationEnabled: isTagTranslationEnabled,

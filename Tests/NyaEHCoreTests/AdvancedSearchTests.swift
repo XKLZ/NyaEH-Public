@@ -1267,6 +1267,12 @@ struct AdvancedSearchTests {
         #expect(narrow?.height == 122)
         #expect(narrow.map { $0.top + $0.height } == 214)
 
+        let besideTags = SearchSuggestionPlacement.make(
+            inputFrame: CGRect(x: 28, y: 40, width: 320, height: 44), trailingActionX: 286,
+            containerSize: CGSize(width: 380, height: 300), footerHeight: 70, suggestionCount: 3
+        )
+        #expect(besideTags.map { $0.left + $0.width } == 278)
+
         #expect(SearchSuggestionPlacement.make(
             inputFrame: CGRect(x: 28, y: 180, width: 320, height: 44),
             containerSize: CGSize(width: 340, height: 300),

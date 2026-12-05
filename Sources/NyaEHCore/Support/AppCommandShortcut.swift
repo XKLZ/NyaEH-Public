@@ -61,6 +61,7 @@ enum AppCommandID: String, CaseIterable {
     case setLayoutExpandedRow
     case setSortAlphabetical
     case setSortCount
+    case setSortRecentlyAdded
     case setSortAscending
     case setSortDescending
     case navigateHome
@@ -124,6 +125,7 @@ enum AppShortcutPreset {
         AppCommandShortcut(id: .setLayoutExpandedRow, menu: .view, titleKey: .advancedSearchExpanded, key: nil, modifiers: []),
         AppCommandShortcut(id: .setSortAlphabetical, menu: .view, titleKey: .tagSortAlphabetical, key: nil, modifiers: []),
         AppCommandShortcut(id: .setSortCount, menu: .view, titleKey: .tagSortCount, key: nil, modifiers: []),
+        AppCommandShortcut(id: .setSortRecentlyAdded, menu: .view, titleKey: .tagSortRecentlyAdded, key: nil, modifiers: []),
         AppCommandShortcut(id: .setSortAscending, menu: .view, titleKey: .sortAscending, key: nil, modifiers: []),
         AppCommandShortcut(id: .setSortDescending, menu: .view, titleKey: .sortDescending, key: nil, modifiers: []),
         AppCommandShortcut(id: .navigateHome, menu: .navigate, titleKey: .home, key: nil, modifiers: []),

@@ -43,6 +43,7 @@ struct FavoriteManagementView: View {
                 )
             }
         }
+        .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
         .navigationTitle(localizer.string(.favoriteManagement))
         .focusedSceneValue(\.nyaehViewCommands, viewCommandContext)
     }

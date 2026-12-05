@@ -81,6 +81,9 @@ struct NyaEHCommands: Commands {
                     viewOptionButton(.setSortCount, isSelected: viewCommands?.sortStrategy == .count, isEnabled: viewCommands?.sortStrategy != nil) {
                         viewCommands?.setSortStrategy(.count)
                     }
+                    viewOptionButton(.setSortRecentlyAdded, isSelected: viewCommands?.sortStrategy == .recentlyAdded, isEnabled: viewCommands?.sortStrategy != nil) {
+                        viewCommands?.setSortStrategy(.recentlyAdded)
+                    }
                 }
             }
             .disabled(viewCommands?.sortStrategy == nil && viewCommands?.searchResultSortKey == nil)

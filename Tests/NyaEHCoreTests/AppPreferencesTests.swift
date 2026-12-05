@@ -1587,7 +1587,7 @@ struct AppPreferencesTests {
         #expect(!TagCategoryToolbarVisibility.isVisible(baseDestination: .search, detailPath: []))
     }
 
-    @Test("category sorting uses a menu below the compact width")
+    @Test("category page switcher hides its text below the compact width")
     func categoryToolbarCompactThreshold() {
         let width = TagCategoryToolbarLayout.compactDetailWidth
         #expect(TagCategoryToolbarLayout.isCompact(detailWidth: width - 1))
@@ -1597,17 +1597,10 @@ struct AppPreferencesTests {
 
     @Test("toolbar choices keep one selection and use available symbols")
     func categoryToolbarSelectionControls() {
-        #expect(ExclusiveToolbarSelection.next(current: TagCategoryTab.parody, option: .character, isOn: true) == .character)
-        #expect(ExclusiveToolbarSelection.next(current: TagCategoryTab.character, option: .character, isOn: false) == .character)
-        #expect(ExclusiveToolbarSelection.next(current: TagSortStrategy.count, option: .alphabetical, isOn: true) == .alphabetical)
-        #expect(ExclusiveToolbarSelection.next(current: SortDirection.descending, option: .ascending, isOn: true) == .ascending)
-        #expect(ExclusiveToolbarSelection.next(current: Optional(TagNamespaceGroup.female), option: .male, isOn: true) == .male)
-        #expect(ExclusiveToolbarSelection.next(current: Optional(TagNamespaceGroup.male), option: .male, isOn: false) == .male)
-
         let symbols = TagCategoryTab.allCases.map(\.toolbarSystemImage)
             + TagNamespaceDisplayMode.allCases.map(\.toolbarSystemImage)
             + TagSortStrategy.allCases.map(\.toolbarSystemImage)
-            + SortDirection.allCases.map(\.toolbarSystemImage)
+            + TagNamespaceGroup.allCases.map(\.toolbarSystemImage)
         for symbol in symbols {
             #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil)
         }

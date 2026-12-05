@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct SearchResultSortToolbarMenu: View {
@@ -20,52 +21,143 @@ struct SearchResultSortToolbarMenu: View {
             .labelStyle(.titleAndIcon)
             .buttonStyle(.automatic)
         } label: {
-            SearchResultToolbarMenuLabel(systemImage: store.catalog.advancedSearchSortKey.systemImage)
+            ToolbarChoiceMenuLabel(title: localizer.string(.viewSortStrategy), systemImage: store.catalog.advancedSearchSortKey.systemImage)
         }
         .menuStyle(.button)
-        .buttonStyle(SearchToolbarButtonStyle())
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
         .menuIndicator(.hidden)
         .tint(.primary)
         .help(localizer.string(store.catalog.advancedSearchSortKey.titleKey))
         .accessibilityLabel(localizer.string(.viewSortStrategy))
         .accessibilityValue(localizer.string(store.catalog.advancedSearchSortKey.titleKey))
+        .accessibilityIdentifier("search-sort-menu")
     }
 }
 
-struct SearchResultDirectionToolbarButton: View {
-    let store: SearchStore
+struct ToolbarSortDirectionButton: View {
+    @Binding var direction: SortDirection
     let localizer: AppLocalizer
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
+        let ascending = direction == .ascending
+        let next = localizer.string(ascending ? .sortSwitchToDescending : .sortSwitchToAscending)
         Button {
-            store.catalog.advancedSearchSortDirection = store.catalog.advancedSearchSortDirection == .ascending
-                ? .descending : .ascending
+            direction = direction.next
         } label: {
-            Label(
-                localizer.string(store.catalog.advancedSearchSortDirection.titleKey),
-                systemImage: store.catalog.advancedSearchSortDirection == .ascending ? "arrow.up" : "arrow.down"
-            )
-            .labelStyle(.iconOnly)
+            Label {
+                Text(next)
+            } icon: {
+                let active = Color.primary
+                let inactive = active.opacity(0.30)
+                Image(systemName: "arrow.up.arrow.down")
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(ascending ? active : inactive, ascending ? inactive : active)
+                    .contentTransition(.interpolate)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: ascending)
+            }
         }
-        .buttonStyle(SearchToolbarButtonStyle())
-        .help(localizer.string(store.catalog.advancedSearchSortDirection.titleKey))
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .help(next)
         .accessibilityLabel(localizer.string(.sortDirection))
-        .accessibilityValue(localizer.string(store.catalog.advancedSearchSortDirection.titleKey))
+        .accessibilityValue(localizer.string(direction.titleKey))
     }
 }
 
-struct SearchResultLayoutToolbarMenu: View {
+struct SearchGroupingToolbarButton: View {
+    @Binding var isIndividual: Bool
+    let localizer: AppLocalizer
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let next = localizer.string(isIndividual ? .searchGroupedResults : .searchIndividualResults)
+        Button {
+            isIndividual.toggle()
+        } label: {
+            Label {
+                Text(next)
+            } icon: {
+                Image(systemName: isIndividual ? "document" : "document.on.document")
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isIndividual)
+            }
+        }
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .help(next)
+        .accessibilityLabel(localizer.string(.searchGroupingMode))
+        .accessibilityValue(localizer.string(isIndividual ? .searchIndividualResults : .searchGroupedResults))
+        .accessibilityIdentifier("search-grouping")
+    }
+}
+
+/// Detail-column breakpoints include the native title, inter-group spaces and sidebar separator.
+enum SearchToolbarSpace: Equatable {
+    case compact, intermediate, wide
+
+    init(detailWidth: CGFloat) {
+        if detailWidth >= 820 { self = .wide }
+        else if detailWidth >= 540 { self = .intermediate }
+        else { self = .compact }
+    }
+
+    func expandsLayout(coverSearch: Bool) -> Bool {
+        self == .wide || (self == .intermediate && coverSearch)
+    }
+}
+
+struct SearchResultLayoutControl: ToolbarContent {
+    let store: SearchStore
+    let localizer: AppLocalizer
+    let expanded: Bool
+
+    var body: some ToolbarContent {
+        if expanded {
+            ForEach(SearchResultLayout.allCases) { layout in
+                ToolbarItem(id: "search-layout-" + layout.rawValue, placement: MainWindowToolbarLayout.actionPlacement) {
+                    SearchLayoutButton(store: store, layout: layout, localizer: localizer)
+                }
+            }
+        } else {
+            ToolbarItem(id: "search-layout-menu", placement: MainWindowToolbarLayout.actionPlacement) {
+                SearchLayoutMenu(store: store, localizer: localizer)
+            }
+        }
+    }
+}
+
+private struct SearchLayoutButton: View {
+    let store: SearchStore
+    let layout: SearchResultLayout
+    let localizer: AppLocalizer
+
+    var body: some View {
+        let selected = store.catalog.advancedSearchResultLayout == layout
+        Button {
+            store.catalog.advancedSearchResultLayout = layout
+        } label: {
+            Label(localizer.string(layout.titleKey), systemImage: layout.searchToolbarSymbol)
+        }
+        .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true))
+        .help(localizer.string(layout.titleKey))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("search-layout-" + layout.rawValue)
+    }
+}
+
+private struct SearchLayoutMenu: View {
     let store: SearchStore
     let localizer: AppLocalizer
 
     var body: some View {
+        let selected = store.catalog.advancedSearchResultLayout
         Menu {
             Picker(localizer.string(.advancedSearchLayout), selection: Binding(
                 get: { store.catalog.advancedSearchResultLayout },
                 set: { store.catalog.advancedSearchResultLayout = $0 }
             )) {
                 ForEach(SearchResultLayout.allCases) { layout in
-                    Label(localizer.string(layout.titleKey), systemImage: layout.systemImage)
+                    Label(localizer.string(layout.titleKey), systemImage: layout.searchToolbarSymbol)
                         .tag(layout)
                 }
             }
@@ -74,30 +166,39 @@ struct SearchResultLayoutToolbarMenu: View {
             .labelStyle(.titleAndIcon)
             .buttonStyle(.automatic)
         } label: {
-            SearchResultToolbarMenuLabel(systemImage: store.catalog.advancedSearchResultLayout.systemImage)
+            ToolbarChoiceMenuLabel(title: localizer.string(.advancedSearchLayout), systemImage: selected.searchToolbarSymbol)
         }
         .menuStyle(.button)
-        .buttonStyle(SearchToolbarButtonStyle())
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
         .menuIndicator(.hidden)
         .tint(.primary)
-        .help(localizer.string(store.catalog.advancedSearchResultLayout.titleKey))
+        .help(localizer.string(selected.titleKey))
         .accessibilityLabel(localizer.string(.advancedSearchLayout))
-        .accessibilityValue(localizer.string(store.catalog.advancedSearchResultLayout.titleKey))
+        .accessibilityValue(localizer.string(selected.titleKey))
+        .accessibilityIdentifier("search-layout-menu")
     }
 }
 
-private struct SearchResultToolbarMenuLabel: View {
+struct ToolbarChoiceMenuLabel: View {
+    let title: String
     let systemImage: String
+    var abbreviation: String? = nil
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: systemImage)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
+        Label {
+            Text(title)
+        } icon: {
+            HStack(spacing: 5) {
+                if let abbreviation {
+                    Text(verbatim: abbreviation).font(.system(size: 14, weight: .semibold))
+                } else {
+                    Image(systemName: systemImage)
+                }
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .accessibilityHidden(true)
         }
-        // The menu's button style owns symbol sizing, just as it does for the
-        // adjacent buttons. A legacy popup cell otherwise substitutes small icons.
-        .accessibilityHidden(true)
     }
 }
 
@@ -127,6 +228,7 @@ extension View {
 struct SearchToolbarButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     var isSelected = false
+    var showsHover = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -136,23 +238,54 @@ struct SearchToolbarButtonStyle: ButtonStyle {
             .padding(.horizontal, 6)
             .frame(minWidth: 30, minHeight: 30)
             .foregroundStyle(.primary)
-            .background(
-                .primary.opacity(isSelected ? 0.12 : (configuration.isPressed ? 0.1 : 0)),
-                in: Capsule()
-            )
+            .modifier(SearchToolbarHighlight(selected: isSelected, pressed: configuration.isPressed, tracksHover: showsHover && isEnabled))
             .contentShape(Capsule())
             .opacity(isEnabled ? 1 : 0.4)
     }
 }
 
-struct SearchToolbarToggleStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Button {
-            configuration.isOn.toggle()
-        } label: {
-            configuration.label
-        }
-        .buttonStyle(SearchToolbarButtonStyle(isSelected: configuration.isOn))
-        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
+private struct SearchToolbarHighlight: ViewModifier {
+    let selected: Bool
+    let pressed: Bool
+    let tracksHover: Bool
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let opacity = (selected ? 0.13 : 0.0) + (pressed ? 0.12 : (hovering ? 0.08 : 0))
+        content
+            .background {
+                Capsule()
+                    .fill(.primary.opacity(opacity))
+                    .animation(tracksHover && !reduceMotion ? .easeOut(duration: 0.10) : nil, value: opacity)
+            }
+            .background { if tracksHover { SearchToolbarHoverSurface(hovering: $hovering) } }
+    }
+}
+
+/// Each native toolbar item hosts a separate SwiftUI root. Track rollover on that
+/// item's bounds while leaving mouse clicks and keyboard focus with its button.
+private struct SearchToolbarHoverSurface: NSViewRepresentable {
+    @Binding var hovering: Bool
+
+    func makeNSView(context: Context) -> Surface {
+        let view = Surface()
+        view.addTrackingArea(NSTrackingArea(rect: .zero,
+            options: [.inVisibleRect, .mouseEnteredAndExited, .activeInKeyWindow], owner: view, userInfo: nil))
+        return view
+    }
+    func updateNSView(_ view: Surface, context: Context) {
+        view.onHover = { hovering = $0 }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Surface, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
+    final class Surface: NSView {
+        var onHover: ((Bool) -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func mouseEntered(with event: NSEvent) { onHover?(true) }
+        override func mouseExited(with event: NSEvent) { onHover?(false) }
     }
 }

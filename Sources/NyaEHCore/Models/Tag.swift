@@ -39,6 +39,7 @@ struct TagSummary: Equatable, Sendable {
     var translationLinks: [String]
     var isFollowed: Bool
     var count: Int
+    var latestBookAddedAt: Int64?
 
     init(
         id: Tag.DatabaseID,
@@ -49,7 +50,8 @@ struct TagSummary: Equatable, Sendable {
         translationIntro: String? = nil,
         translationLinks: [String] = [],
         isFollowed: Bool = false,
-        count: Int
+        count: Int,
+        latestBookAddedAt: Int64? = nil
     ) {
         self.id = id
         self.namespace = namespace
@@ -60,6 +62,7 @@ struct TagSummary: Equatable, Sendable {
         self.translationLinks = translationLinks
         self.isFollowed = isFollowed
         self.count = count
+        self.latestBookAddedAt = latestBookAddedAt
     }
 }
 
@@ -76,6 +79,7 @@ struct TagDisplaySummary: Identifiable, Equatable, Sendable {
     var translationLinks: [String] = []
     var isFollowed: Bool
     var count: Int
+    var latestBookAddedAt: Int64?
     var visualProfile: TagVisualProfile?
 
     init(
@@ -88,6 +92,7 @@ struct TagDisplaySummary: Identifiable, Equatable, Sendable {
         translationLinks: [String] = [],
         isFollowed: Bool = false,
         count: Int,
+        latestBookAddedAt: Int64? = nil,
         visualProfile: TagVisualProfile? = nil
     ) {
         let parsedDisplayName = TagDisplayName(markdown: displayName)
@@ -103,6 +108,7 @@ struct TagDisplaySummary: Identifiable, Equatable, Sendable {
         self.translationLinks = translationLinks
         self.isFollowed = isFollowed
         self.count = count
+        self.latestBookAddedAt = latestBookAddedAt
         self.visualProfile = visualProfile
     }
 }
@@ -397,6 +403,7 @@ enum TagNamespaceDisplayMode: String, CaseIterable, Identifiable, Sendable {
 enum TagSortStrategy: String, CaseIterable, Identifiable, Sendable {
     case alphabetical
     case count
+    case recentlyAdded
 
     var id: String { rawValue }
 
@@ -406,6 +413,8 @@ enum TagSortStrategy: String, CaseIterable, Identifiable, Sendable {
             return .tagSortAlphabetical
         case .count:
             return .tagSortCount
+        case .recentlyAdded:
+            return .tagSortRecentlyAdded
         }
     }
 }
@@ -439,6 +448,14 @@ enum TagSummarySorter {
 
             let result: ComparisonResult
             switch strategy {
+            case .recentlyAdded:
+                if lhs.latestBookAddedAt == rhs.latestBookAddedAt {
+                    let nameOrder = lhs.displayText.localizedCaseInsensitiveCompare(rhs.displayText)
+                    return nameOrder == .orderedSame ? lhs.id < rhs.id : nameOrder == .orderedAscending
+                }
+                guard let left = lhs.latestBookAddedAt else { return false }
+                guard let right = rhs.latestBookAddedAt else { return true }
+                result = left < right ? .orderedAscending : .orderedDescending
             case .alphabetical:
                 result = lhs.displayText.localizedCaseInsensitiveCompare(rhs.displayText)
             case .count:

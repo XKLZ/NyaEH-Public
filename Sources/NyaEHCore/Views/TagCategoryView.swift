@@ -4,6 +4,7 @@ import AppKit
 import SwiftUI
 
 struct TagCategoryView: View {
+    let environmentTitle: String?
     @Bindable var store: TagDiscoveryStore
     let taskCenterStore: TaskCenterStore
     let category: TagCategory
@@ -16,6 +17,7 @@ struct TagCategoryView: View {
 
     @State private var sortStrategy: TagSortStrategy = .count
     @State private var sortDirection: SortDirection = .descending
+    @FocusState private var focusedSegment: String?
     @State private var selectedTab: TagCategoryTab = .artist
     @State private var displayMode: TagNamespaceDisplayMode = .grouped
     @State private var selectedNamespaceGroup: TagNamespaceGroup?
@@ -46,61 +48,34 @@ struct TagCategoryView: View {
                         .readTagCategoryFooterHeight()
                 }
             }
+            .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
             .toolbar {
                 if isActive {
-                    if category == .tags {
-                        ToolbarItemGroup(placement: .navigation) {
-                            ForEach(TagNamespaceToolbarMenu.displayOrder) { mode in
-                                selectionToggle(
-                                    option: mode,
-                                    selection: $displayMode,
-                                    titleKey: mode.titleKey,
-                                    systemImage: mode.toolbarSystemImage
-                                )
-                            }
-                            if TagNamespaceToolbarMenu.shouldShow(
-                                displayMode: displayMode,
-                                hasGroups: !availableNamespaceGroups.isEmpty
-                            ) {
-                                namespaceGroupMenu
-                            }
-                        }
-                    } else {
-                        ToolbarItemGroup(placement: .navigation) {
-                            ForEach(category.tabs) { tab in
-                                selectionToggle(
-                                    option: tab,
-                                    selection: $selectedTab,
-                                    titleKey: tab.titleKey,
-                                    systemImage: tab.toolbarSystemImage
-                                )
-                            }
-                        }
-                    }
-                    ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
-                    if TagCategoryToolbarLayout.isCompact(detailWidth: proxy.size.width) {
-                        ToolbarItemGroup(placement: MainWindowToolbarLayout.actionPlacement) {
-                            compactSortingMenu
-                        }
-                    } else {
-                        ToolbarItem(placement: MainWindowToolbarLayout.actionPlacement) {
-                            sortStrategyGlassGroup
+                    if let environmentTitle {
+                        ToolbarItem(id: "category-environment", placement: .navigation) {
+                            Text(environmentTitle).font(.caption)
                         }
                         .sharedBackgroundVisibility(.hidden)
-                        ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-                        ToolbarItem(placement: MainWindowToolbarLayout.actionPlacement) {
-                            directionButton
-                        }
+                    }
+                    ToolbarItem(id: "category-pages", placement: .principal) {
+                        pageSwitcher(compact: TagCategoryToolbarLayout.isCompact(detailWidth: proxy.size.width))
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                    ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
+                    ToolbarItem(id: "category-sort", placement: MainWindowToolbarLayout.actionPlacement) {
+                        sortMenu
+                    }
+                    ToolbarItem(id: "category-direction", placement: MainWindowToolbarLayout.actionPlacement) {
+                        ToolbarSortDirectionButton(direction: $sortDirection, localizer: localizer)
+                            .accessibilityIdentifier("category-direction")
                     }
                     ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-                    ToolbarItemGroup(placement: MainWindowToolbarLayout.actionPlacement) {
-                        SettingsToolbarButton(localizer: localizer)
-                        TaskCenterToolbarButton(
-                            store: taskCenterStore,
-                            isPresented: $isTaskCenterPresented,
-                            localizer: localizer
-                        )
+                    ToolbarItem(id: "category-tasks", placement: MainWindowToolbarLayout.actionPlacement) {
+                        TaskCenterToolbarButton(store: taskCenterStore, isPresented: $isTaskCenterPresented, localizer: localizer)
+                            .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
                     }
+                    ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
+                    DefaultToolbarItem(kind: .search, placement: MainWindowToolbarLayout.actionPlacement)
                 }
             }
         }
@@ -198,118 +173,102 @@ struct TagCategoryView: View {
         )
     }
 
-    private var namespaceGroupMenu: some View {
-        let groups = availableNamespaceGroups
-        let title = localizer.string(selectedNamespaceGroup?.titleKey ?? .tagDisplayGrouped)
-        return Menu {
-            ForEach(groups) { group in
-                Toggle(
-                    localizer.string(group.titleKey),
-                    isOn: ExclusiveToolbarSelection.binding(
-                        selection: $selectedNamespaceGroup,
-                        option: Optional(group)
-                    )
-                )
-            }
-        } label: {
-            Label(title, systemImage: "square.grid.2x2")
-        }
-        .labelStyle(.iconOnly)
-        .help(title)
-        .accessibilityLabel(title)
-    }
-
-    private var sortStrategyGlassGroup: some View {
+    private func pageSwitcher(compact: Bool) -> some View {
         HStack(spacing: 2) {
-            sortStrategyButton(.alphabetical)
-            sortStrategyButton(.count)
+            if category == .tags {
+                segments(TagNamespaceToolbarMenu.displayOrder, selection: $displayMode, compact: compact)
+                if let selectedNamespaceGroup, TagNamespaceToolbarMenu.shouldShow(displayMode: displayMode, hasGroups: !availableNamespaceGroups.isEmpty) {
+                    Divider().frame(height: 17)
+                    namespaceMenu(selected: selectedNamespaceGroup)
+                }
+            } else {
+                segments(category.tabs, selection: $selectedTab, compact: compact)
+            }
         }
         .padding(3)
         .glassEffect(.regular, in: Capsule())
-        .animation(.snappy(duration: 0.18), value: sortStrategy)
+        .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(localizer.string(.tagSortStrategy))
+        .accessibilityIdentifier("category-pages")
     }
 
-    private func sortStrategyButton(_ strategy: TagSortStrategy) -> some View {
-        let title = localizer.string(strategy.titleKey)
-        let isSelected = sortStrategy == strategy
-        return Button {
-            sortStrategy = strategy
-        } label: {
-            Group {
-                if strategy == .alphabetical {
-                    Text("Ab")
-                        .font(.system(size: 14, weight: .semibold))
-                } else {
-                    Image(systemName: "number")
-                        .font(.system(size: 16, weight: .medium))
-                }
-            }
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .frame(width: 32, height: 30)
-            .background {
-                if isSelected {
-                    Circle().fill(Color.accentColor)
-                }
-            }
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private var directionButton: some View {
-        let nextTitle = localizer.string(sortDirection.next == .ascending ? .sortSwitchToAscending : .sortSwitchToDescending)
-        return Button {
-            sortDirection = sortDirection.next
-        } label: {
-            Label(nextTitle, systemImage: sortDirection.toolbarSystemImage)
-        }
-        .labelStyle(.iconOnly)
-        .help(nextTitle)
-        .accessibilityLabel(nextTitle)
-    }
-
-    private func selectionToggle<Option: Equatable & Sendable>(
-        option: Option,
-        selection: Binding<Option>,
-        titleKey: L10nKey,
-        systemImage: String
-    ) -> some View {
-        let title = localizer.string(titleKey)
-        return Toggle(isOn: ExclusiveToolbarSelection.binding(selection: selection, option: option)) {
-            Label(title, systemImage: systemImage)
-        }
-        .toggleStyle(.button)
-        .labelStyle(.iconOnly)
-        .help(title)
-        .accessibilityLabel(title)
-    }
-
-    private var compactSortingMenu: some View {
-        Menu {
-            Picker(localizer.string(.tagSortStrategy), selection: $sortStrategy) {
-                ForEach(TagSortStrategy.allCases) { strategy in
-                    Text(localizer.string(strategy.titleKey)).tag(strategy)
-                }
-            }
+    private func segments<Option: CategoryToolbarOption>(_ options: [Option], selection: Binding<Option>, compact: Bool) -> some View {
+        ForEach(options) { option in
+            let title = localizer.string(option.titleKey)
+            let selected = selection.wrappedValue == option
             Button {
-                sortDirection = sortDirection.next
+                selection.wrappedValue = option
             } label: {
-                Label(
-                    localizer.string(sortDirection.next == .ascending ? .sortSwitchToAscending : .sortSwitchToDescending),
-                    systemImage: sortDirection.toolbarSystemImage
-                )
+                HStack(spacing: 6) {
+                    Image(systemName: option.toolbarSystemImage)
+                    if !compact { Text(title).font(.body) }
+                }
+                .frame(minWidth: compact ? 26 : 81)
             }
-        } label: {
-            Label(localizer.string(.tagSortStrategy), systemImage: "arrow.up.arrow.down")
+            .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true))
+            .focusable()
+            .focused($focusedSegment, equals: option.rawValue)
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .space, .return]) { key in
+                if key.key == .space || key.key == .return {
+                    selection.wrappedValue = option
+                    return .handled
+                }
+                guard let next = key.key == .leftArrow ? options.first : options.last else { return .ignored }
+                selection.wrappedValue = next
+                focusedSegment = next.rawValue
+                return .handled
+            }
+            .help(title)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("category-page-" + option.rawValue)
         }
-        .labelStyle(.iconOnly)
-        .accessibilityLabel(localizer.string(.tagSortStrategy))
-        .help(localizer.string(.tagSortStrategy))
+    }
+
+    private func namespaceMenu(selected: TagNamespaceGroup) -> some View {
+        let title = localizer.string(selected.titleKey)
+        return Menu {
+            Picker(localizer.string(.tagDisplayGrouped), selection: $selectedNamespaceGroup) {
+                ForEach(availableNamespaceGroups) { group in
+                    Label(localizer.string(group.titleKey), systemImage: group.toolbarSystemImage).tag(Optional(group))
+                }
+            }
+            .pickerStyle(.inline).labelsHidden().labelStyle(.titleAndIcon)
+        } label: {
+            ToolbarChoiceMenuLabel(title: title, systemImage: selected.toolbarSystemImage)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .tint(.primary)
+        .help(title)
+        .accessibilityLabel(localizer.string(.tagDisplayGrouped))
+        .accessibilityValue(title)
+        .accessibilityIdentifier("category-namespace")
+    }
+
+    private var sortMenu: some View {
+        let title = localizer.string(.tagSortStrategy)
+        let value = localizer.string(sortStrategy.titleKey)
+        return Menu {
+            Picker(title, selection: $sortStrategy) {
+                ForEach(TagSortStrategy.allCases) { strategy in
+                    Label(localizer.string(strategy.titleKey), systemImage: strategy.toolbarSystemImage).tag(strategy)
+                }
+            }
+            .pickerStyle(.inline).labelsHidden().labelStyle(.titleAndIcon)
+        } label: {
+            ToolbarChoiceMenuLabel(title: title, systemImage: sortStrategy.toolbarSystemImage,
+                                   abbreviation: sortStrategy == .alphabetical ? "Ab" : nil)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .tint(.primary)
+        .help(value)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+        .accessibilityIdentifier("category-sort")
     }
 
     private var followedToggle: some View {
@@ -473,7 +432,10 @@ struct TagCategoryView: View {
     }
 
     private var availableNamespaceGroups: [TagNamespaceGroup] {
-        groupedTagSummaries().map(\.group)
+        TagNamespaceGroup.allCases.filter { group in
+            let tags = store.catalog.tagSummaries(for: group, isTagTranslationEnabled: isTagTranslationEnabled)
+            return showsFollowedOnly ? tags.contains(where: \.isFollowed) : !tags.isEmpty
+        }
     }
 
     private func groupedTagSummaries() -> [(group: TagNamespaceGroup, tags: [TagDisplaySummary])] {
@@ -544,22 +506,9 @@ struct TagCategoryView: View {
     }
 }
 
-enum ExclusiveToolbarSelection {
-    static func next<Option: Equatable & Sendable>(current: Option, option: Option, isOn: Bool) -> Option {
-        isOn ? option : current
-    }
-
-    static func binding<Option: Equatable & Sendable>(selection: Binding<Option>, option: Option) -> Binding<Bool> {
-        Binding(
-            get: { selection.wrappedValue == option },
-            set: { isOn in
-                let updated = next(current: selection.wrappedValue, option: option, isOn: isOn)
-                if updated != selection.wrappedValue {
-                    selection.wrappedValue = updated
-                }
-            }
-        )
-    }
+private protocol CategoryToolbarOption: Identifiable, RawRepresentable, Equatable where RawValue == String {
+    var titleKey: L10nKey { get }
+    var toolbarSystemImage: String { get }
 }
 
 enum TagNamespaceToolbarMenu {
@@ -585,22 +534,34 @@ private struct ActiveTagCategorySearch: ViewModifier {
     }
 }
 
-extension TagCategoryTab {
+extension TagCategoryTab: CategoryToolbarOption {
     var toolbarSystemImage: String {
         switch self {
         case .artist: "paintbrush.pointed"
         case .group: "person.3"
-        case .parody: "rectangle.stack"
-        case .character: "person.crop.square"
+        case .parody: "text.below.photo"
+        case .character: "person.text.rectangle"
         }
     }
 }
 
-extension TagNamespaceDisplayMode {
+extension TagNamespaceDisplayMode: CategoryToolbarOption {
     var toolbarSystemImage: String {
         switch self {
-        case .grouped: "square.grid.2x2"
+        case .grouped: "list.bullet.below.rectangle"
         case .flat: "list.bullet"
+        }
+    }
+}
+
+extension TagNamespaceGroup {
+    var toolbarSystemImage: String {
+        switch self {
+        case .female: "figure.stand.dress"
+        case .male: "figure.stand"
+        case .mixed: "figure.2.right.holdinghands"
+        case .location: "mappin.and.ellipse"
+        case .other: "ellipsis"
         }
     }
 }
@@ -610,6 +571,7 @@ extension TagSortStrategy {
         switch self {
         case .alphabetical: "textformat.abc"
         case .count: "number"
+        case .recentlyAdded: "clock.badge"
         }
     }
 }
@@ -617,13 +579,6 @@ extension TagSortStrategy {
 extension SortDirection {
     var next: Self {
         self == .ascending ? .descending : .ascending
-    }
-
-    var toolbarSystemImage: String {
-        switch self {
-        case .ascending: "arrow.up"
-        case .descending: "arrow.down"
-        }
     }
 }
 

@@ -5,6 +5,8 @@ import SwiftUI
 
 struct BookDetailView: View {
     @Bindable var store: ReadingStore
+    let showsToolbar: Bool
+    let taskCenterButton: TaskCenterToolbarButton
     let book: LibraryBook?
     let metadataConfiguration: GalleryMetadataFetchConfiguration
     let isTagTranslationEnabled: Bool
@@ -78,6 +80,25 @@ struct BookDetailView: View {
             }
         }
         .navigationTitle(localizer.string(.details))
+        .toolbar {
+            if showsToolbar {
+                ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
+                if let book = book ?? store.catalog.selectedBook {
+                    MainWindowActionItem(id: "book-edit-metadata", title: localizer.string(.editMetadata),
+                                         systemImage: "square.and.pencil") { editMetadata(for: book) }
+                    MainWindowActionItem(id: "book-fetch-metadata", title: localizer.string(.fetchMetadata),
+                                         systemImage: "arrow.down.doc", isEnabled: canFetchMetadataCommand(for: book)) {
+                        fetchMetadata(for: book)
+                    }
+                    MainWindowActionItem(id: "book-rescan-cover", title: localizer.string(.rescanCover),
+                                         systemImage: "photo.badge.arrow.down", isEnabled: canRescanCoverCommand) {
+                        rescanCover(for: book)
+                    }
+                    ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
+                }
+                taskCenterButton.toolbarItem(id: "book-task-center")
+            }
+        }
         .task(id: readerLaunchRequestBookID) {
             guard let requestID = readerLaunchRequestBookID,
                   let currentBook = book ?? store.catalog.selectedBook,
@@ -142,32 +163,6 @@ struct BookDetailView: View {
             .animation(contentReplacementAnimation, value: book.id)
         }
         .focusedSceneValue(\.nyaehBookCommands, bookCommandContext(for: book, title: title))
-        .toolbar {
-            ToolbarItemGroup {
-                Button {
-                    editMetadata(for: book)
-                } label: {
-                    Label(localizer.string(.editMetadata), systemImage: "square.and.pencil")
-                }
-                .help(localizer.string(.editMetadata))
-
-                Button {
-                    fetchMetadata(for: book)
-                } label: {
-                    Label(localizer.string(.fetchMetadata), systemImage: "arrow.down.doc")
-                }
-                .disabled(!canFetchMetadataCommand(for: book))
-                .help(localizer.string(.fetchMetadata))
-
-                Button {
-                    rescanCover(for: book)
-                } label: {
-                    Label(localizer.string(.rescanCover), systemImage: "photo.badge.arrow.down")
-                }
-                .disabled(!canRescanCoverCommand)
-                .help(localizer.string(.rescanCover))
-            }
-        }
         .onAppear {
             consumeExternalTransitionShellIfNeeded()
             startDetailSession(for: book.id)

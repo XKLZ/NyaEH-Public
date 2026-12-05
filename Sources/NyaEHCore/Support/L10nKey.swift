@@ -191,6 +191,8 @@ enum L10nKey: String, CaseIterable, Sendable {
     case gallerySearchSite
     case hash
     case home
+    case homeShuffle
+    case homeShufflePreview
     case homeInsights
     case homeInsightAuthors
     case homeInsightCharacters
@@ -583,6 +585,9 @@ enum L10nKey: String, CaseIterable, Sendable {
     case advancedSearchLayout
     case advancedSearchMode
     case searchToolbarTools
+    case searchGroupingMode
+    case searchGroupedResults
+    case searchIndividualResults
     case searchToolbarDisplay
     case toolbarGlobalActions
     case advancedSearchQueryControls
@@ -747,6 +752,7 @@ enum L10nKey: String, CaseIterable, Sendable {
     case tagNamespaceReclass
     case tagSortAlphabetical
     case tagSortCount
+    case tagSortRecentlyAdded
     case tagSortStrategy
     case sortSwitchToAscending
     case sortSwitchToDescending

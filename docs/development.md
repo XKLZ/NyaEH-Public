@@ -43,6 +43,10 @@ macOS 还会在自己的偏好目录自动记录这个窗口的位置和分栏�
 
 运行 `./script/verify.sh search-filters` 可在隔离窗口验证首页 1、6、7、8 本的布局、同日多批共用日期搜索、行内日期与单层类型菜单、输入法组字、封面结果切回文字搜索、工具栏模式，以及浅色和深色窄窗口下的范围图标。
 
+运行 `./script/verify.sh category-toolbar` 可在隔离书库验证三个类别页的中央切换、排序、原生搜索及窄窗口溢出，并保存布局截图。
+
+运行 `./script/verify.sh management-toolbar` 可验证系列、版本、收藏和书籍详情的顶栏分组、候选栏偏好及原生溢出菜单。
+
 首轮元数据查询的可复现计时在 `swift test --filter firstRoundTiming`。同一组合成书分别按旧策略和现行策略执行，分别统计 HTTP 请求数、主动等待和模拟网络耗时。
 
 ### 角色 Hero 原生窗口验收

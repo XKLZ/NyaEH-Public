@@ -32,20 +32,17 @@ struct SearchDateFilterButton: View {
     var body: some View {
         HStack(spacing: 8) {
             Button {
-                if expanded { commit() }
+                if expanded { calendar = nil; commit() }
                 expanded.toggle()
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "calendar")
-                    Text(localizer.string(.searchDateFilter))
-                    Image(systemName: expanded ? "chevron.left" : "chevron.right").imageScale(.small)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: height - 4)
-                .background(.primary.opacity(applied == nil ? 0 : 0.14), in: Capsule())
-                .contentShape(Capsule())
+                Image(systemName: "calendar")
+                    .frame(width: height - 4, height: height - 4)
+                    .background(.primary.opacity(applied == nil ? 0 : 0.14), in: Capsule())
+                    .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .help(applied?.summary(localizer) ?? localizer.string(.searchDateFilter))
+            .accessibilityLabel(localizer.string(.searchDateFilter))
             .accessibilityValue(applied?.summary(localizer) ?? localizer.string(.searchDateUnbounded))
             .accessibilityIdentifier("search-date-filter")
 
@@ -58,6 +55,7 @@ struct SearchDateFilterButton: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .buttonStyle(.borderless)
+                .tint(.primary)
                 .fixedSize()
                 .accessibilityIdentifier("search-date-type")
 
@@ -78,7 +76,10 @@ struct SearchDateFilterButton: View {
         .frame(height: height)
         .glassEffect(.regular.interactive(), in: Capsule())
         .onChange(of: focused) { previous, _ in
-            if previous != nil { commit() }
+            if let previous {
+                if calendar == previous { calendar = nil }
+                commit()
+            }
         }
         .onChange(of: field) { _, _ in commit() }
         .onChange(of: applied) { _, value in
@@ -92,39 +93,42 @@ struct SearchDateFilterButton: View {
     private func endpoint(_ end: Endpoint, text: Binding<String>, label: L10nKey) -> some View {
         HStack(spacing: 4) {
             Text(localizer.string(label))
-            HStack(spacing: 2) {
-                TextField("YYYY-MM-DD", text: text)
-                    .textFieldStyle(.plain)
-                    .font(.caption.monospacedDigit())
-                    .frame(width: 78)
-                    .focused($focused, equals: end)
-                    .onSubmit { commit() }
-                    .accessibilityLabel(localizer.string(label))
-                    .accessibilityIdentifier("search-date-" + end.rawValue)
-                Button {
+            TextField("YYYY-MM-DD", text: text)
+                .textFieldStyle(.plain)
+                .font(.caption.monospacedDigit())
+                .frame(width: 78, height: 24)
+                .padding(.horizontal, 5)
+                .background(.primary.opacity(0.07), in: Capsule())
+                .contentShape(Capsule())
+                .focused($focused, equals: end)
+                .simultaneousGesture(TapGesture().onEnded { calendar = end })
+                .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")], phases: .down) { press in
+                    guard press.modifiers.isDisjoint(with: [.control, .option, .command]) else { return .ignored }
+                    let backwards = press.modifiers.contains(.shift) || press.key == KeyEquivalent("\u{19}")
+                    guard (end == .through && backwards) || (end == .from && !backwards) else { return .ignored }
+                    calendar = nil
+                    focused = backwards ? .from : .through
+                    return .handled
+                }
+                .onKeyPress(keys: [.downArrow], phases: .down) { press in
+                    guard press.modifiers == .option else { return .ignored }
                     calendar = end
-                } label: {
-                    Image(systemName: "calendar").frame(width: 20, height: 24)
+                    return .handled
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(localizer.string(label) + " · " + localizer.string(.searchDateFilter))
-                .accessibilityIdentifier("search-calendar-" + end.rawValue)
-                .popover(isPresented: Binding(get: { calendar == end }, set: { if !$0 { calendar = nil } })) {
-                    VStack {
-                        DatePicker(localizer.string(label), selection: Binding(
-                            get: { SearchDay(input: text.wrappedValue)?.interval()?.start ?? .now },
-                            set: { pick($0, into: text) }
-                        ), displayedComponents: .date)
-                        .datePickerStyle(.graphical)
-                        .labelsHidden()
-                        Button(localizer.string(.shelfToday)) { pick(.now, into: text) }
-                            .accessibilityIdentifier("search-calendar-today")
-                    }
-                    .padding(8)
+                .onKeyPress(.escape) {
+                    guard calendar == end else { return .ignored }
+                    calendar = nil
+                    return .handled
                 }
-            }
-            .padding(.horizontal, 5)
-            .background(.primary.opacity(0.07), in: Capsule())
+                .onSubmit { calendar = nil; commit() }
+                .accessibilityLabel(localizer.string(label))
+                .accessibilityIdentifier("search-date-" + end.rawValue)
+                .anchorPreference(key: SearchCalendarAnchor.self, value: .bounds) { bounds in
+                    guard calendar == end else { return nil }
+                    return SearchCalendarAnchor.Presentation(bounds: bounds, endpoint: end.rawValue,
+                        selected: SearchDay(input: text.wrappedValue), localizer: localizer,
+                        pick: { pick($0, into: text) }, dismiss: { calendar = nil })
+                }
         }
     }
 

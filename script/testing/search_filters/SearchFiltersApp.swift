@@ -11,7 +11,10 @@ struct SearchFiltersApp: App {
     let preferences: AppPreferences
     let db: DatabaseQueue
     let today = Calendar.current.startOfDay(for: Date())
+    private let windowProbe = Bundle.main.object(forInfoDictionaryKey: "NyaEHWindowProbe") as? String ?? "search-filters"
     let fresh: Bool
+    @State private var probeScheme: ColorScheme?
+    @State private var reducedMotion = false
     @State private var started = false
 
     init() {
@@ -30,7 +33,7 @@ struct SearchFiltersApp: App {
                 for index in 1...14 {
                     let offset = index <= 7 ? 0 : (index <= 13 ? -1 : -2)
                     try Self.insert(index, date: Calendar.current.date(byAdding: .day, value: offset, to: today)!,
-                                    runtime: runtime, books: books)
+                                    runtime: runtime, books: books, categoryFixture: windowProbe == "category-toolbar")
                     if index == 2 || index == 7 {
                         try pipeline.reconcile(books: books.fetchAll())
                         guard let batch = try pipeline.createBatchFromPendingItems() else { throw TestRuntime.failure("Missing fixture batch") }
@@ -48,9 +51,18 @@ struct SearchFiltersApp: App {
                 featureData: feature.featureData))
             let service = BookLibraryService(bookRepository: books, metadataRepository: SQLiteGalleryMetadataRepository(dbQueue: db),
                 tagRepository: SQLiteTagRepository(dbQueue: db), searchRepository: SQLiteLibrarySearchRepository(dbQueue: db),
+                collectionRepository: SQLiteCollectionRepository(dbQueue: db),
+                versionGroupRepository: SQLiteVersionGroupRepository(dbQueue: db),
+                versionRecommendationRepository: SQLiteVersionRecommendationRepository(dbQueue: db),
+                collectionRecommendationRepository: SQLiteCollectionRecommendationRepository(dbQueue: db),
                 importPipelineRepository: pipeline, coverVectorRepository: vectors, coverFeatureQueryGenerator: query,
                 tagTranslationUpdateService: nil, coverCache: nil)
+            if windowProbe == "management-toolbar", fresh, let book = try books.fetch(id: 1) {
+                _ = try service.setMarked(true, for: book)
+                try service.addBook(book, to: service.createCollection(name: "QA Series"))
+            }
             model = NyaEHAppModel(catalog: CatalogStore(service: service))
+            UserDefaults.standard.set(["zh-Hans"], forKey: "AppleLanguages")
             preferences = try AppPreferences.forHost(runtime)
             model.catalog.refresh()
         } catch {
@@ -59,9 +71,10 @@ struct SearchFiltersApp: App {
         }
     }
 
-    private static func insert(_ index: Int, date: Date, runtime: TestRuntime, books: SQLiteLibraryBookRepository) throws {
+    private static func insert(_ index: Int, date: Date, runtime: TestRuntime, books: SQLiteLibraryBookRepository, categoryFixture: Bool = false) throws {
         let path = runtime.sourceRoot.appending(path: "QA-\(index).cbz").path
         let tags = switch index {
+        case 1 where categoryFixture: #"["artist:painter","group:circle","parody:story","character:hero","female:ink","male:ink","mixed:color","location:city","other:ink"]"#
         case 1: #"["female:ink","female:paper"]"#
         case 2: #"["female:ink"]"#
         default: "[]"
@@ -72,7 +85,11 @@ struct SearchFiltersApp: App {
 
     var body: some Scene {
         Window("Search filters QA", id: "verification") {
-            ContentView(appModel: model, preferences: preferences, developmentConfiguration: nil)
+            ContentView(appModel: model, preferences: preferences, developmentConfiguration: nil,
+                        environmentTitle: windowProbe == "search-filters" ? nil : runtime.name)
+                .tint(.pink)
+                .preferredColorScheme(probeScheme)
+                .environment(\._accessibilityReduceMotion, reducedMotion)
                 .fileDialogDefaultDirectory(runtime.dataRoot.appending(path: "search-filters"))
                 .task {
                     guard !started else { return }
@@ -84,7 +101,7 @@ struct SearchFiltersApp: App {
 
     @MainActor
     private func run() async {
-        let folder = runtime.dataRoot.appending(path: "search-filters")
+        let folder = runtime.dataRoot.appending(path: windowProbe)
         var report = ["session": runtime.session]
         do {
             try runtime.writeReady()
@@ -93,20 +110,29 @@ struct SearchFiltersApp: App {
             let window = try await wait("window") { NSApp.windows.first { $0.isVisible && $0.canBecomeKey } }
             NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXManualAccessibility"))
             NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
-            if !NSApp.isActive {
-                let config = NSWorkspace.OpenConfiguration()
-                config.activates = true
-                config.createsNewApplicationInstance = false
-                _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: config)
-            }
             window.center()
-            window.makeKeyAndOrderFront(nil)
-            _ = try await wait("active QA window") { NSApp.isActive && window.isKeyWindow ? true : nil }
             let input = WindowInput(window: window)
+            try await input.activateSearchTestWindow()
             let pointerMonitor = input.isolatePointerPath {}
             defer { if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) } }
             let catalog = model.catalog
+            let toolbarProbe = SearchToolbarProbe(input: input, catalog: catalog, preferences: preferences, folder: folder) { scheme, reduced in
+                probeScheme = scheme
+                reducedMotion = reduced
+            }
+            if windowProbe != "search-filters" {
+                if windowProbe == "management-toolbar" {
+                    try await toolbarProbe.checkManagement()
+                    report["checks"] = "management actions, candidate preferences, compact sheets, favorites, book detail and overflow"
+                } else {
+                    try await toolbarProbe.checkCategories()
+                    report["checks"] = "category tabs, menus, layout, sidebar resizing, search, task center, overflow and return"
+                }
+                try JSONEncoder().encode(report).write(to: folder.appending(path: "result.json"), options: .atomic)
+                return
+            }
             func press(_ name: String, owner: WindowInput) async throws {
+                if owner.window === window && window.attachedSheet == nil { try await input.activateSearchTestWindow() }
                 let control = try await wait(name) { owner.find(name) }
                 _ = owner.press(control)
                 try await Task.sleep(for: .milliseconds(150))
@@ -117,8 +143,8 @@ struct SearchFiltersApp: App {
                         $0.bounds.width < 400 && $0.numberOfRows >= 4
                     }}
                 }
-                let rect = table.rect(ofRow: 1)
-                input.click(at: table.convert(.init(x: rect.minX + 55, y: rect.midY), to: nil))
+                table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+                _ = try await wait("home route after sidebar selection") { input.find("search-header") == nil ? true : nil }
                 try await Task.sleep(for: .milliseconds(350))
             }
             func results(_ ids: Set<String>) async throws {
@@ -158,9 +184,14 @@ struct SearchFiltersApp: App {
                 guard ids.count == count else { throw TestRuntime.failure("Fixture day count") }
                 try await results(Set(ids))
             }
+            _ = try await wait("featured Home book") { input.find("home.feature.read") }
+            try await toolbarProbe.checkHome()
+            report["homeToolbar"] = "two separate capsules at 1120 and 720 points, individual hover, inert shuffle, task center and book detail navigation"
             for count in [1, 6, 7] {
                 try await openDay(count)
+                try check(input.find("home-shuffle") == nil, "Shuffle leaked into search")
                 try await home()
+                _ = try await wait("restored Home toolbar") { input.find("home-shuffle") }
             }
             try Self.insert(15, date: today, runtime: runtime, books: .init(dbQueue: db))
             catalog.refresh()
@@ -181,37 +212,68 @@ struct SearchFiltersApp: App {
                 let button = try await wait(name) { input.find(name, role: "AXButton") }
                 return input.frame(button)
             }
+            func checkSearchTitleHidden() async throws {
+                let header = try await wait("search header") { input.find("search-header") }
+                let headerFrame = input.frame(header)
+                let titleBand = CGRect(x: headerFrame.minX, y: window.frame.maxY - 48,
+                                       width: headerFrame.width, height: 48)
+                let visibleTitle = input.elements(window).contains { node in
+                    input.strings(node).contains(preferences.localizer.string(.advancedSearch))
+                        && titleBand.intersects(input.frame(node)) && input.frame(node).height < 40
+                }
+                try check(!visibleTitle && headerFrame.maxY <= titleBand.minY, "Search title visible or header under toolbar")
+            }
             func clickButton(_ name: String) async throws {
+                try await input.activateSearchTestWindow()
                 let frame = try await buttonFrame(name)
                 input.click(at: window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)))
             }
             func checkHeaderButtons(_ variant: String) async throws {
                 let photo = try await buttonFrame(preferences.localizer.string(.coverImageSearchChoose))
                 let tags = try await buttonFrame("search-tags-toggle")
+                let pin = try await buttonFrame("search-pin-header")
                 let save = try await buttonFrame(preferences.localizer.string(.saveSearch))
                 let menu = try await buttonFrame(preferences.localizer.string(.savedSearches))
-                let edge = abs(photo.maxX - tags.maxX)
-                let center = abs(photo.midX - tags.midX)
-                let sizes = [photo.width, photo.height, tags.width, tags.height, save.width, save.height, menu.height]
+                let edge = abs(photo.maxX - pin.maxX)
+                let center = abs(photo.midX - pin.midX)
+                let sizes = [photo.width, photo.height, tags.width, tags.height, pin.width, pin.height, save.width, save.height, menu.height]
                 let measurements = "photo=\(photo), tags=\(tags), save=\(save), menu=\(menu), edge=\(edge), center=\(center)"
                 report["buttons-" + variant] = measurements
                 try check(sizes.allSatisfy { abs($0 - 34) <= 1 } && abs(menu.width - 24) <= 1
+                          && tags.maxX < pin.minX && abs(tags.midY - pin.midY) <= 1
                           && photo.midY > tags.midY && edge <= 1 && center <= 1
                           && abs(menu.minX - save.maxX - 1) <= 1, "Button layout (\(variant)): " + measurements)
             }
-            func editDate(_ id: String, _ value: String, endKey: UInt16? = 36) async throws {
+            @discardableResult
+            func openDate(_ id: String) async throws -> NSTextView {
+                try await input.activateSearchTestWindow()
                 let target = try await wait(id) { input.find(id, role: "AXTextField") }
                 let frame = input.frame(target)
                 input.click(at: window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)))
-                // Give AppKit and SwiftUI one event turn to publish the focus transition before typing.
-                try await Task.sleep(for: .milliseconds(100))
-                guard let editor = window.firstResponder as? NSTextView else { throw TestRuntime.failure("Missing date field editor") }
+                try await Task.sleep(for: .milliseconds(120))
+                let point = window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY))
+                let hit = window.contentView?.superview?.hitTest(point)
+                let detail = "\(id) pinned=\(preferences.isAdvancedSearchHeaderPinned) screen=\(frame) hit=\(String(describing: hit)) focus=\(String(describing: window.firstResponder))"
+                _ = try await wait("calendar under " + detail) { input.find("search-calendar-today") }
+                guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else {
+                    throw TestRuntime.failure("Calendar took focus from " + id)
+                }
+                return editor
+            }
+            func editDate(_ id: String, _ value: String, endKey: UInt16? = 36) async throws {
+                let editor = try await openDate(id)
                 editor.selectAll(nil)
                 if value.isEmpty { editor.deleteBackward(nil) }
                 else { editor.insertText(value, replacementRange: editor.selectedRange()) }
                 try await Task.sleep(for: .milliseconds(100))
                 if let endKey { input.key(endKey, characters: endKey == 36 ? "\r" : "\t") }
                 try await Task.sleep(for: .milliseconds(150))
+            }
+            func dateFieldHasFocus(_ id: String) -> Bool {
+                guard let field = input.find(id, role: "AXTextField"), let editor = window.firstResponder as? NSTextView else { return false }
+                let fieldFrame = input.frame(field)
+                let editorFrame = window.convertToScreen(editor.convert(editor.visibleRect, to: nil))
+                return editor.isFieldEditor && editorFrame.contains(CGPoint(x: fieldFrame.midX, y: fieldFrame.midY))
             }
             for batch in batches {
                 try await press(preferences.localizer.string(.importLibrary), owner: input)
@@ -225,6 +287,7 @@ struct SearchFiltersApp: App {
                 try await press("search-date-filter", owner: input)
                 try check(input.find("search-date-through") == nil, "Expected a collapsed date filter")
             }
+            try await checkSearchTitleHidden()
             let collapsed = try await height()
             try await checkHeaderButtons("collapsed")
             try await press("search-date-filter", owner: input)
@@ -232,6 +295,9 @@ struct SearchFiltersApp: App {
             let current = SearchDay(today).inputText
             try await editDate("search-date-from", "", endKey: 48)
             try check(catalog.advancedSearchFilters.dates?.from == nil, "Tab must commit the empty lower bound")
+            _ = try await wait("Tab focuses the end date") { dateFieldHasFocus("search-date-through") ? true : nil }
+            input.key(48, characters: "\u{19}", flags: .shift, ignoringModifiers: "\t")
+            _ = try await wait("Shift-Tab returns to start date") { dateFieldHasFocus("search-date-from") ? true : nil }
             try await editDate("search-date-through", "")
             try await results(Set((1...15).map(String.init)))
             let empty = try await height()
@@ -252,17 +318,29 @@ struct SearchFiltersApp: App {
             let applied = try await height()
             try check([expanded, empty, applied].allSatisfy { abs($0 - collapsed) <= 1 }, "Search header changed height")
             for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+                probeScheme = name == "light" ? .light : .dark
                 window.appearance = NSAppearance(named: appearance)
                 try await Task.sleep(for: .milliseconds(500))
                 try await checkHeaderButtons(name)
                 try await WindowFrames.photograph(window, to: folder.appending(path: "inline-dates-" + name + ".png"))
             }
             try await editDate("search-date-through", "")
-            try await press("search-calendar-through", owner: input)
-            let picker = try await wait("endpoint calendar") {
-                NSApp.windows.filter(\.isVisible).map(WindowInput.init(window:)).first { $0.find("search-calendar-today") != nil }
-            }
-            try await press("search-calendar-today", owner: picker)
+            let dateEditor = try await openDate("search-date-through")
+            try await clickButton("search-calendar-next")
+            try check(window.firstResponder === dateEditor && dateEditor.string.isEmpty
+                      && catalog.advancedSearchFilters.dates?.through == nil, "Paging the calendar committed or stole focus")
+            try await clickButton("search-calendar-previous")
+            dateEditor.insertText("2026-", replacementRange: dateEditor.selectedRange())
+            input.key(53, characters: "\u{1b}")
+            _ = try await wait("escape closes calendar") { input.find("search-calendar-today") == nil ? true : nil }
+            try check(window.firstResponder === dateEditor && dateEditor.string == "2026-"
+                      && catalog.advancedSearchFilters.dates?.through == nil, "Escape discarded or committed draft")
+            input.key(125, characters: "\u{f701}", flags: .option)
+            _ = try await wait("option-down opens calendar") { input.find("search-calendar-today") }
+            try await clickButton("search-calendar-day-" + current)
+            _ = try await wait("picked day") { catalog.advancedSearchFilters == .arrivals(on: today) ? true : nil }
+            try await openDate("search-date-through")
+            try await clickButton("search-calendar-today")
             try check(catalog.advancedSearchFilters == .arrivals(on: today), "Calendar selection did not commit")
             let saved = SavedBookSearch(name: "QA saved arrival dates", query: "", scope: .all,
                                         filters: .arrivals(on: today), mode: .exact,
@@ -282,30 +360,50 @@ struct SearchFiltersApp: App {
             try await checkHeaderButtons("narrow")
             try await WindowFrames.photograph(window, to: folder.appending(path: "inline-dates-narrow.png"))
             report["narrowWindowWidth"] = String(describing: window.frame.width)
-            let queryField = try await wait("native search field") {
-                window.contentView.flatMap { input.views($0).compactMap { $0 as? NSSearchField }.first }
+            func focusQuery() async throws -> NSTextView {
+                try await input.activateSearchTestWindow()
+                let field = try await wait("visible query field") {
+                    window.contentView.flatMap { root in
+                        input.views(root).compactMap { $0 as? NSSearchField }.first {
+                            $0.delegate is NativeSearchField.Coordinator && $0.window === window &&
+                                !$0.isHiddenOrHasHiddenAncestor && !$0.visibleRect.isEmpty
+                        }
+                    }
+                }
+                input.click(at: field.convert(CGPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil))
+                return try await wait("focused query editor") {
+                    guard let editor = field.currentEditor() as? NSTextView,
+                          window.firstResponder === editor else { return nil }
+                    return editor
+                }
             }
             func typeQuery(_ text: String) async throws {
-                window.makeFirstResponder(queryField)
-                guard let editor = queryField.currentEditor() as? NSTextView else { throw TestRuntime.failure("Missing query editor") }
+                let editor = try await focusQuery()
                 editor.selectAll(nil)
                 editor.insertText(text, replacementRange: editor.selectedRange())
                 _ = try await wait("committed text " + text) { catalog.submittedSearchText == text ? true : nil }
             }
             // The narrow strip may now fit without scrolling after moving Mode to the toolbar.
-            if let root = window.contentView,
-               let strip = input.views(root).compactMap({ $0 as? NSScrollView }).first(where: {
-                   (20...46).contains($0.bounds.height) && $0.bounds.width > 100
-                   && ($0.documentView?.bounds.width ?? 0) > $0.contentSize.width + 5
-               }) {
+            func currentStrip() -> NSScrollView? {
+                guard let root = window.contentView else { return nil }
+                return input.views(root).compactMap { $0 as? NSScrollView }.first {
+                    $0.window === window && !$0.isHiddenOrHasHiddenAncestor
+                        && (20...46).contains($0.bounds.height) && $0.bounds.width > 100
+                        && ($0.documentView?.bounds.width ?? 0) > $0.contentSize.width + 5
+                }
+            }
+            if let strip = currentStrip() {
                 input.scroll(strip, vertical: 0, horizontal: -140)
-                _ = try await wait("horizontal scroll") { strip.contentView.bounds.origin.x > 1 ? true : nil }
-                input.scroll(strip, vertical: 0, horizontal: 400)
+                let scrolled = try await wait("horizontal scroll") {
+                    currentStrip().flatMap { $0.contentView.bounds.origin.x > 1 ? $0 : nil }
+                }
+                input.scroll(scrolled, vertical: 0, horizontal: 400)
             }
             guard let root = window.contentView,
                   let scopeButton = input.views(root).compactMap({ $0 as? SearchScopePopUpButton }).first,
                   let scopeMenu = scopeButton.menu else { throw TestRuntime.failure("Missing scope menu") }
             for (appearance, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+                probeScheme = name == "light" ? .light : .dark
                 window.appearance = NSAppearance(named: appearance)
                 try await Task.sleep(for: .milliseconds(500))
                 for scope in BookSearchScope.allCases {
@@ -363,14 +461,19 @@ struct SearchFiltersApp: App {
             try await results(["1"])
             try check(catalog.isCoverImageSearchActive && catalog.coverImageSearchFileName == picture.lastPathComponent
                       && input.find("search-mode-exact") == nil, "Fixture URL did not enter image search")
-            window.makeFirstResponder(queryField)
-            guard let editor = queryField.currentEditor() as? NSTextView else { throw TestRuntime.failure("Missing marked-text editor") }
+            let editor = try await focusQuery()
+            editor.selectAll(nil)
             editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
             try await Task.sleep(for: .milliseconds(500))
             try check(catalog.isCoverImageSearchActive && !catalog.submittedSearchText.contains("に"), "Marked text launched a search")
             editor.insertText("QA 15", replacementRange: editor.markedRange())
-            try await results(["15"])
-            try check(!catalog.isCoverImageSearchActive && queryField.currentEditor() != nil, "Typing did not leave cover search with focus")
+            do {
+                try await results(["15"])
+            } catch {
+                report["coverToText"] = "editor=\(editor.string), marked=\(editor.hasMarkedText()), draft=\(catalog.advancedSearchText), submitted=\(catalog.submittedSearchText), results=\(catalog.advancedSearchResults.map(\.id))"
+                throw error
+            }
+            try check(!catalog.isCoverImageSearchActive && window.firstResponder === editor, "Typing did not leave cover search with focus")
             try await typeQuery("f:ink f:paper")
             try await results(["1"])
             try await press("search-mode-broad", owner: input)
@@ -380,7 +483,14 @@ struct SearchFiltersApp: App {
             window.setContentSize(NSSize(width: 720, height: 740))
             try await Task.sleep(for: .milliseconds(300))
             try await checkHeaderButtons("narrow-tags-and-dates")
+            // Finish the tag-suggestion interaction before exercising the bookmark button.
+            if input.find("f:paper$") != nil {
+                _ = try await focusQuery()
+                input.key(53, characters: "\u{1b}")
+                _ = try await wait("closed tag suggestions before saving") { input.find("f:paper$") == nil ? true : nil }
+            }
             try await clickButton(preferences.localizer.string(.saveSearch))
+            report["bookmarkInput"] = "draft=\(catalog.advancedSearchText), saved=\(preferences.savedSearches.map(\.query))"
             _ = try await wait("bookmark saved the current tags") {
                 preferences.savedSearches.first { $0.query == "f:ink f:paper" }
             }
@@ -392,6 +502,61 @@ struct SearchFiltersApp: App {
             try await WindowFrames.photograph(window, to: folder.appending(path: "live-search-toolbar.png"))
             report["liveSearch"] = "flat date menu, rendered nine scopes in light/dark at 720 pt, marked text, cover result to text, toolbar broad/exact"
 
+            // This scenario moves the whole header. Finish checks using the original query editor first.
+            window.makeFirstResponder(nil)
+            try await Task.sleep(for: .milliseconds(180))
+            func setDatePanelPinned(_ pinned: Bool) async throws {
+                guard preferences.isAdvancedSearchHeaderPinned != pinned else { return }
+                let oldField = window.contentView.flatMap { root in
+                    input.views(root).compactMap { $0 as? NSSearchField }.first { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
+                }
+                try await press("search-pin-header", owner: input)
+                _ = try await wait("date header moved to its new scroll container") {
+                    preferences.isAdvancedSearchHeaderPinned == pinned && oldField?.window == nil
+                        && input.find("search-date-from", role: "AXTextField") != nil ? true : nil
+                }
+            }
+            let initiallyPinned = preferences.isAdvancedSearchHeaderPinned
+            for pinned in [initiallyPinned, !initiallyPinned] {
+                try await setDatePanelPinned(pinned)
+                for end in ["from", "through"] {
+                    try await openDate("search-date-" + end)
+                    let top = try await buttonFrame("search-calendar-previous")
+                    let bottom = try await buttonFrame("search-calendar-today")
+                    try check(window.frame.contains(top) && window.frame.contains(bottom), "Clipped narrow calendar")
+                    if end == "through" && pinned {
+                        try await WindowFrames.photograph(window, to: folder.appending(path: "inline-date-calendar.png"))
+                    }
+                    input.key(53, characters: "\u{1b}")
+                    _ = try await wait("narrow calendar closes") { input.find("search-calendar-today") == nil ? true : nil }
+                }
+            }
+            try await setDatePanelPinned(initiallyPinned)
+
+            try await toolbarProbe.run()
+            catalog.searchByCoverImage(at: picture, localizer: preferences.localizer)
+            try await results(["1"])
+            _ = try await wait("cover search toolbar") {
+                let items = Set(window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? [])
+                return catalog.isCoverImageSearchActive && items.contains("search-grouping") && items.isDisjoint(with: [
+                    "search-mode-broad", "search-mode-exact", "search-sort-menu", "search-sort-direction"
+                ]) ? true : nil
+            }
+            try await checkSearchTitleHidden()
+            let pinned = preferences.isAdvancedSearchHeaderPinned
+            let individual = catalog.advancedSearchShowsIndividualBooks
+            for expected in [!pinned, pinned] {
+                try await press("search-pin-header", owner: input)
+                _ = try await wait("cover panel pin") { preferences.isAdvancedSearchHeaderPinned == expected ? true : nil }
+                try await Task.sleep(for: .milliseconds(300))
+            }
+            for expected in [!individual, individual] {
+                try await press("search-grouping", owner: input)
+                _ = try await wait("cover search grouping") { catalog.advancedSearchShowsIndividualBooks == expected ? true : nil }
+            }
+            try await WindowFrames.photograph(window, to: folder.appending(path: "toolbar-cover-search.png"))
+            report["dateCalendar"] = "field remains editable, month browsing, day/today selection, Escape, Option-Down, Tab/Shift-Tab, narrow pinned and scrolling headers, pink accent"
+            report["toolbar"] = "title hidden in text and cover search, wide, compact and overflow actions, keyboard selection, hover, light/dark, text and cover panel pins"
             report["headerHeights"] = "collapsed=\(collapsed), expanded=\(expanded), empty=\(empty), applied=\(applied)"
             report["checks"] = "home 1/6/7/8, two same-day batches, date editing by Return/Tab/calendar, partial and invalid input, independent title draft, light/dark, narrow header"
 

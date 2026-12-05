@@ -234,7 +234,8 @@ struct SearchControlInteractionTests {
     @Test("search menu choices have localized titles and valid system symbols")
     func menuChoiceTitlesAndSymbols() {
         let keys = SearchResultSortKey.allCases.map(\.titleKey) + SearchResultLayout.allCases.map(\.titleKey)
-            + [.searchToolbarTools, .searchToolbarDisplay]
+            + [.advancedSearchMode, .searchToolbarTools, .searchGroupingMode,
+               .searchGroupedResults, .searchIndividualResults]
         for language in AppLanguage.concreteLanguages {
             let localizer = AppLocalizer(language: language)
             for key in keys {
@@ -242,7 +243,7 @@ struct SearchControlInteractionTests {
                 #expect(localizer.string(key) != key.rawValue)
             }
         }
-        let symbols = SearchResultSortKey.allCases.map(\.systemImage) + SearchResultLayout.allCases.map(\.systemImage)
+        let symbols = SearchResultSortKey.allCases.map(\.systemImage) + SearchResultLayout.allCases.map(\.searchToolbarSymbol)
         for symbol in symbols {
             #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil)
         }

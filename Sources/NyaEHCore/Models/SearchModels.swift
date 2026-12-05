@@ -75,6 +75,10 @@ enum SearchResultLayout: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+extension SearchResultLayout {
+    var searchToolbarSymbol: String { self == .card ? "square.grid.2x2" : systemImage }
+}
+
 enum SearchResultSortKey: String, CaseIterable, Identifiable, Codable, Sendable {
     case posted
     case added
@@ -104,9 +108,9 @@ enum SearchResultSortKey: String, CaseIterable, Identifiable, Codable, Sendable 
 
     var systemImage: String {
         switch self {
-        case .posted: "calendar"
-        case .added: "clock"
-        case .title: "textformat"
+        case .posted: "calendar.badge"
+        case .added: "clock.badge"
+        case .title: "character.text.justify"
         case .rating: "star"
         case .pages: "doc.on.doc"
         case .marked: "heart.fill"

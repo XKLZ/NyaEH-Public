@@ -12,6 +12,7 @@ struct CollectionManagementView: View {
     @Binding var candidatePageSize: Int
     @Binding var isCandidateAreaVisible: Bool
     let showsManagementToolbar: Bool
+    let taskCenterButton: TaskCenterToolbarButton
     let localizer: AppLocalizer
     let onSelect: (LibraryBook) -> Void
 
@@ -134,7 +135,8 @@ struct CollectionManagementView: View {
             get: { isCompactCandidatePresented ? nil : seriesConflictConfirmation },
             set: { seriesConflictConfirmation = $0 }
         ), localizer: localizer)
-        .managementPageToolbar(
+        .modifier(ManagementPageToolbar(
+            taskCenterButton: taskCenterButton,
             navigationTitle: localizer.string(.collectionManagement),
             updateTitle: localizer.string(.updateCollectionRecommendations),
             newTitle: localizer.string(.newCollection),
@@ -158,7 +160,7 @@ struct CollectionManagementView: View {
                     isCandidateAreaVisible.toggle()
                 }
             }
-        )
+        ))
         .onAppear {
             if store.catalog.selectedCollectionID == nil {
                 store.catalog.selectedCollectionID = filteredCollections.first?.id ?? store.catalog.collections.first?.id
@@ -812,6 +814,7 @@ struct VersionManagementView: View {
     @Binding var candidatePageSize: Int
     @Binding var isCandidateAreaVisible: Bool
     let showsManagementToolbar: Bool
+    let taskCenterButton: TaskCenterToolbarButton
     let localizer: AppLocalizer
     let onSelect: (LibraryBook) -> Void
     let onOpenReader: (LibraryBook) -> Void
@@ -910,15 +913,36 @@ struct VersionManagementView: View {
                     ))
                 }
             }
+            .modifier(ManagementPageToolbar(
+                taskCenterButton: taskCenterButton,
+                navigationTitle: localizer.string(.versionManagement),
+                updateTitle: localizer.string(.updateVersionRecommendations),
+                newTitle: localizer.string(.newVersionGroup),
+                candidateAreaTitle: localizer.string(isCandidateAreaHidden ? .showCandidateArea : .hideCandidateArea),
+                isCandidateAreaHidden: isCandidateAreaHidden,
+                isRefreshing: store.catalog.isRefreshingVersionRecommendations,
+                showsActions: showsManagementToolbar,
+                onUpdate: {
+                    store.catalog.updateVersionRecommendationsIncrementally(
+                        useCoverSimilarity: isCoverSimilarityVersionRecommendationEnabled,
+                        maximumCoverDistance: coverSimilarityMaximumDistance,
+                        localizer: localizer
+                    )
+                },
+                onCreate: {
+                    store.catalog.createVersionGroup(with: nil)
+                },
+                onToggleCandidateArea: {
+                    if isCompactLayout {
+                        isCompactCandidatePresented.toggle()
+                    } else {
+                        isCandidateAreaVisible.toggle()
+                    }
+                }
+            ))
             .modifier(
                 VersionManagementChrome(
-                    navigationTitle: localizer.string(.versionManagement),
-                    updateTitle: localizer.string(.updateVersionRecommendations),
-                    newGroupTitle: localizer.string(.newVersionGroup),
-                    candidateAreaTitle: localizer.string(isCandidateAreaHidden ? .showCandidateArea : .hideCandidateArea),
                     isCandidateAreaHidden: isCandidateAreaHidden,
-                    isRefreshing: store.catalog.isRefreshingVersionRecommendations,
-                    showsManagementToolbar: showsManagementToolbar,
                     versionGroupListSearch: versionGroupListSearch,
                     selectedVersionGroupID: store.catalog.selectedVersionGroupID,
                     candidateSearch: candidateSearch,
@@ -927,23 +951,6 @@ struct VersionManagementView: View {
                     derivedDataRevision: store.catalog.derivedDataRevision,
                     titleDisplayMode: titleDisplayMode,
                     isTagTranslationEnabled: isTagTranslationEnabled,
-                    onUpdate: {
-                        store.catalog.updateVersionRecommendationsIncrementally(
-                            useCoverSimilarity: isCoverSimilarityVersionRecommendationEnabled,
-                            maximumCoverDistance: coverSimilarityMaximumDistance,
-                            localizer: localizer
-                        )
-                    },
-                    onCreateGroup: {
-                        store.catalog.createVersionGroup(with: nil)
-                    },
-                    onToggleCandidateArea: {
-                        if isCompactLayout {
-                            isCompactCandidatePresented.toggle()
-                        } else {
-                            isCandidateAreaVisible.toggle()
-                        }
-                    },
                     onAppear: handleVersionAppear,
                     onCandidateAreaVisibilityChange: handleVersionCandidateAreaVisibilityChange,
                     onSearchChange: selectFirstFilteredVersionGroupIfNeeded,
@@ -1426,13 +1433,7 @@ private enum ManagementCandidateTab: Hashable {
 }
 
 private struct VersionManagementChrome: ViewModifier {
-    let navigationTitle: String
-    let updateTitle: String
-    let newGroupTitle: String
-    let candidateAreaTitle: String
     let isCandidateAreaHidden: Bool
-    let isRefreshing: Bool
-    let showsManagementToolbar: Bool
     let versionGroupListSearch: String
     let selectedVersionGroupID: BookVersionGroup.ID?
     let candidateSearch: String
@@ -1441,9 +1442,6 @@ private struct VersionManagementChrome: ViewModifier {
     let derivedDataRevision: Int
     let titleDisplayMode: BookTitleDisplayMode
     let isTagTranslationEnabled: Bool
-    let onUpdate: () -> Void
-    let onCreateGroup: () -> Void
-    let onToggleCandidateArea: () -> Void
     let onAppear: () -> Void
     let onCandidateAreaVisibilityChange: () -> Void
     let onSearchChange: () -> Void
@@ -1458,18 +1456,6 @@ private struct VersionManagementChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .managementPageToolbar(
-                navigationTitle: navigationTitle,
-                updateTitle: updateTitle,
-                newTitle: newGroupTitle,
-                candidateAreaTitle: candidateAreaTitle,
-                isCandidateAreaHidden: isCandidateAreaHidden,
-                isRefreshing: isRefreshing,
-                showsActions: showsManagementToolbar,
-                onUpdate: onUpdate,
-                onCreate: onCreateGroup,
-                onToggleCandidateArea: onToggleCandidateArea
-            )
             .onAppear(perform: onAppear)
             .onChange(of: isCandidateAreaHidden) { _, _ in onCandidateAreaVisibilityChange() }
             .onChange(of: versionGroupListSearch) { _, _ in onSearchChange() }
@@ -1485,6 +1471,7 @@ private struct VersionManagementChrome: ViewModifier {
 }
 
 private struct ManagementPageToolbar: ViewModifier {
+    let taskCenterButton: TaskCenterToolbarButton
     let navigationTitle: String
     let updateTitle: String
     let newTitle: String
@@ -1498,27 +1485,20 @@ private struct ManagementPageToolbar: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
             .navigationTitle(navigationTitle)
             .toolbar {
                 if showsActions {
-                    ToolbarItemGroup {
-                        Button(action: onUpdate) {
-                            Label(updateTitle, systemImage: "sparkles")
-                        }
-                        .disabled(isRefreshing)
-                        .help(updateTitle)
-
-                        Button(action: onCreate) {
-                            Label(newTitle, systemImage: "plus")
-                        }
-                        .help(newTitle)
-
-                        Button(action: onToggleCandidateArea) {
-                            Image(systemName: isCandidateAreaHidden ? "sidebar.trailing" : "sidebar.right")
-                        }
-                        .accessibilityLabel(candidateAreaTitle)
-                        .help(candidateAreaTitle)
-                    }
+                    ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
+                    MainWindowActionItem(id: "management-create", title: newTitle, systemImage: "plus.app", action: onCreate)
+                    MainWindowActionItem(id: "management-update", title: updateTitle, systemImage: "sparkles",
+                                         isEnabled: !isRefreshing, action: onUpdate)
+                    ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
+                    taskCenterButton.toolbarItem(id: "management-task-center")
+                    ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
+                    MainWindowActionItem(id: "management-candidates", title: candidateAreaTitle,
+                                         systemImage: isCandidateAreaHidden ? "sidebar.trailing" : "sidebar.right",
+                                         action: onToggleCandidateArea)
                 }
             }
     }
@@ -3648,34 +3628,6 @@ private struct FlowLayout: Layout {
 }
 
 private extension View {
-    func managementPageToolbar(
-        navigationTitle: String,
-        updateTitle: String,
-        newTitle: String,
-        candidateAreaTitle: String,
-        isCandidateAreaHidden: Bool,
-        isRefreshing: Bool,
-        showsActions: Bool,
-        onUpdate: @escaping () -> Void,
-        onCreate: @escaping () -> Void,
-        onToggleCandidateArea: @escaping () -> Void
-    ) -> some View {
-        modifier(
-            ManagementPageToolbar(
-                navigationTitle: navigationTitle,
-                updateTitle: updateTitle,
-                newTitle: newTitle,
-                candidateAreaTitle: candidateAreaTitle,
-                isCandidateAreaHidden: isCandidateAreaHidden,
-                isRefreshing: isRefreshing,
-                showsActions: showsActions,
-                onUpdate: onUpdate,
-                onCreate: onCreate,
-                onToggleCandidateArea: onToggleCandidateArea
-            )
-        )
-    }
-
     func managementListRow(padding: CGFloat = 0, isSelected: Bool = false) -> some View {
         self
             .padding(padding)
