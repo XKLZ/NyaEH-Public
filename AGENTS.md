@@ -193,6 +193,8 @@ Prefer existing patterns over new framework layers. Add abstractions only when t
 
 ## Verification
 
+For release-only tasks, reuse the development agents' existing acceptance results. Do not rerun unit, functional, or UI suites or repair old probes unless the user explicitly requests it or the release work changes application behavior. Limit release validation to the committed source, packaging build, version/icon/signing/entitlements, payload audit, uploaded download integrity, and signed update feed. Report existing failures or unverified coverage honestly rather than marking them passed.
+
 Run these before handing off substantial changes:
 
 ```bash

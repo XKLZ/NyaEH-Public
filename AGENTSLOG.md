@@ -1,5 +1,6 @@
 # Agent Log
 
+- Release-only work reuses development acceptance instead of rerunning functional suites or repairing QA probes. Keep packaging, signature, payload and remote-update integrity checks, and report unverified coverage without turning it into a pass.
 - Release notes after 1.6.2 use the development guide's categorized CHANGELOG template, reused as GitHub Markdown and equivalent inline Sparkle HTML. Keep recurring platform/signing disclosures in installation and packaging documentation, retain upgrade warnings, and leave earlier published notes unchanged.
 - Public update checks go directly to Sparkle's signed raw feed without a GitHub API access gate. The update-feed diagnostic uses system networking; the separate tag-translation diagnostic retains its download URL and app proxy. Never treat connectivity as signature or installation acceptance.
 - Ordinary public releases are not prereleases. Verify the draft asset before publication, then sign and push the feed separately. Source and ZIP audits now reject Python caches, which can embed local build paths; release type does not imply Apple notarization.

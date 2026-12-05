@@ -109,7 +109,7 @@ xcodebuild -project Packaging/NyaEH/NyaEH.xcodeproj -scheme NyaEH -configuration
 Release 构建可使用Xcode shell；默认版本写在 Xcode project 中，也可以在命令行覆盖：
 
 ```bash
-xcodebuild -project Packaging/NyaEH/NyaEH.xcodeproj -scheme NyaEH -configuration Release build MARKETING_VERSION=1.6.2 CURRENT_PROJECT_VERSION=162
+xcodebuild -project Packaging/NyaEH/NyaEH.xcodeproj -scheme NyaEH -configuration Release build MARKETING_VERSION=1.6.3 CURRENT_PROJECT_VERSION=163
 ```
 
 ## 本地发行候选
@@ -117,10 +117,10 @@ xcodebuild -project Packaging/NyaEH/NyaEH.xcodeproj -scheme NyaEH -configuration
 将独立公开更新签名密钥对应的公钥通过 `NYAEH_SPARKLE_PUBLIC_KEY` 提供给构建脚本。私钥留在 Keychain 中，不导出或提交。
 
 ```bash
-./script/build_public_candidate.sh /private/tmp/NyaEH-Public-1.6.2-162.app.zip
+./script/build_public_candidate.sh /private/tmp/NyaEH-Public-1.6.3-163.app.zip
 ```
 
-脚本只在本机构建、裁剪、ad-hoc 签名、校验和打包，不负责上传或公证。打包前会检查 Xcode 已编译分层图标 `AppIcon.icon`，且包内图标字段和资源齐全。当前默认版本为 1.6.2（build 162）；修改发布版本时同步更新 Xcode 工程、脚本和更新日志。GitHub 普通 Release 不代表通过 Apple 公证；当前包仍为 ad-hoc 签名。系统要求和签名／公证状态集中保留在 README 的安装说明及打包文档中，不在每次更新说明中重复。Developer ID 签名和 Apple 公证另行完成。
+脚本只在本机构建、裁剪、ad-hoc 签名、校验和打包，不负责上传或公证。打包前会检查 Xcode 已编译分层图标 `AppIcon.icon`，且包内图标字段和资源齐全。当前默认版本为 1.6.3（build 163）；修改发布版本时同步更新 Xcode 工程、脚本和更新日志。GitHub 普通 Release 不代表通过 Apple 公证；当前包仍为 ad-hoc 签名。系统要求和签名／公证状态集中保留在 README 的安装说明及打包文档中，不在每次更新说明中重复。Developer ID 签名和 Apple 公证另行完成。
 
 ### 更新说明规范
 
@@ -154,6 +154,8 @@ xcodebuild -project Packaging/NyaEH/NyaEH.xcodeproj -scheme NyaEH -configuration
 - 排版和文案精简不改变清单中的最低系统版本、架构限制或签名安全设置。以后发布时，检查 GitHub 与 Sparkle 中的标题、列表、中文和升级提示，确认空栏目已删除；不能以 Markdown 源文件检查代替最终展示验收。
 
 ### 发布公开更新
+
+仅发布新版本时，复用开发对话已有的验收结果，不重复运行单元、功能或界面测试，也不顺带维护旧探针；只有用户明确要求或发布工作修改了应用行为时，才补相应验证。发布阶段只检查提交范围、打包构建、版本与图标、签名权限、包体隐私、上传后下载一致性和更新源签名。已有失败或未验证项如实记录，不改写成通过。
 
 应用端直接启动同一个 Sparkle controller 并读取已签名的 raw appcast，不先探测 GitHub Contents API。保留 SDK 的启动错误、检查进度及自动更新偏好同步；正式场景和普通开发／QA 场景的启用条件不变。
 
