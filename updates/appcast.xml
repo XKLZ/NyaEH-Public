@@ -6,6 +6,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/XKLZ/NyaEH-Public/releases</link>
     <description>Signed updates for the public edition of NyaEH.</description>
     <item>
+      <title>NyaEH 1.6.4</title>
+      <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.4</link>
+      <description>&lt;p&gt;本次更新让搜索面板随滚动自然收起，腾出更多空间浏览书目。&lt;/p&gt;
+&lt;h3&gt;改进&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;搜索胶囊&lt;/strong&gt;：取消固定搜索面板后，向下滚动会将面板收为工具栏左侧的玻璃胶囊，仍可直接输入和选择标签建议。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;连续编辑&lt;/strong&gt;：搜索框收起或结果变少时，保留光标和输入法组字；结束编辑并滚回页首，可继续使用先前展开的筛选项。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;滚动体验&lt;/strong&gt;：在浮动搜索面板上纵向滚动也能继续浏览书目，展开的标签列表仍可独立滚动。&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <pubDate>Sun, 06 Dec 2026 12:06:39 +0000</pubDate>
+      <sparkle:version>164</sparkle:version>
+      <sparkle:shortVersionString>1.6.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/XKLZ/NyaEH-Public/releases/download/1.6.4/NyaEH-Public-1.6.4-164.app.zip" length="10058345" type="application/octet-stream" sparkle:edSignature="BhoC6nLAMVzImoSSmb3mmkru+YHTGqyc7ib1QtHZE594J5SEi1yH+7IcwT/vIA5UyJDz7ksUPW/e5Sfgki41BQ=="></enclosure>
+    </item>
+    <item>
       <title>NyaEH 1.6.3</title>
       <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.3</link>
       <description>&lt;p&gt;本次更新让找书更及时，并统一窗口导航与工具栏体验。&lt;/p&gt;
@@ -80,6 +97,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: W7fJKwrUuaqZtwe+hbi7LygPizv+CzYKfv69kCby2fk1JgKoTWUoDZ/O23PzmAc+rzzB+vJY1PFOKaFeX1nDDg==
-length: 6358
+edSignature: yHB2fQ+qCSreoLZsNbggyde5MRFGHnWlnVnqqsD7sfVlF+WmLG9nn09QBJIhAyY787PqHFDY6tyyW976Xii2Aw==
+length: 7861
 -->
