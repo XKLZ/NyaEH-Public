@@ -712,14 +712,16 @@ def main():
             ensure_helper()
             expire()
         return owned_runs.scratch(BASE, ROOT, sys.argv[3:])
-    parser = argparse.ArgumentParser()
-    parser.add_argument('command', nargs='?', default='run', choices=['run', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
+    parser = argparse.ArgumentParser(prog='verify.sh', description='Use run for the full suite, or select a QA host or named scenario.')
+    parser.add_argument('command', nargs='?', choices=['run', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
     parser.add_argument('value', nargs='?')
     parser.add_argument('--ui', action='store_true'); parser.add_argument('--sandbox', action='store_true')
     parser.add_argument('--startup-only', action='store_true'); parser.add_argument('--expired', action='store_true')
     parser.add_argument('--reference-products', type=Path, help='Use a frozen SwiftPM Debug build for a native scroll comparison')
     result = parser.add_mutually_exclusive_group(); result.add_argument('--passed', action='store_true'); result.add_argument('--failed', action='store_true')
     args = parser.parse_args()
+    if args.command is None and not (args.ui or args.sandbox or args.startup_only):
+        parser.error('No verification ran. Choose a command or a host option (--ui, --sandbox or --startup-only).')
     topic_fixtures = {'character-hero': 37, 'unified-topic': 37, 'topic-scroll': 37}
     if args.reference_products and args.command != 'topic-scroll':
         parser.error('--reference-products requires topic-scroll')
@@ -735,7 +737,7 @@ def main():
     bookmark_probe = args.command == 'import-sandbox'
     if bookmark_probe and (args.ui or args.value or args.sandbox):
         parser.error('usage: verify.sh import-sandbox')
-    if args.command in ('run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions'):
+    if args.command in (None, 'run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions'):
         qa_input.check_sources()
     with lock() as workspace_lock:
         ensure_helper()
@@ -789,7 +791,7 @@ def main():
             if is_topic_probe:
                 s.update(topicProbe=args.command, characterHeroAppearance=args.value or 'light', ui='running')
                 save(s)
-            if not args.startup_only and not is_topic_probe and not bookmark_probe and not review_probe and not search_probe:
+            if args.command == 'run' and not args.startup_only:
                 run(['swift', 'build'], s['log'], environment(s)); s['build'] = 'passed'; save(s)
                 s['tests'] = 'running'; save(s)
                 run(['swift', 'test'], s['log'], environment(s), pass_fds=(workspace_lock.fileno(),))

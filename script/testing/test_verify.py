@@ -1,4 +1,6 @@
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import hashlib
+import io
 import json
 import plistlib
 from pathlib import Path
@@ -141,12 +143,63 @@ class SessionTests(unittest.TestCase):
         self.assertFalse((v.SESSIONS / s['id']).exists())
         self.assertEqual(sentinel.read_bytes(), b'unrelated')
 
+    def test_cli_usage_exits_before_qa_setup(self):
+        for args, code in [([], 2), (['--help'], 0)]:
+            with self.subTest(args=args), patch.object(v.sys, 'argv', ['verify.sh', *args]), \
+                 patch.object(v, 'lock') as lock, patch.object(v.qa_input, 'check_sources') as check:
+                output = io.StringIO()
+                with redirect_stdout(output), redirect_stderr(output), self.assertRaises(SystemExit) as exit_result:
+                    v.main()
+                self.assertEqual(exit_result.exception.code, code)
+                self.assertIn('usage: verify.sh', output.getvalue())
+                lock.assert_not_called()
+                check.assert_not_called()
+
+    def test_cli_runs_only_requested_stages(self):
+        full_suite = [['swift', 'build'], ['swift', 'test'],
+                      [v.sys.executable, '-m', 'unittest', 'discover', '-s', 'script/testing', '-p', 'test_*.py']]
+        cases = [
+            (['run'], full_suite, 'swiftpm', 'passed'),
+            (['run', '--ui'], full_suite, 'swiftpm', 'pending-ui'),
+            (['--ui'], [], 'swiftpm', 'pending-ui'),
+            (['--ui', '--sandbox'], [], 'sandbox', 'pending-ui'),
+            (['--sandbox'], [], 'sandbox', 'passed'),
+            (['--startup-only'], [], 'swiftpm', 'passed'),
+            (['search-filters'], [], 'swiftpm', 'passed'),
+        ]
+        for args, expected_commands, host, status in cases:
+            with self.subTest(args=args), ExitStack() as stack:
+                stack.enter_context(patch.object(v.sys, 'argv', ['verify.sh', *args]))
+                stack.enter_context(patch.object(Path, 'home', return_value=self.root))
+                stack.enter_context(patch.object(v, 'ensure_helper'))
+                stack.enter_context(patch.object(v.qa_input, 'check_sources'))
+                stack.enter_context(redirect_stdout(io.StringIO()))
+                run = stack.enter_context(patch.object(v, 'run', side_effect=lambda cmd, log, *a, **kw: Path(log).touch()))
+                swiftpm = stack.enter_context(patch.object(v, 'stage_swiftpm'))
+                sandbox = stack.enter_context(patch.object(v, 'stage_sandbox'))
+                launch = stack.enter_context(patch.object(v, 'launch'))
+                scenario = stack.enter_context(patch.object(v.character_hero, 'finish'))
+
+                v.main()
+
+                self.assertEqual([call.args[0] for call in run.call_args_list], expected_commands)
+                launch.assert_called_once()
+                session, = launch.call_args.args
+                self.assertEqual((session['host'], session['status']), (host, status))
+                self.assertEqual(swiftpm.call_count, int(host == 'swiftpm'))
+                self.assertEqual(sandbox.call_count, int(host == 'sandbox'))
+                if args == ['search-filters']:
+                    scenario.assert_called_once()
+                    self.assertEqual(scenario.call_args.kwargs['probe'], 'search-filters')
+                else:
+                    scenario.assert_not_called()
+
     def test_swift_test_failure_keeps_only_output_and_exit_status(self):
         def fail_tests(command, log, env, **options):
             if command[:2] == ['swift', 'test']:
                 Path(log).write_text('a test assertion failed')
                 raise v.CommandFailed(7, log)
-        with patch.object(v, 'ensure_helper'), patch.object(v, 'run', side_effect=fail_tests), patch.object(v.sys, 'argv', ['verify']):
+        with patch.object(v, 'ensure_helper'), patch.object(v, 'run', side_effect=fail_tests), patch.object(v.sys, 'argv', ['verify.sh', 'run']):
             with self.assertRaises(v.CommandFailed):
                 v.main()
         f, = v.SESSIONS.glob('*/session.json')

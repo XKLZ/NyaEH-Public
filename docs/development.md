@@ -13,14 +13,11 @@ NyaEH 的核心代码是 SwiftPM 包：包名是 `NyaEH`，主模块是 `NyaEHCo
 - `NyaEHScene`：共享 SwiftUI `Scene` 入口。
 - `Packaging/NyaEH`：Xcode macOS app shell，负责 app 名称、图标、Bundle ID、sandbox、签名、hardened runtime、Info.plist 和 distributable `.app` 构建。
 
-常用开发命令：
+日常开发只验证本次改动及其直接影响。例如检查编译可以用 `swift build`，检查搜索交互状态可以运行对应的测试。
 
 ```bash
 swift build
-swift test
-./script/build_and_run.sh
-./script/build_and_run.sh --verify
-./script/semantic_series_verify.sh
+swift test --filter SearchControlInteractionTests
 ```
 
 Codex Run button 当前指向：
@@ -39,6 +36,10 @@ Codex Run button 当前指向：
 
 macOS 还会在自己的偏好目录自动记录这个窗口的位置和分栏尺寸。应用管理的书库和设置使用上面的项目内目录。
 
+### 手动 QA 命令
+
+下面的专项仅在用户点名时运行。已有检查或用户亲自确认的结果仍适用时，可以直接交付。修复单个交互时，若专项还会重演无关流程，直接检查改动的交互即可。例如修复置顶后的书卡点击，只需确认点开的是正确的书。语义系列推荐的独立检查入口是 `./script/semantic_series_verify.sh`。
+
 运行 `./script/verify.sh import-review`，在隔离原生窗口扫描十个合成 ZIP/CBZ，检查流程节点旋转与减少动态效果、处理中定位、任务中心卡片与历史时间线的键盘切换、标题填充、剪贴板操作、候选本地分页与站点续页、页数阈值、行内改选和封面预览，重启后确认整批并检查历史。运行 `./script/verify.sh import-sandbox`，用 LaunchServices 把本会话的合成目录交给沙盒宿主，重启后验证书签读取、候选获取和提交前源文件检查。两个入口串行使用隔离 QA 会话，分别在 `.nyaeh-verification/reports/` 留下界面和沙盒证据。物理点击系统目录选择器需单独验证。
 
 运行 `./script/verify.sh search-filters` 可在隔离窗口验证首页 1、6、7、8 本的布局、同日多批共用日期搜索、行内日期与单层类型菜单、输入法组字、封面结果切回文字搜索、工具栏模式，以及浅色和深色窄窗口下的范围图标。置顶回归用例在卡片、紧凑条目和扩展条目中各切换五轮，每次点击可见书目进入详情，再返回搜索页。未置顶时，窗口验收用彩色合成封面记录浅色和深色下的页首、半程和吸顶帧，验证玻璃面板收拢、书目延伸到工具栏后方、顶部编辑、输入法组字、候选键盘操作及详情返回。
@@ -53,7 +54,7 @@ macOS 还会在自己的偏好目录自动记录这个窗口的位置和分栏�
 
 ### 角色 Hero 原生窗口验收
 
-运行 `./script/verify.sh unified-topic light` 和 `./script/verify.sh unified-topic dark-reduced` 检查正式分类路由和调试入口。驱动在隔离书库内操作布局、分页、书籍返回、补标签和搜索，并在同一窗口采集头像列、页脚及点击回顶的过渡画面。结果存于 `.nyaeh-verification/reports/unified-topic-<会话 ID>/`。只检查角色专题可使用 `./script/verify.sh character-hero light` 或 `./script/verify.sh character-hero dark-reduced`。常规构建、单测和启动检查另行运行 `./script/verify.sh`。
+运行 `./script/verify.sh unified-topic light` 和 `./script/verify.sh unified-topic dark-reduced` 检查正式分类路由和调试入口。驱动在隔离书库内操作布局、分页、书籍返回、补标签和搜索，并在同一窗口采集头像列、页脚及点击回顶的过渡画面。结果存于 `.nyaeh-verification/reports/unified-topic-<会话 ID>/`。只检查角色专题可使用 `./script/verify.sh character-hero light` 或 `./script/verify.sh character-hero dark-reduced`。
 
 只检查专题滚动时可运行 `./script/verify.sh topic-scroll light`。它在同一角色书架记录 Hero 两端的停靠位置，并在预热后采集五段纵向滚动的窗口更新帧间隔和主线程 CPU 时间。对照旧实现时可用 `--reference-products <旧版 SwiftPM Debug 产品目录>`。截图与数据保存在 `.nyaeh-verification/reports/topic-scroll-<会话 ID>/`。
 
@@ -67,11 +68,12 @@ macOS 还会在自己的偏好目录自动记录这个窗口的位置和分栏�
 
 ### 一次性验收与清理
 
-统一验收入口：
+无参数调用 `./script/verify.sh` 只打印用法，退出码为 `2`。查看帮助可用 `--help`，退出码为 `0`。这两种调用都在创建会话和清理历史记录之前退出。完整验证需要显式指定 `run`。单独使用宿主选项时，只构建并启动所选宿主，跳过 Swift 和 Python 全量测试。
 
 ```bash
-./script/verify.sh                         # 构建、Swift/Python 测试、启动检查，完成后关闭并清理
-./script/build_and_run.sh --verify         # 仅构建与一次性启动检查，同样清理
+./script/verify.sh run                     # 用户要求完整验证时，执行构建、全量测试及隔离启动检查
+./script/verify.sh --startup-only          # 仅检查启动并清理，等同于 ./script/build_and_run.sh --verify
+./script/verify.sh --sandbox               # 仅检查沙盒宿主启动并清理
 ./script/verify.sh --ui                    # 合成图库人工验收，等待显式结束
 ./script/verify.sh --ui --sandbox          # 独立 Bundle ID 的 Xcode 沙盒宿主
 ./script/verify.sh status
