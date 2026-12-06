@@ -20,6 +20,7 @@ struct AdvancedSearchView: View {
     let isCollectionMembersExpanded: Bool
     @Binding var cardWidth: Int
     let focusRequest: Int
+    let visit: Int
     let isActive: Bool
     let localizer: AppLocalizer
     let onFeedback: (String) -> Void
@@ -38,6 +39,8 @@ struct AdvancedSearchView: View {
     @State private var expandedTagBookIDs: Set<LibraryBook.ID> = []
     @State private var expandedCollectionIDs: Set<BookCollection.ID> = []
     @State private var resultPresentationSnapshot = SearchResultPresentationSnapshot.empty
+    @State private var sourceHeaderSlot = CGRect.zero
+    @State private var expandedHeaderHeight: CGFloat = 106
     @State private var bottomOverlayHeight = SearchFooterMetrics.defaultOverlayHeight
     @State private var isCoverImageImporterPresented = false
     @State private var isCoverImageDropTargeted = false
@@ -45,8 +48,17 @@ struct AdvancedSearchView: View {
     @State private var areSuggestionsDismissed = false
     @State private var isSuggestionHovered = false
     @State private var scopeMenuSelection = SearchScopeMenuSelection()
-    @FocusState private var isSearchFocused: Bool
+    @FocusState private var pinnedSearchFocused: Bool
+    @Environment(SearchDockEditing.self) private var dockEditing
     @FocusState private var focusedCompactRow: SearchPreviewTarget?
+
+    private var isSearchFocused: Bool { isHeaderPinned ? pinnedSearchFocused : dockEditing.isFocused }
+
+    private func focusSearch(_ focused: Bool) {
+        if isHeaderPinned { pinnedSearchFocused = focused }
+        else if focused { dockEditing.focus(visit: visit) }
+        else { dockEditing.blur() }
+    }
 
     private var activeFacets: [SearchTagFacet] {
         store.catalog.advancedSearchFacetsByNamespace[selectedNamespace] ?? []
@@ -303,14 +315,17 @@ struct AdvancedSearchView: View {
             allowsMultipleSelection: false,
             onCompletion: handleCoverImageImport
         )
-        .modifier(
-            SearchFocusRequestModifier(
-                focusRequest: focusRequest,
-                isActive: isActive,
-                isSearchFocused: $isSearchFocused,
-                isSavedSearchPopoverPresented: $isSavedSearchPopoverPresented
-            )
-        )
+        .onChange(of: isActive) { _, active in
+            if !active {
+                focusSearch(false)
+                isSavedSearchPopoverPresented = false
+            }
+        }
+        .task(id: focusRequest) {
+            guard isActive, focusRequest > 0 else { return }
+            await Task.yield()
+            if !Task.isCancelled { focusSearch(true) }
+        }
     }
 
     private var searchWorkspace: some View {
@@ -412,18 +427,35 @@ struct AdvancedSearchView: View {
                 onShowPreview: showPreview,
                 onUserScroll: { collectionPopoverState.clear() },
                 onScrollActivity: {
-                    if !isHeaderPinned {
+                    if !isHeaderPinned && !isSearchFocused {
                         areSuggestionsDismissed = true
                         isSuggestionHovered = false
                         suggestionSelection.clear()
                     }
                 }
             ) {
-                searchHeader
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                Group {
+                    if isHeaderPinned {
+                        searchHeader
+                    } else {
+                        Color.clear
+                            .frame(height: expandedHeaderHeight * (1 - (dockEditing.layout?.progress ?? 0)))
+                            .background { SearchScrollOwner(visit: visit, editing: dockEditing).allowsHitTesting(false) }
+                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("SearchDockViewport")) } action: {
+                                sourceHeaderSlot = $0
+                            }
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
             .zIndex(0)
+
+            if !isHeaderPinned, sourceHeaderSlot.width > 0 {
+                movingHeader(at: sourceHeaderSlot)
+                    .zIndex(1)
+            }
 
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
@@ -440,13 +472,19 @@ struct AdvancedSearchView: View {
             }
             .zIndex(45)
         }
+        .coordinateSpace(name: "SearchDockViewport")
         .overlayPreferenceValue(SearchHeaderAnchors.self) { anchors in
             GeometryReader { overlayProxy in
+                if !isHeaderPinned {
+                    WindowSearchField(visit: visit, configuration: nativeQueryField, row: anchors.field.map { overlayProxy[$0] },
+                                      panel: CGRect(origin: sourceHeaderSlot.origin, size: CGSize(width: sourceHeaderSlot.width, height: expandedHeaderHeight)),
+                                      editing: dockEditing, reduceMotion: accessibilityReduceMotion)
+                }
                 if shouldShowSuggestions,
                    let inputAnchor = anchors.field,
                    let placement = SearchSuggestionPlacement.make(
-                       inputFrame: overlayProxy[inputAnchor],
-                       trailingActionX: anchors.tags.map { overlayProxy[$0].minX },
+                       inputFrame: dockEditing.suggestionAnchor ?? overlayProxy[inputAnchor],
+                       trailingActionX: dockEditing.suggestionAnchor == nil ? anchors.tags.map { overlayProxy[$0].minX } : nil,
                        containerSize: overlayProxy.size,
                        footerHeight: bottomOverlayHeight,
                        suggestionCount: store.catalog.advancedSearchSuggestions.count
@@ -760,6 +798,44 @@ struct AdvancedSearchView: View {
         onSelect(item)
     }
 
+    /// The slot always starts at the same document position. Only its trailing edge moves.
+    /// Measuring the full controls independently keeps their collapse out of the scroll input.
+    private func movingHeader(at slot: CGRect) -> some View {
+        let layout = dockEditing.layout
+        let progress = layout?.progress ?? 0
+        let glass = layout?.glass ?? CGRect(origin: slot.origin, size: CGSize(width: slot.width, height: expandedHeaderHeight))
+        return ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: glass.width, height: glass.height)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: min(22, glass.height / 2), style: .continuous))
+                .position(x: glass.midX, y: glass.midY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            searchHeader
+                .frame(width: slot.width)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { expandedHeaderHeight = $0 }
+                .opacity(1 - progress)
+                .frame(height: expandedHeaderHeight * (1 - progress), alignment: .top)
+                .mask(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: min(22, glass.height / 2), style: .continuous)
+                        .frame(width: glass.width, height: glass.height)
+                        .offset(x: glass.minX - slot.minX, y: glass.minY - slot.minY)
+                }
+                .disabled(progress == 1)
+                .allowsHitTesting(progress < 1)
+                .accessibilityHidden(progress == 1)
+                .offset(x: slot.minX, y: slot.minY)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .contentShape(.interaction, Path { path in
+            let visibleControls = slot.intersection(glass)
+            if !visibleControls.isNull { path.addRect(visibleControls) }
+        })
+        .allowsHitTesting(progress < 1)
+    }
+
     private var searchHeader: some View {
         Group {
             if #available(macOS 26.0, *) {
@@ -790,28 +866,37 @@ struct AdvancedSearchView: View {
             searchToolbarRow
         }
         .padding(14)
-        .searchHeaderGlassPanel(cornerRadius: 22)
+        .searchHeaderGlassPanel(cornerRadius: 22, enabled: isHeaderPinned)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("search-header")
+    }
+
+    private var nativeQueryField: NativeSearchField {
+        NativeSearchField(
+            text: Binding(get: { store.catalog.advancedSearchText }, set: { text in
+                store.catalog.scheduleTextSearch(text, isTagTranslationEnabled: isTagTranslationEnabled)
+            }),
+            placeholder: localizer.string(.advancedSearchPlaceholder),
+            activeTokenRange: catalogBinding(\.advancedSearchActiveTokenRange),
+            isActive: isActive,
+            onEditingChanged: { field, focused in
+                if dockEditing.field === field { dockEditing.isFocused = focused }
+            },
+            onCompositionBegan: store.catalog.cancelPendingTextSearch,
+            onCommit: commitSearchOrSuggestion,
+            onMoveSuggestion: moveSuggestionSelection,
+            onDismissSuggestions: dismissSuggestions
+        )
     }
 
     private var searchInputRow: some View {
         HStack(alignment: .center, spacing: 10) {
             savedSearchSplitButton
 
-            NativeSearchField(
-                text: Binding(get: { store.catalog.advancedSearchText }, set: { text in
-                    store.catalog.scheduleTextSearch(text, isTagTranslationEnabled: isTagTranslationEnabled)
-                }),
-                placeholder: localizer.string(.advancedSearchPlaceholder),
-                activeTokenRange: catalogBinding(\.advancedSearchActiveTokenRange),
-                isActive: isActive,
-                onCompositionBegan: store.catalog.cancelPendingTextSearch,
-                onCommit: commitSearchOrSuggestion,
-                onMoveSuggestion: moveSuggestionSelection,
-                onDismissSuggestions: dismissSuggestions
-            )
-            .focused($isSearchFocused)
+            Group {
+                if isHeaderPinned { nativeQueryField.focused($pinnedSearchFocused) }
+                else { Color.clear.accessibilityHidden(true) }
+            }
             .frame(minWidth: 0, maxWidth: .infinity)
             .frame(height: SearchHeaderMenuMetrics.height)
             .anchorPreference(key: SearchHeaderAnchors.self, value: .bounds) { .init(field: $0) }
@@ -1220,7 +1305,7 @@ struct AdvancedSearchView: View {
             .frame(height: 188)
         }
         .padding(12)
-        .searchHeaderGlassPanel(cornerRadius: 22)
+        .searchHeaderGlassPanel(cornerRadius: 22, enabled: isHeaderPinned)
     }
 
     private var shouldShowSuggestions: Bool {
@@ -1239,7 +1324,7 @@ struct AdvancedSearchView: View {
         )
         suggestionSelection.clear()
         areSuggestionsDismissed = true
-        isSearchFocused = true
+        focusSearch(true)
     }
 
     private func moveSuggestionSelection(_ direction: SearchSuggestionSelection.Direction) -> Bool {
@@ -1341,7 +1426,7 @@ struct AdvancedSearchView: View {
     private func dismissSearchInteractions() {
         collectionPopoverState.clear()
         scopeMenuSelection.cancel()
-        isSearchFocused = false
+        focusSearch(false)
         areSuggestionsDismissed = true
         suggestionSelection.clear()
         isSavedSearchPopoverPresented = false
@@ -1367,28 +1452,6 @@ struct AdvancedSearchView: View {
     }
 
 
-}
-
-private struct SearchFocusRequestModifier: ViewModifier {
-    let focusRequest: Int
-    let isActive: Bool
-    @FocusState.Binding var isSearchFocused: Bool
-    @Binding var isSavedSearchPopoverPresented: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: isActive) { _, isActive in
-                guard !isActive else { return }
-                isSearchFocused = false
-                isSavedSearchPopoverPresented = false
-            }
-            .task(id: focusRequest) {
-                guard isActive, focusRequest > 0 else { return }
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                isSearchFocused = true
-            }
-    }
 }
 
 private enum SearchFooterMetrics {
@@ -1551,7 +1614,7 @@ struct SearchSuggestionPlacement: Equatable {
 
         let margin: CGFloat = 16
         let gap: CGFloat = 8
-        let top = inputFrame.maxY + gap
+        let top = max(0, inputFrame.maxY) + gap
         // The second row ends with Tags and Pin. Keep both buttons clickable while typing.
         let availableWidth = trailingActionX.map { $0 - inputFrame.minX - gap } ?? inputFrame.width
         let width = min(560, inputFrame.width, containerSize.width - margin * 2, availableWidth)
@@ -2874,10 +2937,9 @@ private extension View {
     }
 
     @ViewBuilder
-    func searchHeaderGlassPanel(cornerRadius: CGFloat) -> some View {
-        searchGlassSurface(
-            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        )
+    func searchHeaderGlassPanel(cornerRadius: CGFloat, enabled: Bool = true) -> some View {
+        if enabled { searchGlassSurface(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)) }
+        else { self }
     }
 
     @ViewBuilder

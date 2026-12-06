@@ -177,7 +177,7 @@ extension SearchToolbarProbe {
         guard let field = queryField() else { throw TestRuntime.failure("Search is missing after interrupted navigation") }
         input.click(at: field.convert(.init(x: field.bounds.midX, y: field.bounds.midY), to: nil))
         func activeEditor() -> NSTextView? {
-            input.views(root).compactMap { $0 as? NSSearchField }.compactMap { $0.currentEditor() as? NSTextView }
+            input.views(root.superview ?? root).compactMap { $0 as? NSSearchField }.compactMap { $0.currentEditor() as? NSTextView }
                 .first { window.firstResponder === $0 }
         }
         for _ in 0..<25 where activeEditor() == nil { try await Task.sleep(for: .milliseconds(14)) }
@@ -190,6 +190,9 @@ extension SearchToolbarProbe {
         let grouped = catalog.advancedSearchShowsIndividualBooks
         try await press("search-grouping")
         try require(catalog.advancedSearchShowsIndividualBooks != grouped, "Search actions did not respond")
+        // Restore Focus Search in both hosts, including a freshly mounted unpinned visit.
+        let initiallyPinned = preferences.isAdvancedSearchHeaderPinned
+        if initiallyPinned { try await togglePin() }
         for _ in 0..<2 {
             try await command(.commandMenuNavigate, .favoriteManagement)
             for _ in 0..<20 where sidebar.selectedRow != 4 { try await Task.sleep(for: .milliseconds(10)) }
@@ -200,6 +203,7 @@ extension SearchToolbarProbe {
             }
             try require(sidebar.selectedRow == 0 && activeEditor()?.string == "QA 12", "Focus Search did not restore the query")
         }
+        if initiallyPinned { try await togglePin() }
         try await resize(940)
         let menuIDs = ["search-sort-menu", "search-layout-menu"]
         for id in menuIDs {

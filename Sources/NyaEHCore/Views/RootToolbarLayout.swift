@@ -28,8 +28,10 @@ struct RootToolbarGroup: Identifiable, Hashable {
 
 struct RootToolbarLayout: Equatable {
     let groups: [RootToolbarGroup]
+    let reservesQuerySpace: Bool
 
-    init(_ page: LibraryDestination, coverSearch: Bool = false, expanded: Bool = true, topic: Bool = false) {
+    init(_ page: LibraryDestination, coverSearch: Bool = false, expanded: Bool = true, topic: Bool = false, reservesQuerySpace: Bool = false) {
+        self.reservesQuerySpace = page == .search && reservesQuerySpace
         let task = RootToolbarGroup(.task, ["root-task-center"])
         let settings = RootToolbarGroup(.task, ["root-settings", "root-task-center"])
         switch page {

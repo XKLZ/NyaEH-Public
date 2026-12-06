@@ -437,17 +437,22 @@ struct SearchToolbarProbe {
 @MainActor
 extension WindowInput {
     func activateSearchTestWindow() async throws {
-        if NSApp.isActive && window.isKeyWindow { return }
-        if !NSApp.isActive {
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.activates = true
-            configuration.createsNewApplicationInstance = false
-            _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
-        }
-        window.makeKeyAndOrderFront(nil)
-        for _ in 0..<40 {
+        // Dismissal of an owned popover can complete after the first activation
+        // request. Recheck the actual key window before sending any input.
+        for _ in 0..<2 {
             if NSApp.isActive && window.isKeyWindow { return }
-            try await Task.sleep(for: .milliseconds(100))
+            if !NSApp.isActive {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                configuration.createsNewApplicationInstance = false
+                _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
+            }
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            for _ in 0..<20 {
+                if NSApp.isActive && window.isKeyWindow { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
         }
         throw TestRuntime.failure("Cannot activate toolbar test window")
     }

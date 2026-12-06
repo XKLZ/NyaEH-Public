@@ -6,6 +6,7 @@ struct NativeSearchField: NSViewRepresentable {
     let placeholder: String
     @Binding var activeTokenRange: NSRange?
     let isActive: Bool
+    var onEditingChanged: (NSSearchField, Bool) -> Void = { _, _ in }
     var onCompositionBegan: () -> Void = {}
     let onCommit: () -> Void
     let onMoveSuggestion: (SearchSuggestionSelection.Direction) -> Bool
@@ -19,8 +20,7 @@ struct NativeSearchField: NSViewRepresentable {
         makeSearchField(coordinator: context.coordinator)
     }
 
-    func makeSearchField(coordinator: Coordinator) -> NSSearchField {
-        let field = NSSearchField()
+    func makeSearchField(coordinator: Coordinator, using field: NSSearchField = NSSearchField()) -> NSSearchField {
         field.setAccessibilityIdentifier("search-query-field")
         field.placeholderString = normalizedPlaceholder
         field.font = .systemFont(ofSize: 16)
@@ -136,6 +136,7 @@ struct NativeSearchField: NSViewRepresentable {
 
         func controlTextDidBeginEditing(_ notification: Notification) {
             guard !isSynchronizing, let field = notification.object as? NSSearchField else { return }
+            parent.onEditingChanged(field, true)
             observeSelection(field)
             updateActiveTokenRange(field)
         }
@@ -143,6 +144,7 @@ struct NativeSearchField: NSViewRepresentable {
         func controlTextDidEndEditing(_ notification: Notification) {
             stopObservingSelection()
             guard !isSynchronizing, let field = notification.object as? NSSearchField else { return }
+            parent.onEditingChanged(field, false)
             publishDraft(field)
         }
 

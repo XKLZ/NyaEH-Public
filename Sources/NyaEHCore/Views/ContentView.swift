@@ -50,6 +50,7 @@ struct ContentView: View {
     @State private var compactManagement = false
     @State private var importHistory = false
     @State private var rootToolbarGlass = RootToolbarGlass()
+    @State private var searchDockEditing = SearchDockEditing()
     @State private var searchToolbarSpace = SearchToolbarSpace.wide
     @State private var isSearchSyntaxHelpPresented = false
     @State private var routeStateResetToken = 0
@@ -142,14 +143,16 @@ struct ContentView: View {
             .onGeometryChange(for: Bool.self) { TagCategoryToolbarLayout.isCompact(detailWidth: $0.size.width) } action: {
                 compactCategory = $0
             }
-            .onGeometryChange(for: SearchToolbarSpace.self) { geometry in
-                SearchToolbarSpace(detailWidth: geometry.size.width)
+            .onGeometryChange(for: SearchToolbarSpace.self) { [reserve = !preferences.isAdvancedSearchHeaderPinned] geometry in
+                SearchToolbarSpace(detailWidth: geometry.size.width, reservesQuerySpace: reserve)
             } action: { searchToolbarSpace = $0 }
             .onGeometryChange(for: Bool.self) { $0.size.width < 1_120 } action: { compactManagement = $0 }
 
         } actions: {
             mainWindowActions
         }
+        .environment(searchDockEditing)
+        .onChange(of: searchDockVisit, initial: true) { _, visit in searchDockEditing.activate(visit) }
         .environment(\.rootToolbarGlass, detailPath.isEmpty ? rootToolbarGlass : nil)
         .overlay {
             if detailPath.isEmpty {
@@ -224,6 +227,14 @@ struct ContentView: View {
         if showsTagCategoryToolbar, case .tagCategory(let category) = baseDestination {
             ToolbarItem(id: "category-pages", placement: .principal) {
                 CategoryPageSwitcher(category: category, selection: categorySelection, compact: compactCategory, localizer: localizer)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+        if rootLayout?.reservesQuerySpace == true {
+            // Reserve typing space even before scrolling so native overflow stays stable.
+            ToolbarItem(id: "search-input-space", placement: .navigation) {
+                Color.clear.frame(width: SearchToolbarSpace.queryReservation, height: 1)
+                    .allowsHitTesting(false).accessibilityHidden(true)
             }
             .sharedBackgroundVisibility(.hidden)
         }
@@ -421,7 +432,12 @@ struct ContentView: View {
     private func toolbarLayout(for destination: LibraryDestination) -> RootToolbarLayout {
         let cover = store.isCoverImageSearchActive
         return RootToolbarLayout(destination, coverSearch: cover, expanded: searchToolbarSpace.expandsLayout(coverSearch: cover),
-                                 topic: destination == .developmentTools && developmentTopic != nil)
+                                 topic: destination == .developmentTools && developmentTopic != nil,
+                                 reservesQuerySpace: !preferences.isAdvancedSearchHeaderPinned)
+    }
+
+    private var searchDockVisit: Int? {
+        baseDestination == .search && detailPath.isEmpty && !preferences.isAdvancedSearchHeaderPinned ? routeStateResetToken : nil
     }
 
     private var rootLayout: RootToolbarLayout? {
@@ -800,6 +816,7 @@ private struct LibraryContentView: View {
                 isCollectionMembersExpanded: store.advancedSearchShowsIndividualBooks,
                 cardWidth: $advancedSearchCardWidth,
                 focusRequest: advancedSearchFocusRequest,
+                visit: routeStateResetToken,
                 isActive: detailPath.isEmpty,
                 localizer: localizer,
                 onFeedback: showTransientFeedback,

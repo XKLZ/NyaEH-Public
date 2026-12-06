@@ -104,9 +104,12 @@ struct SearchGroupingToolbarButton: View {
 enum SearchToolbarSpace: Equatable {
     case compact, intermediate, wide
 
-    init(detailWidth: CGFloat) {
-        if detailWidth >= 820 { self = .wide }
-        else if detailWidth >= 540 { self = .intermediate }
+    static let queryReservation: CGFloat = 132
+
+    init(detailWidth: CGFloat, reservesQuerySpace: Bool = false) {
+        let available = detailWidth - (reservesQuerySpace ? Self.queryReservation : 0)
+        if available >= 820 { self = .wide }
+        else if available >= 540 { self = .intermediate }
         else { self = .compact }
     }
 

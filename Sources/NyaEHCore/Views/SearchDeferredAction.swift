@@ -8,11 +8,11 @@ final class SearchDeferredAction {
     private var generation = 0
     private var pendingAction: (@MainActor () -> Void)?
 
-    func schedule(_ action: @escaping @MainActor () -> Void) {
+    func schedule(in modes: [RunLoop.Mode] = [.default], _ action: @escaping @MainActor () -> Void) {
         generation += 1
         let scheduledGeneration = generation
         pendingAction = action
-        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+        RunLoop.main.perform(inModes: modes) { [weak self] in
             // This block is scheduled exclusively on the main run loop.
             MainActor.assumeIsolated {
                 guard let self, self.generation == scheduledGeneration else { return }

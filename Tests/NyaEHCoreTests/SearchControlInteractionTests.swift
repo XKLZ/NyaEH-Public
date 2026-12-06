@@ -6,6 +6,27 @@ import Testing
 @MainActor
 @Suite("Search control callbacks")
 struct SearchControlInteractionTests {
+    @Test("Dock follows one input-row of scroll and respects editing and reduced motion")
+    func toolbarDockGeometry() {
+        let target = CGRect(x: 12, y: -40, width: 300, height: 22)
+        let glass = target.insetBy(dx: -8, dy: -7)
+        func layout(_ y: CGFloat, editing: Bool = false, reduced: Bool = false) -> SearchFieldDockLayout {
+            SearchFieldDockLayout(row: CGRect(x: 80, y: y, width: 660, height: 34), panel: CGRect(x: 10, y: y - 14, width: 780, height: 340), fieldHeight: 24, targetGlass: glass,
+                                  editingAtTop: editing, reduceMotion: reduced)
+        }
+        #expect(layout(17).progress == 0)
+        #expect(layout(-17).progress == 0.5)
+        #expect(layout(-17).frame == CGRect(x: 46, y: -17.5, width: 480, height: 23))
+        #expect(layout(-340).frame == target)
+        #expect(layout(-340).glass == glass)
+        #expect(layout(-17).glass.height == (340 + glass.height) / 2)
+        #expect(layout(-17).glass.contains(layout(-17).frame))
+        #expect(layout(17, editing: true).frame == target)
+        #expect(layout(-340, reduced: true).frame == target)
+        #expect(layout(-17, reduced: true).progress == 0)
+        #expect(SearchToolbarSpace(detailWidth: 880, reservesQuerySpace: true) == .intermediate)
+    }
+
     @Test("scope selection waits until default run-loop mode and commits only once")
     func scopeSelectionExitsMenuTracking() {
         let state = ControlState()

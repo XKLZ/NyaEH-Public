@@ -83,6 +83,31 @@ struct SearchFiltersApp: App {
             tags: tags, posted: Int64(date.timeIntervalSince1970), createdAt: Int64(date.timeIntervalSince1970 * 1000) + Int64(index)))
     }
 
+    private static func fixtureCover(_ index: Int, in directory: URL) throws -> String {
+        // Saturated diagonal bands make the same cover identifiable beneath the toolbar glass.
+        let cover = directory.appending(path: "qa-cover-\(index).png")
+        let image = NSImage(size: NSSize(width: 160, height: 240), flipped: false) { frame in
+            let colors: [NSColor] = [.systemIndigo, .systemOrange, .systemTeal, .systemPink]
+            colors[index % colors.count].setFill()
+            frame.fill()
+            for (n, x) in [-150, -70, 10, 90].enumerated() {
+                colors[(index + n + 1) % colors.count].setFill()
+                let band = NSBezierPath()
+                band.move(to: CGPoint(x: x, y: 0))
+                band.line(to: CGPoint(x: x + 32, y: 0))
+                band.line(to: CGPoint(x: x + 160, y: 240))
+                band.line(to: CGPoint(x: x + 128, y: 240))
+                band.close()
+                band.fill()
+            }
+            return true
+        }
+        guard let data = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data),
+              let png = bitmap.representation(using: .png, properties: [:]) else { throw TestRuntime.failure("Missing QA cover") }
+        try png.write(to: cover)
+        return cover.path
+    }
+
     var body: some Scene {
         Window("Search filters QA", id: "verification") {
             ContentView(appModel: model, preferences: preferences,
@@ -201,8 +226,14 @@ struct SearchFiltersApp: App {
                 _ = try await wait("restored Home toolbar") { input.find("home-shuffle") }
             }
             try Self.insert(15, date: today, runtime: runtime, books: .init(dbQueue: db))
+            for index in [1, 2, 3, 4, 5, 6, 7, 15] {
+                let path = try Self.fixtureCover(index, in: folder)
+                try await db.write { try $0.execute(sql: "UPDATE library_books SET cover_path=? WHERE id=?", arguments: [path, index]) }
+            }
             catalog.refresh()
             try await openDay(8)
+            try await toolbarProbe.checkDockedField()
+            report["dockedSearch"] = "partial scroll and reversal, fast dock, wide and narrow layout, marked text, live result shrinkage and editor release"
             try await toolbarProbe.checkPinnedResultLayouts()
             let batches = catalog.importReviewHistory.sorted { $0.id < $1.id }
             guard batches.count == 2 else { throw TestRuntime.failure("Expected two batches") }
@@ -371,7 +402,7 @@ struct SearchFiltersApp: App {
             func focusQuery() async throws -> NSTextView {
                 try await input.activateSearchTestWindow()
                 let field = try await wait("visible query field") {
-                    window.contentView.flatMap { root in
+                    window.contentView?.superview.flatMap { root in
                         input.views(root).compactMap { $0 as? NSSearchField }.first {
                             $0.delegate is NativeSearchField.Coordinator && $0.window === window &&
                                 !$0.isHiddenOrHasHiddenAncestor && !$0.visibleRect.isEmpty
@@ -474,7 +505,7 @@ struct SearchFiltersApp: App {
             editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
             try await Task.sleep(for: .milliseconds(500))
             try check(catalog.isCoverImageSearchActive && !catalog.submittedSearchText.contains("に"), "Marked text launched a search")
-            editor.insertText("QA 15", replacementRange: editor.markedRange())
+            editor.insertText("QA-15.cbz", replacementRange: editor.markedRange())
             do {
                 try await results(["15"])
             } catch {

@@ -66,15 +66,22 @@ struct WindowInput {
         return unsafeBitCast(node.method(for: selector), to: Press.self)(node, selector)
     }
 
-    func click(at local: CGPoint) {
+    func click(at local: CGPoint, queued: Bool = false) {
         func event(_ type: NSEvent.EventType) -> NSEvent {
             NSEvent.mouseEvent(with: type, location: local, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
                 pressure: type == .leftMouseDown ? 1 : 0)!
         }
-        // Queue mouse-up before entering the control's synchronous AppKit tracking loop.
-        NSApp.postEvent(event(.leftMouseUp), atStart: false)
-        NSApp.sendEvent(event(.leftMouseDown))
+        if queued {
+            // SwiftUI gesture tracking reads NSWindow.currentEvent. Let AppKit install
+            // both events in order on this window, even after a navigation transition.
+            NSApp.postEvent(event(.leftMouseDown), atStart: false)
+            NSApp.postEvent(event(.leftMouseUp), atStart: false)
+        } else {
+            // Synchronous native menu tracking needs an already queued mouse-up.
+            NSApp.postEvent(event(.leftMouseUp), atStart: false)
+            NSApp.sendEvent(event(.leftMouseDown))
+        }
     }
 
     func key(_ code: UInt16, characters: String, flags: NSEvent.ModifierFlags = [], ignoringModifiers: String? = nil) {
