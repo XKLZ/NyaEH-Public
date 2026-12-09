@@ -110,13 +110,38 @@ struct SearchToolbarProbe {
         try require(chosen, "Menu did not offer " + title + " from " + input.strings(button).description + ": " + titles.description)
     }
 
-    private func presentedPanel(_ id: String) async throws -> WindowInput? {
+    func presentedPanel(_ id: String) async throws -> WindowInput? {
         for _ in 0..<20 {
             let windows = NSApp.windows.filter(\.isVisible).map(WindowInput.init(window:))
             if let panel = windows.first(where: { $0.find(id) != nil }) { return panel }
             try await Task.sleep(for: .milliseconds(40))
         }
         return nil
+    }
+
+    func hover(_ inside: Bool, on target: NSView) {
+        let point = target.convert(.init(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+        let eventType: NSEvent.EventType = inside ? .mouseEntered : .mouseExited
+        guard let event = NSEvent.enterExitEvent(with: eventType, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, trackingNumber: 0, userData: nil) else { return }
+        let selector = inside ? #selector(NSResponder.mouseEntered(with:)) : #selector(NSResponder.mouseExited(with:))
+        var notified = Set<ObjectIdentifier>()
+        for view in input.views(target) {
+            let local = view.convert(point, from: nil)
+            for area in view.trackingAreas where area.options.contains(.mouseEnteredAndExited) {
+                let bounds = area.options.contains(.inVisibleRect) ? view.bounds : area.rect
+                guard bounds.contains(local), let owner = area.owner as? NSObject, owner.responds(to: selector),
+                      notified.insert(ObjectIdentifier(owner)).inserted else { continue }
+                owner.perform(selector, with: event)
+            }
+            // A border-on-rollover NSButton uses its NSButtonCell for the
+            // standard mouseEntered/mouseExited hooks. Cells aren't responders.
+            if let button = view as? NSButton, button.showsBorderOnlyWhileMouseInside,
+               let cell = button.cell as? NSButtonCell, notified.insert(ObjectIdentifier(cell)).inserted {
+                if inside { cell.mouseEntered(with: event) } else { cell.mouseExited(with: event) }
+            }
+        }
     }
 
     func verifyHover(targetID: String, neighborID: String, prefix: String = "") async throws {
@@ -129,25 +154,10 @@ struct SearchToolbarProbe {
               let neighbor = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == neighborID })?.view else {
             throw TestRuntime.failure("Missing hover controls " + targetID + " / " + neighborID)
         }
-        let point = target.convert(.init(x: target.bounds.midX, y: target.bounds.midY), to: nil)
-        func hover(_ inside: Bool) {
-            let eventType: NSEvent.EventType = inside ? .mouseEntered : .mouseExited
-            guard let event = NSEvent.enterExitEvent(with: eventType, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 1, trackingNumber: 0, userData: nil) else { return }
-            for view in input.views(target) {
-                let local = view.convert(point, from: nil)
-                for area in view.trackingAreas where area.options.contains(.mouseEnteredAndExited) {
-                    let bounds = area.options.contains(.inVisibleRect) ? view.bounds : area.rect
-                    guard bounds.contains(local), let owner = area.owner as? NSResponder else { continue }
-                    if inside { owner.mouseEntered(with: event) } else { owner.mouseExited(with: event) }
-                }
-            }
-        }
-        hover(true)
+        hover(true, on: target)
         try await Task.sleep(for: .milliseconds(180))
         try await photo(prefix + "hover")
-        hover(false)
+        hover(false, on: target)
         try await Task.sleep(for: .milliseconds(180))
         try await photo(prefix + "after-hover")
         let before = try brightness(of: target, in: prefix + "before-hover")
@@ -157,6 +167,34 @@ struct SearchToolbarProbe {
         let normal = try brightness(of: neighbor, in: prefix + "before-hover")
         let adjacent = try brightness(of: neighbor, in: prefix + "hover")
         try require(abs(normal - adjacent) < 0.01, "Hover affected the neighboring toolbar item")
+    }
+
+    func checkNativeGlass(_ layout: RootToolbarLayout, settled: Bool = true) throws {
+        var surfaces: Set<ObjectIdentifier> = []
+        for group in layout.groups {
+            var groupSurface: NSGlassEffectView?
+            for item in window.toolbar?.visibleItems ?? [] where group.items.contains(item.itemIdentifier.rawValue) {
+                guard let view = item.view, view.window === window, !view.isHiddenOrHasHiddenAncestor,
+                      !view.bounds.isEmpty else { continue }
+                var ancestor = view.superview
+                while ancestor != nil && !(ancestor is NSGlassEffectView) { ancestor = ancestor?.superview }
+                guard let surface = ancestor as? NSGlassEffectView, surface.alphaValue > 0, !surface.isHiddenOrHasHiddenAncestor else {
+                    throw TestRuntime.failure("Missing visible native glass for " + item.itemIdentifier.rawValue)
+                }
+                // A newly unoverflowed item can still be clipped by its growing
+                // native group. Check ownership throughout, and alignment once revealed.
+                if settled {
+                    try require((surface.layer?.opacity ?? 1) > 0.95, "Native glass still transparent at rest: " + item.itemIdentifier.rawValue)
+                    let center = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: surface)
+                    try require(surface.bounds.contains(center), "Item outside settled native glass: " + item.itemIdentifier.rawValue)
+                }
+                if let groupSurface { try require(groupSurface === surface, "Native capsule split inside a toolbar group") }
+                groupSurface = surface
+            }
+            if let groupSurface {
+                try require(surfaces.insert(ObjectIdentifier(groupSurface)).inserted, "Independent capsules unexpectedly fused")
+            }
+        }
     }
 
     func checkCategories() async throws {
@@ -176,6 +214,7 @@ struct SearchToolbarProbe {
             return view
         }
         func checkLayout(_ name: String, centered: Bool = true) async throws {
+            try checkNativeGlass(RootToolbarLayout(.tagCategory(.tags)))
             try await photo("category-" + name)
             let items = window.toolbar?.items ?? []
             let sidebarBox = sidebar.convert(sidebar.visibleRect, to: nil)
@@ -197,7 +236,31 @@ struct SearchToolbarProbe {
         input.click(at: sidebar.convert(.init(x: disclosure.midX, y: disclosure.midY), to: nil))
         try await Task.sleep(for: .milliseconds(350))
         try require(sidebar.numberOfRows >= 7, "Category sidebar did not expand")
+        try await visit(0)
+        let entry = try WindowFrames(folder: folder.appending(path: "search-to-work"), topStripHeight: 58)
+        try await entry.start(window, framesPerSecond: 60)
+        try await Task.sleep(for: .milliseconds(120))
         try await visit(3)
+        try await Task.sleep(for: .milliseconds(200))
+        try await entry.stop()
+        // Click the new native field while the outgoing row is still folding.
+        try await visit(0)
+        sidebar.selectRowIndexes(IndexSet(integer: 3), byExtendingSelection: false)
+        var incomingField: NSSearchField?
+        for _ in 0..<100 {
+            if let field = window.toolbar?.items.compactMap({ $0 as? NSSearchToolbarItem }).first?.searchField,
+               field.window === window, !field.bounds.isEmpty {
+                let point = field.convert(.init(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+                input.click(at: point)
+                incomingField = field
+                break
+            }
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        for _ in 0..<40 where incomingField?.currentEditor() == nil { try await Task.sleep(for: .milliseconds(12)) }
+        try require(incomingField?.currentEditor() != nil, "Incoming category search did not accept its first click")
+        window.makeFirstResponder(nil)
+        try await Task.sleep(for: .milliseconds(300))
         try await checkLayout("work")
         try await press("category-page-character")
         // AppKit does not move keyboard focus on a pointer click when keyboard navigation is off.
@@ -257,7 +320,11 @@ struct SearchToolbarProbe {
         try await Task.sleep(for: .milliseconds(300))
         let field = searchItem.searchField
         guard let editor = field.currentEditor() as? NSTextView else { throw TestRuntime.failure("Cannot focus category search") }
-        editor.insertText("ink", replacementRange: editor.selectedRange())
+        editor.setMarkedText("搜", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        try await resize(1040)
+        try require(field.currentEditor() === editor && editor.hasMarkedText() && editor.string == "搜",
+                    "Resizing the category toolbar interrupted composition")
+        editor.insertText("ink", replacementRange: editor.markedRange())
         try await Task.sleep(for: .milliseconds(220))
         try await select(localizer.string(.tagSortCount), from: control("category-sort"))
         try require(field.stringValue == "ink", "Changing sort cleared category search")
@@ -286,6 +353,16 @@ struct SearchToolbarProbe {
         _ = input.press(story)
         try await Task.sleep(for: .milliseconds(400))
         try require(input.find("category-sort") == nil, "Category controls still present on details")
+        let topicLayout = try control("unified.layout.menu")
+        try await select(localizer.string(.unifiedTopicCovers), from: topicLayout)
+        guard let cover = input.find("unified.cover.", prefix: true) else { throw TestRuntime.failure("Missing topic edition") }
+        _ = input.press(cover)
+        try await Task.sleep(for: .milliseconds(400))
+        _ = try control("book-edit-metadata")
+        try require(input.find("unified.layout.menu") == nil, "Covered topic still owns a toolbar action")
+        try await press("detail.back")
+        try require(input.strings(try control("unified.layout.menu")).contains(localizer.string(.unifiedTopicCovers)),
+                    "Returning to the topic lost its layout")
         try await press("unified.back")
         _ = try control("category-sort")
         setAppearance(nil, false)
@@ -407,6 +484,16 @@ struct SearchToolbarProbe {
         try await resize(1160)
         try require(input.find("search-layout-card") != nil && catalog.advancedSearchResultLayout == .card,
                     "Expanded controls lost the compact layout choice")
+        try await checkModeKeyboard()
+        catalog.advancedSearchSortKey = initialSort
+        catalog.advancedSearchResultLayout = initialLayout
+        catalog.advancedSearchSortDirection = initialDirection
+        catalog.advancedSearchShowsIndividualBooks = initialIndividual
+        preferences.isAdvancedSearchCollectionMembersExpanded = initialIndividual
+        setAppearance(nil, false)
+    }
+
+    func checkModeKeyboard() async throws {
         let initialMode = catalog.advancedSearchMode
         try await input.activateSearchTestWindow()
         guard let modeView = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "search-mode-broad" })?.view,
@@ -425,12 +512,6 @@ struct SearchToolbarProbe {
             try require(catalog.advancedSearchMode == expected, "Key \(code) expected \(expected); got \(catalog.advancedSearchMode), focus \(focusedItem ?? "none")")
         }
         if catalog.advancedSearchMode != initialMode { try await press("search-mode-" + initialMode.rawValue) }
-        catalog.advancedSearchSortKey = initialSort
-        catalog.advancedSearchResultLayout = initialLayout
-        catalog.advancedSearchSortDirection = initialDirection
-        catalog.advancedSearchShowsIndividualBooks = initialIndividual
-        preferences.isAdvancedSearchCollectionMembersExpanded = initialIndividual
-        setAppearance(nil, false)
     }
 }
 

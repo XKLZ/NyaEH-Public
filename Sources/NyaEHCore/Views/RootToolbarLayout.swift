@@ -5,7 +5,7 @@ import Foundation
 enum RootToolbarRegion { case center, trailing, systemSearch }
 
 enum RootToolbarCapsule: Hashable, CaseIterable {
-    case shuffle, mode, sorting, layout, task, categoryPages, categorySort, management, candidates, history, topic, nativeSearch
+    case shuffle, mode, sorting, layout, task, categoryPages, categorySort, management, candidates, history, topic, book, nativeSearch
 
     var region: RootToolbarRegion {
         switch self {
@@ -30,10 +30,21 @@ struct RootToolbarLayout: Equatable {
     let groups: [RootToolbarGroup]
     let reservesQuerySpace: Bool
 
-    init(_ page: LibraryDestination, coverSearch: Bool = false, expanded: Bool = true, topic: Bool = false, reservesQuerySpace: Bool = false) {
-        self.reservesQuerySpace = page == .search && reservesQuerySpace
+    init(_ page: LibraryDestination, route: LibraryRoute? = nil, coverSearch: Bool = false, expanded: Bool = true, topic: Bool = false, reservesQuerySpace: Bool = false) {
+        self.reservesQuerySpace = route == nil && page == .search && reservesQuerySpace
         let task = RootToolbarGroup(.task, ["root-task-center"])
         let settings = RootToolbarGroup(.task, ["root-settings", "root-task-center"])
+        if let route {
+            switch route {
+            case .bookDetail:
+                groups = [.init(.book, ["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"]), task]
+            case .workDetail, .characterDetail:
+                groups = [.init(.topic, ["unified-topic-layout"]), settings]
+            case .collectionDetail:
+                groups = [settings]
+            }
+            return
+        }
         switch page {
         case .home:
             groups = [.init(.shuffle, ["home-shuffle"]), task]
@@ -61,6 +72,16 @@ struct RootToolbarLayout: Equatable {
     }
 
     var trailing: [RootToolbarGroup] { groups.filter { $0.id.region == .trailing } }
+    /// Only a task slot at the window edge can stay pinned across two native layouts.
+    var endsWithTask: Bool { groups.last?.items.last == "root-task-center" }
+
+    func geometry(for item: String) -> ToolbarButtonGeometry? {
+        guard let group = groups.first(where: { $0.items.contains(item) }), group.id.region == .trailing else { return nil }
+        if item.hasSuffix("-menu") || item == "category-sort" || item == "unified-topic-layout" { return .menu }
+        if group.items.count == 1 { return .standalone }
+        return item == "root-task-center" ? .trailingTask : .segment
+    }
+
     var items: Set<String> { Set(groups.flatMap(\.items)) }
     func group(for item: String) -> RootToolbarCapsule? { groups.first { $0.items.contains(item) }?.id }
 }

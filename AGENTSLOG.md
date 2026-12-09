@@ -33,3 +33,6 @@
 - Root toolbar layouts declare stable capsule and item identities. A shared window coordinator measures native frames and animates their changes across all sidebar destinations. The root-transitions probe records representative arrangements and checks the retained native task button, all pairs of sidebar destinations, interrupted navigation and reduced motion.
 - Unpinned Search shares one native editor between its scrolling input row and the leading toolbar space. The measured toolbar geometry drives both the editor and its glass panel. Keep the scrolling source anchor stable as filters collapse; editing at the top retains the responder through result changes.
 - Full QA now requires an explicit `verify.sh run`. A bare invocation exits with usage, and standalone host options skip the full test suites. Development handoffs use evidence for the requested behavior, including user confirmation.
+
+- Home and Search hand their shared glass backgrounds to the native toolbar during ordinary layout and resizing. Window measurements still serve route morphs, search docking, task popovers and overflow menus.
+- The window resolves its toolbar from the root and topmost detail. Native controls draw at rest and during resizing. During navigation their registered artwork follows the measured glass capsules. The same task-center responder survives pushes and pops.

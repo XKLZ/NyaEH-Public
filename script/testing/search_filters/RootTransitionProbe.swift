@@ -62,9 +62,17 @@ extension SearchToolbarProbe {
         try require(sidebar.numberOfRows >= 7, "Management disclosure failed")
         try await verifyHover(targetID: "root-task-center", neighborID: "home-shuffle", prefix: "root-tasks-")
         func responder() throws -> RootTaskButton {
-            guard let view = try tasks().view,
-                  let button = input.views(view).compactMap({ $0 as? RootTaskButton }).first,
-                  button.window === window else { throw TestRuntime.failure("Detached native task-center responder") }
+            let item = try tasks()
+            if let view = item.view, let button = input.views(view).compactMap({ $0 as? RootTaskButton }).first, button.window === window {
+                return button
+            }
+            // AppKit can install the target item before reparenting the visible
+            // host. Check the actual window responder during that interval.
+            let attached = (window.contentView?.superview).map(input.views)?.compactMap { $0 as? RootTaskButton } ?? []
+            guard attached.count == 1, let button = attached.first, button.window === window else {
+                throw TestRuntime.failure("Expected a single window task responder; found " + String(attached.count)
+                                          + ", visible item: " + String(describing: item.view?.window === window))
+            }
             return button
         }
         let originalButton = try responder()
@@ -82,13 +90,14 @@ extension SearchToolbarProbe {
                 try await selectRow(row)
                 for _ in 0..<12 {
                     try await Task.sleep(for: .milliseconds(25))
-                    try require(try tasks() === original, "Native task center was replaced")
-                    sampleX.append(try anchor(original))
+                    try require(try responder() === originalButton, "Native task center responder was replaced")
                 }
                 try require(sidebar.selectedRow == row,
                             "Expected sidebar row \(row), found \(sidebar.selectedRow); key window: \(window.isKeyWindow)")
                 try await Task.sleep(for: .milliseconds(180))
-                if row == 0, let task = original.view,
+                // Compare the native endpoint and check the rendered icon in every captured frame.
+                sampleX.append(try anchor(tasks()))
+                if row == 0, let task = try tasks().view,
                    let mode = window.toolbar?.visibleItems?.first(where: { $0.itemIdentifier.rawValue == "search-mode-broad" })?.view {
                     let modeFrame = mode.convert(mode.bounds, to: nil)
                     let center = task.convert(task.bounds, to: nil)
@@ -108,7 +117,7 @@ extension SearchToolbarProbe {
             try await movie.stop()
             try require(sampleX.allSatisfy { abs($0 - originalX) < 3 },
                         "Task center moved from " + String(describing: originalX) + " to " + sampleX.description)
-            guard let task = original.view else { throw TestRuntime.failure("Missing retained task icon") }
+            guard let task = try tasks().view else { throw TestRuntime.failure("Missing retained task icon") }
             let center = task.convert(task.bounds, to: nil)
             let taskCrop = CGRect(x: floor(center.midX - 9), y: floor(window.frame.height - center.midY - 9), width: 18, height: 18)
             let checkTravel = outward == 0 && name != "favorites-search-light"
@@ -138,7 +147,7 @@ extension SearchToolbarProbe {
         let interruption = try WindowFrames(folder: interruptedCapture)
         try await interruption.start(window, framesPerSecond: 60)
         try await Task.sleep(for: .milliseconds(120))
-        guard let taskView = original.view else { throw TestRuntime.failure("Missing task anchor") }
+        guard let taskView = try tasks().view else { throw TestRuntime.failure("Missing task anchor") }
         let sampleY = floor(window.frame.height - taskView.convert(taskView.bounds, to: nil).midY - 9)
         let bareToolbar = try await WindowFrames.image(window)
         func waitForGlass(distanceFromTask: CGFloat, covered: Bool) async throws {
@@ -230,7 +239,10 @@ extension SearchToolbarProbe {
         try await resize(1160)
         setAppearance(.dark, true)
         try await Task.sleep(for: .milliseconds(250))
-        try await roundTrip("reduced-favorites-search", outward: 0, returning: 4)
+        // Preserve independent route recordings if the reduced-motion pixel check fails.
+        var reducedMotionFailure: Error?
+        do { try await roundTrip("reduced-favorites-search", outward: 0, returning: 4) }
+        catch { reducedMotionFailure = error }
         try await selectRow(0)
         try await Task.sleep(for: .milliseconds(120))
         for width in [620, 550, 460, 390, 320] {
@@ -299,7 +311,15 @@ extension SearchToolbarProbe {
         for row in visits.reversed() {
             try await visit(row)
             try await Task.sleep(for: .milliseconds(380))
-            let expected = RootToolbarLayout(destinations[row]!).items
+            let layout = RootToolbarLayout(destinations[row]!)
+            // Window layout starts the morph once the target cells are measured.
+            // A complex incoming page may settle later than the body crossfade.
+            for _ in 0..<45 {
+                if (try? checkNativeGlass(layout)) != nil { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try checkNativeGlass(layout)
+            let expected = layout.items
             let actual = Set(window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []).intersection(allIDs)
             let sameTask = try responder() === originalButton
             try require(actual == expected && sameTask, "Root toolbar mismatch at row " + String(row)
@@ -313,6 +333,33 @@ extension SearchToolbarProbe {
         try await visit(0)
         try await Task.sleep(for: .milliseconds(500))
         try require(input.find("detail.back") == nil && input.find("search-grouping") != nil, "Sidebar did not leave book detail for Search")
+        try await visit(sidebar.numberOfRows - 1)
+        try await Task.sleep(for: .milliseconds(450))
+        try await press("unified.entry.character")
+        defer { if let sheet = window.attachedSheet { window.endSheet(sheet) } }
+        guard let picker = try await presentedPanel("unified.chooser.search") else { throw TestRuntime.failure("Missing debug character picker") }
+        // This fixture has one character. Return in the initially focused field
+        // selects it, including when AppKit exposes the sheet in its parent AX tree.
+        let driver = WindowInput(window: window.attachedSheet ?? NSApp.keyWindow ?? picker.window)
+        try await Task.sleep(for: .milliseconds(350))
+        driver.key(36, characters: "\r")
+        try await Task.sleep(for: .milliseconds(300))
+        if input.find("unified.layout.menu") == nil, picker.find("unified.chooser.search") != nil {
+            // Some hosts keep key events on the parent while presenting a
+            // sheet. Click the sole visible result through its owning table.
+            let tables = [driver, picker].compactMap { $0.window.contentView }.flatMap(input.views)
+            if let table = tables.compactMap({ $0 as? NSTableView }).first(where: { $0.numberOfRows == 1 && !$0.isHiddenOrHasHiddenAncestor }),
+               let owner = table.window {
+                let row = table.rect(ofRow: 0)
+                WindowInput(window: owner).click(at: table.convert(.init(x: row.minX + 40, y: row.midY), to: nil))
+            }
+        }
+        for _ in 0..<50 where input.find("unified.layout.menu") == nil { try await Task.sleep(for: .milliseconds(25)) }
+        try await select(localizer.string(.unifiedTopicCovers), from: control("unified.layout.menu"))
+        try await press("unified.back")
+        try require(input.find("unified.layout.menu") == nil && input.find("unified.entry.character") != nil,
+                    "Debug topic toolbar did not return to its root layout")
+        if let reducedMotionFailure { throw reducedMotionFailure }
     }
 
     private func image(_ file: URL) throws -> CGImage {

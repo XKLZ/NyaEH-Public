@@ -31,7 +31,7 @@ extension SearchToolbarProbe {
             + "; header, window, candidates: " + ([header, window.frame] + nodes.map(input.frame)).description)
     }
 
-    private func settledFirstBookPoint() async throws -> CGPoint {
+    func settledFirstBookPoint() async throws -> CGPoint {
         // AppKit can publish the outgoing accessibility frame while the filter panel
         // folds or the detail column finishes resizing. Wait for a visible live book.
         for _ in 0..<30 {

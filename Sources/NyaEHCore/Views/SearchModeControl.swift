@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+extension SearchMode {
+    var toolbarSymbol: String { self == .broad ? "viewfinder" : "plus.viewfinder" }
+}
+
 /// Keeps value selection separate from the search field's suggestion key handling.
 enum SearchModeKeyboardSelection {
     static func selection(for key: KeyEquivalent, focusedMode: SearchMode?) -> SearchMode? {
@@ -17,6 +21,7 @@ enum SearchModeKeyboardSelection {
 struct SearchModeControl: ToolbarContent {
     @Binding var selection: SearchMode
     let localizer: AppLocalizer
+    let backgroundVisibility: Visibility
     var isEnabled = true
 
     var body: some ToolbarContent {
@@ -24,12 +29,12 @@ struct SearchModeControl: ToolbarContent {
             SearchModeButton(mode: .broad, title: localizer.string(.advancedSearchBroad), selection: $selection)
                 .disabled(!isEnabled)
         }
-        .sharedBackgroundVisibility(.hidden)
+        .sharedBackgroundVisibility(backgroundVisibility)
         ToolbarItem(id: "search-mode-exact", placement: MainWindowToolbarLayout.actionPlacement) {
             SearchModeButton(mode: .exact, title: localizer.string(.advancedSearchExact), selection: $selection)
                 .disabled(!isEnabled)
         }
-        .sharedBackgroundVisibility(.hidden)
+        .sharedBackgroundVisibility(backgroundVisibility)
     }
 }
 
@@ -43,7 +48,7 @@ private struct SearchModeButton: View {
         Button {
             selection = mode
         } label: {
-            Label(title, systemImage: mode == .broad ? "viewfinder" : "plus.viewfinder")
+            RootToolbarMark.symbol(mode.toolbarSymbol).label(title, item: "search-mode-" + mode.rawValue, selected: selection == mode)
         }
         .buttonStyle(SearchToolbarButtonStyle(isSelected: selection == mode, showsHover: true, rootItem: "search-mode-" + mode.rawValue))
         .help(title)

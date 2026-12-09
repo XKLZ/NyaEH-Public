@@ -5,10 +5,9 @@ import SwiftUI
 
 struct BookDetailView: View {
     @Bindable var store: ReadingStore
-    let showsToolbar: Bool
-    let taskCenterButton: TaskCenterToolbarButton
+    let isActive: Bool
+    let maintenance: BookDetailMaintenanceActions
     let book: LibraryBook?
-    let metadataConfiguration: GalleryMetadataFetchConfiguration
     let isTagTranslationEnabled: Bool
     let titleDisplayMode: BookTitleDisplayMode
     let readerInitialLoadLimit: Int
@@ -32,7 +31,6 @@ struct BookDetailView: View {
     @State private var isDeleteBookConfirmationPresented = false
     @State private var deleteBookConfirmationText = ""
     @State private var deleteBookConfirmationCode = DeleteBookConfirmationCode.generate()
-    @State private var metadataEditorPresenter = BookMetadataEditorWindowPresenter()
     @State private var activeTagExplanation: ActiveTagExplanation?
     @State private var tagPillFrames: [Tag.DatabaseID: CGRect] = [:]
     @State private var resolvedThemeColors: [LibraryBook.ID: NSColor] = [:]
@@ -69,7 +67,7 @@ struct BookDetailView: View {
 
     var body: some View {
         Group {
-            if let book = book ?? store.catalog.selectedBook {
+            if let book {
                 detailContent(for: book)
             } else {
                 ContentUnavailableView(
@@ -80,28 +78,9 @@ struct BookDetailView: View {
             }
         }
         .navigationTitle(localizer.string(.details))
-        .toolbar {
-            if showsToolbar {
-                ToolbarSpacer(.flexible, placement: MainWindowToolbarLayout.actionPlacement)
-                if let book = book ?? store.catalog.selectedBook {
-                    MainWindowActionItem(id: "book-edit-metadata", title: localizer.string(.editMetadata),
-                                         systemImage: "square.and.pencil") { editMetadata(for: book) }
-                    MainWindowActionItem(id: "book-fetch-metadata", title: localizer.string(.fetchMetadata),
-                                         systemImage: "arrow.down.doc", isEnabled: canFetchMetadataCommand(for: book)) {
-                        fetchMetadata(for: book)
-                    }
-                    MainWindowActionItem(id: "book-rescan-cover", title: localizer.string(.rescanCover),
-                                         systemImage: "photo.badge.arrow.down", isEnabled: canRescanCoverCommand) {
-                        rescanCover(for: book)
-                    }
-                    ToolbarSpacer(.fixed, placement: MainWindowToolbarLayout.actionPlacement)
-                }
-                taskCenterButton.toolbarItem(id: "book-task-center")
-            }
-        }
         .task(id: readerLaunchRequestBookID) {
             guard let requestID = readerLaunchRequestBookID,
-                  let currentBook = book ?? store.catalog.selectedBook,
+                  let currentBook = book,
                   currentBook.id == requestID else { return }
             let readingState = store.catalog.readingState(for: currentBook)
             openReader(
@@ -162,7 +141,7 @@ struct BookDetailView: View {
             )
             .animation(contentReplacementAnimation, value: book.id)
         }
-        .focusedSceneValue(\.nyaehBookCommands, bookCommandContext(for: book, title: title))
+        .focusedSceneValue(\.nyaehBookCommands, isActive ? bookCommandContext(for: book, title: title) : nil)
         .onAppear {
             consumeExternalTransitionShellIfNeeded()
             startDetailSession(for: book.id)
@@ -604,24 +583,24 @@ struct BookDetailView: View {
     private func metadataFetchControls(for book: LibraryBook) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                editMetadata(for: book)
+                maintenance.editMetadata(for: book)
             } label: {
                 Label(localizer.string(.editMetadata), systemImage: "square.and.pencil")
             }
 
             Button {
-                fetchMetadata(for: book)
+                maintenance.fetchMetadata(for: book)
             } label: {
                 Label(localizer.string(.fetchMetadata), systemImage: "arrow.down.doc")
             }
-            .disabled(!canFetchMetadataCommand(for: book))
+            .disabled(!maintenance.canFetchMetadataCommand(for: book))
 
             Button {
-                rescanCover(for: book)
+                maintenance.rescanCover(for: book)
             } label: {
                 Label(localizer.string(.rescanCover), systemImage: "photo.badge.arrow.down")
             }
-            .disabled(!canRescanCoverCommand)
+            .disabled(!maintenance.canRescanCoverCommand)
 
             Divider()
 
@@ -660,32 +639,18 @@ struct BookDetailView: View {
         }
     }
 
-    private func canFetchMetadata(for book: LibraryBook) -> Bool {
-        book.hash.range(of: #"^[A-Fa-f0-9]{40}$"#, options: .regularExpression) != nil
-    }
-
-    private func canFetchMetadataCommand(for book: LibraryBook) -> Bool {
-        !store.catalog.isFetchingMetadata
-            && !store.catalog.metadataBatchProgress.isActive
-            && canFetchMetadata(for: book)
-    }
-
-    private var canRescanCoverCommand: Bool {
-        !store.catalog.isRescanningCover
-    }
-
     private func bookCommandContext(for book: LibraryBook, title: String) -> NyaEHBookCommandContext {
         NyaEHBookCommandContext(
             canToggleFavorite: true,
             toggleFavorite: { toggleMarked(for: book) },
             canCopyTitle: !title.isEmpty,
             copyTitle: { copyBookTitle(title) },
-            canFetchMetadata: canFetchMetadataCommand(for: book),
-            fetchMetadata: { fetchMetadata(for: book) },
+            canFetchMetadata: maintenance.canFetchMetadataCommand(for: book),
+            fetchMetadata: { maintenance.fetchMetadata(for: book) },
             canEditMetadata: true,
-            editMetadata: { editMetadata(for: book) },
-            canRescanCover: canRescanCoverCommand,
-            rescanCover: { rescanCover(for: book) }
+            editMetadata: { maintenance.editMetadata(for: book) },
+            canRescanCover: maintenance.canRescanCoverCommand,
+            rescanCover: { maintenance.rescanCover(for: book) }
         )
     }
 
@@ -695,29 +660,6 @@ struct BookDetailView: View {
 
     private func copyBookTitle(_ title: String) {
         copyToPasteboard(title)
-    }
-
-    private func fetchMetadata(for book: LibraryBook) {
-        store.catalog.selectedBookID = book.id
-        Task {
-            await store.catalog.fetchMetadataForSelectedBook(
-                configuration: metadataConfiguration,
-                localizer: localizer
-            )
-        }
-    }
-
-    private func editMetadata(for book: LibraryBook) {
-        metadataEditorPresenter.show(
-            book: book,
-            store: store.catalog,
-            metadataConfiguration: metadataConfiguration,
-            localizer: localizer
-        )
-    }
-
-    private func rescanCover(for book: LibraryBook) {
-        store.catalog.rescanCover(for: book, localizer: localizer)
     }
 
     private func toggleFollowedTag(_ tag: TagDisplaySummary) {
@@ -4044,4 +3986,52 @@ private struct BookDetailHoverSurfaceModifier: ViewModifier {
                 isHovering = hovering
             }
     }
+}
+
+/// Book commands are bound to the displayed edition by both the window
+/// toolbar and the detail page. The editor presenter belongs to this window.
+@MainActor
+struct BookDetailMaintenanceActions {
+    let store: ReadingStore
+    let metadataConfiguration: GalleryMetadataFetchConfiguration
+    let localizer: AppLocalizer
+    let metadataEditorPresenter: BookMetadataEditorWindowPresenter
+
+    private func canFetchMetadata(for book: LibraryBook) -> Bool {
+        book.hash.range(of: #"^[A-Fa-f0-9]{40}$"#, options: .regularExpression) != nil
+    }
+
+    func canFetchMetadataCommand(for book: LibraryBook) -> Bool {
+        !store.catalog.isFetchingMetadata
+            && !store.catalog.metadataBatchProgress.isActive
+            && canFetchMetadata(for: book)
+    }
+
+    var canRescanCoverCommand: Bool {
+        !store.catalog.isRescanningCover
+    }
+
+    func fetchMetadata(for book: LibraryBook) {
+        Task {
+            await store.catalog.fetchMetadata(
+                for: book,
+                configuration: metadataConfiguration,
+                localizer: localizer
+            )
+        }
+    }
+
+    func editMetadata(for book: LibraryBook) {
+        metadataEditorPresenter.show(
+            book: book,
+            store: store.catalog,
+            metadataConfiguration: metadataConfiguration,
+            localizer: localizer
+        )
+    }
+
+    func rescanCover(for book: LibraryBook) {
+        store.catalog.rescanCover(for: book, localizer: localizer)
+    }
+
 }

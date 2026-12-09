@@ -55,7 +55,9 @@ struct SearchFiltersApp: App {
                 versionGroupRepository: SQLiteVersionGroupRepository(dbQueue: db),
                 versionRecommendationRepository: SQLiteVersionRecommendationRepository(dbQueue: db),
                 collectionRecommendationRepository: SQLiteCollectionRecommendationRepository(dbQueue: db),
-                importPipelineRepository: pipeline, coverVectorRepository: vectors, coverFeatureQueryGenerator: query,
+                importPipelineRepository: pipeline, workCharacterRepository: SQLiteWorkCharacterRepository(dbQueue: db),
+                workDetailRepository: SQLiteWorkDetailRepository(dbQueue: db),
+                coverVectorRepository: vectors, coverFeatureQueryGenerator: query,
                 tagTranslationUpdateService: nil, coverCache: nil)
             if ["management-toolbar", "root-transitions"].contains(windowProbe), fresh, let book = try books.fetch(id: 1) {
                 _ = try service.setMarked(true, for: book)
@@ -150,7 +152,10 @@ struct SearchFiltersApp: App {
                 reducedMotion = reduced
             }
             if windowProbe != "search-filters" {
-                if windowProbe == "root-transitions" {
+                if windowProbe == "toolbar-resize" {
+                    try await toolbarProbe.checkToolbarResize()
+                    report["checks"] = "toolbar feedback and held presses, continuous resize, compact and overflow actions, navigation reversals, reduced motion, mode keyboard controls, docked editing and cover search"
+                } else if windowProbe == "root-transitions" {
                     try await toolbarProbe.checkRootTransitions()
                     report["checks"] = "100 sidebar pairs, five representative round trips, native task button continuity, interrupted search, detail navigation, menu focus, reduced motion and overflow"
                 } else if windowProbe == "management-toolbar" {

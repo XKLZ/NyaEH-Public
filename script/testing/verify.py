@@ -175,7 +175,7 @@ def stage_swiftpm(s, profile='qa', products=None):
         sources = [ROOT / 'script/testing' / app_source,
                    ROOT / 'script/testing/character_hero/WindowInput.swift']
         if s.get('searchFiltersProbe'):
-            sources.extend(ROOT / 'script/testing/search_filters' / name for name in ('SearchToolbarProbe.swift', 'ManagementToolbarProbe.swift', 'RootTransitionProbe.swift', 'SearchPinProbe.swift'))
+            sources.extend(ROOT / 'script/testing/search_filters' / name for name in ('SearchToolbarProbe.swift', 'ManagementToolbarProbe.swift', 'RootTransitionProbe.swift', 'SearchPinProbe.swift', 'ToolbarResizeProbe.swift', 'ToolbarFeedbackProbe.swift'))
         character_hero.build(ROOT, binpath, executable_path, log, run, sources=sources)
     elif 'characterHeroAppearance' in s:
         character_hero.build(ROOT, Path(binpath), executable_path, log, run)
@@ -200,6 +200,8 @@ def stage_swiftpm(s, profile='qa', products=None):
     if s.get('searchFiltersProbe'):
         info['NyaEHSearchFiltersProbe'] = True
         info['NyaEHWindowProbe'] = s.get('windowProbe', 'search-filters')
+        if info['NyaEHWindowProbe'] == 'toolbar-resize':
+            info['NyaEHCheckNativeToolbarGlass'] = not reference_build
     if 'characterHeroAppearance' in s:
         info['NyaEHCharacterHeroAppearance'] = s['characterHeroAppearance']
         info['NyaEHNativeTopicProbe'] = s.get('topicProbe', 'character-hero')
@@ -713,22 +715,22 @@ def main():
             expire()
         return owned_runs.scratch(BASE, ROOT, sys.argv[3:])
     parser = argparse.ArgumentParser(prog='verify.sh', description='Use run for the full suite, or select a QA host or named scenario.')
-    parser.add_argument('command', nargs='?', choices=['run', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
+    parser.add_argument('command', nargs='?', choices=['run', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions', 'toolbar-resize', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
     parser.add_argument('value', nargs='?')
     parser.add_argument('--ui', action='store_true'); parser.add_argument('--sandbox', action='store_true')
     parser.add_argument('--startup-only', action='store_true'); parser.add_argument('--expired', action='store_true')
-    parser.add_argument('--reference-products', type=Path, help='Use a frozen SwiftPM Debug build for a native scroll comparison')
+    parser.add_argument('--reference-products', type=Path, help='Use a frozen SwiftPM Debug build for a window recording comparison')
     result = parser.add_mutually_exclusive_group(); result.add_argument('--passed', action='store_true'); result.add_argument('--failed', action='store_true')
     args = parser.parse_args()
     if args.command is None and not (args.ui or args.sandbox or args.startup_only):
         parser.error('No verification ran. Choose a command or a host option (--ui, --sandbox or --startup-only).')
     topic_fixtures = {'character-hero': 37, 'unified-topic': 37, 'topic-scroll': 37}
-    if args.reference_products and args.command != 'topic-scroll':
-        parser.error('--reference-products requires topic-scroll')
+    if args.reference_products and args.command not in ('topic-scroll', 'toolbar-resize'):
+        parser.error('--reference-products requires topic-scroll or toolbar-resize')
     is_topic_probe = args.command in topic_fixtures
     if is_topic_probe and (args.value not in (None, 'light', 'dark-reduced') or args.sandbox or args.ui):
         parser.error(f'usage: verify.sh {args.command} [light|dark-reduced]')
-    search_probe = args.command in ('search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions')
+    search_probe = args.command in ('search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions', 'toolbar-resize')
     if search_probe and (args.ui or args.sandbox or args.value):
         parser.error(f'usage: verify.sh {args.command}')
     review_probe = args.command == 'import-review'
@@ -737,7 +739,7 @@ def main():
     bookmark_probe = args.command == 'import-sandbox'
     if bookmark_probe and (args.ui or args.value or args.sandbox):
         parser.error('usage: verify.sh import-sandbox')
-    if args.command in (None, 'run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions'):
+    if args.command in (None, 'run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review', 'search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions', 'toolbar-resize'):
         qa_input.check_sources()
     with lock() as workspace_lock:
         ensure_helper()

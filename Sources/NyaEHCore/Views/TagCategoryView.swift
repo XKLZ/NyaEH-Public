@@ -381,6 +381,19 @@ struct CategoryPageSwitcher: View {
     let localizer: AppLocalizer
     @FocusState private var focusedSegment: String?
 
+    private func segment<Option: CategoryToolbarOption>(_ option: Option, selected: Bool) -> CategoryToolbarSegment {
+        CategoryToolbarSegment(symbol: option.toolbarSystemImage, title: compact ? nil : localizer.string(option.titleKey), selected: selected)
+    }
+
+    private var artwork: RootToolbarMark {
+        if category == .tags {
+            let options = TagNamespaceToolbarMenu.displayOrder.map { segment($0, selected: selection.displayMode == $0) }
+            let hasMenu = TagNamespaceToolbarMenu.shouldShow(displayMode: selection.displayMode, hasGroups: !selection.namespaceGroups.isEmpty)
+            return .category(options, namespace: hasMenu ? selection.selectedNamespaceGroup?.toolbarSystemImage : nil)
+        }
+        return .category(category.tabs.map { segment($0, selected: selection.selectedTab == $0) }, namespace: nil)
+    }
+
     var body: some View {
         HStack(spacing: 2) {
             if category == .tags {
@@ -393,8 +406,9 @@ struct CategoryPageSwitcher: View {
                 segments(category.tabs, selection: $selection.selectedTab, compact: compact)
             }
         }
-        .padding(3)
-        .modifier(RootToolbarLabelMask(item: "category-pages"))
+        .padding(.horizontal, 3)
+        .modifier(RegisterToolbarArtwork(item: "category-pages", mark: artwork))
+        .modifier(RootToolbarLabelMask())
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("category-pages")
@@ -407,13 +421,9 @@ struct CategoryPageSwitcher: View {
             Button {
                 selection.wrappedValue = option
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: option.toolbarSystemImage)
-                    if !compact { Text(title).font(.body) }
-                }
-                .frame(minWidth: compact ? 26 : 81)
+                segment(option, selected: selected)
             }
-            .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true))
+            .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true, geometry: compact ? .segment : .textSegment))
             .focusable()
             .focused($focusedSegment, equals: option.rawValue)
             .onKeyPress(keys: [.leftArrow, .rightArrow, .space, .return]) { key in
@@ -447,7 +457,7 @@ struct CategoryPageSwitcher: View {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(SearchToolbarButtonStyle(showsHover: true))
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, geometry: .menu))
         .tint(.primary)
         .help(title)
         .accessibilityLabel(localizer.string(.tagDisplayGrouped))
@@ -938,8 +948,8 @@ struct CategoryToolbarSortMenu: View {
             }
             .pickerStyle(.inline).labelsHidden().labelStyle(.titleAndIcon)
         } label: {
-            ToolbarChoiceMenuLabel(title: title, systemImage: sortStrategy.toolbarSystemImage,
-                                   abbreviation: sortStrategy == .alphabetical ? "Ab" : nil)
+            RootToolbarMark.choice(sortStrategy.toolbarSystemImage, abbreviation: sortStrategy == .alphabetical ? "Ab" : nil)
+                .label(title, item: "category-sort")
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)

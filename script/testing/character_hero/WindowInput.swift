@@ -181,7 +181,10 @@ final class WindowFrames: NSObject, SCStreamOutput {
     private var index = 0
     private var stream: SCStream?
 
-    init(folder: URL) throws {
+    private let topStripHeight: CGFloat?
+
+    init(folder: URL, topStripHeight: CGFloat? = nil) throws {
+        self.topStripHeight = topStripHeight
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
@@ -270,11 +273,12 @@ final class WindowFrames: NSObject, SCStreamOutput {
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, index < 150, let pixels = sample.imageBuffer,
+        guard type == .screen, index < (topStripHeight == nil ? 150 : 600), let pixels = sample.imageBuffer,
               let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
               info[.status] as? Int == SCFrameStatus.complete.rawValue else { return }
         let input = CIImage(cvPixelBuffer: pixels)
-        guard let image = context.createCGImage(input, from: input.extent) else { return }
+        let crop = topStripHeight.map { input.extent.divided(atDistance: $0, from: .maxYEdge).slice } ?? input.extent
+        guard let image = context.createCGImage(input, from: crop) else { return }
         index += 1
         let file = folder.appending(path: String(format: "%03d-%.3f.jpg", index, sample.presentationTimeStamp.seconds))
         if let dest = CGImageDestinationCreateWithURL(file as CFURL, "public.jpeg" as CFString, 1, nil) {

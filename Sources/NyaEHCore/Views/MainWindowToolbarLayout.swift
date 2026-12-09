@@ -12,18 +12,50 @@ struct MainWindowActionItem: ToolbarContent {
     let title: String
     let systemImage: String
     var isEnabled = true
-    var drawsRootGlass = false
+    let background: Visibility
+    var standalone = false
     let action: () -> Void
 
     var body: some ToolbarContent {
         ToolbarItem(id: id, placement: MainWindowToolbarLayout.actionPlacement) {
-            Button(action: action) { Label(title, systemImage: systemImage) }
-                .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: drawsRootGlass ? id : nil))
+            if standalone {
+                StandaloneToolbarButton(id: id, title: title, symbol: systemImage, action: action)
+            } else {
+                Button(action: action) {
+                    RootToolbarMark.symbol(systemImage).label(title, item: id)
+                }
+                .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: id))
                 .disabled(!isEnabled)
                 .help(title)
                 .accessibilityIdentifier(id)
+            }
         }
-        .sharedBackgroundVisibility(drawsRootGlass ? .hidden : .automatic)
+        .sharedBackgroundVisibility(background)
+    }
+}
+
+struct StandaloneToolbarButton: View {
+    let id: String
+    let title: String
+    let symbol: String
+    let action: () -> Void
+    @State private var button: RootToolbarButton
+
+    init(id: String, title: String, symbol: String, action: @escaping () -> Void) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+        self.action = action
+        // The native toolbar item has the same stable identity as this button.
+        _button = State(initialValue: RootToolbarButton(responderID: id + "-responder", accessibilityID: id))
+    }
+
+    var body: some View {
+        Button(action: action) { Label(title, systemImage: symbol) }
+            .buttonStyle(NativeRootToolbarButtonStyle(button: button, item: id, title: title,
+                                                      symbol: symbol, geometry: .standalone, trigger: action))
+            .help(title)
+            .accessibilityIdentifier(id)
     }
 }
 
@@ -67,39 +99,58 @@ struct MainWindowSplitView<Sidebar: View, Detail: View, Actions: ToolbarContent>
 
 /// AppKit may replace an NSToolbarItem when native search moves in or out of
 /// the trailing section. Keep the responder itself scoped to the window.
-struct RootTaskButtonStyle: ButtonStyle {
-    let button: RootTaskButton
+struct NativeRootToolbarButtonStyle: ButtonStyle {
+    let button: RootToolbarButton
+    let item: String
     let title: String
+    let symbol: String
+    let geometry: ToolbarButtonGeometry?
     let trigger: () -> Void
+    @Environment(\.rootToolbarGlass) private var glass
     @State private var pressed = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .labelStyle(.iconOnly)
-            .font(.system(size: 17))
-            .symbolRenderingMode(.monochrome)
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 6)
-            .frame(minWidth: 30, minHeight: 30)
-            .modifier(SearchToolbarHighlight(selected: false, pressed: pressed || configuration.isPressed, tracksHover: true))
-            .modifier(RootToolbarLabelMask(item: "root-task-center"))
+            .modifier(ToolbarButtonFace(geometry: geometry, pressed: pressed || configuration.isPressed || glass?.pressedItem == item,
+                                        tracksHover: geometry != .standalone))
+            .opacity(geometry == .standalone ? 0 : 1)
+            .modifier(RootToolbarLabelMask())
             .accessibilityHidden(true)
+            .modifier(RegisterToolbarArtwork(item: item, mark: .symbol(symbol)))
             .overlay {
-                RootTaskButtonHost(button: button, title: title, pressed: $pressed, trigger: trigger)
+                RootToolbarButtonHost(button: button, title: title,
+                                      showsNativeFeedback: geometry == .standalone && glass?.moving != true,
+                                      pressed: $pressed, trigger: trigger)
+                    .overlay {
+                        if geometry == .standalone && glass?.moving != true {
+                            // A toolbar NSButton scales its own image up. Keep
+                            // the native bezel and use the same glyph as Search.
+                            Image(systemName: symbol)
+                                .modifier(ToolbarButtonFace(geometry: .standalone))
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
             }
     }
 }
 
-final class RootTaskButton: NSButton {
+class RootToolbarButton: NSButton {
     var trigger: (() -> Void)?
     var highlightChanged: ((Bool) -> Void)?
 
-    init() {
+    init(responderID: String, accessibilityID: String) {
         super.init(frame: .zero)
         isTransparent = true
         setButtonType(.momentaryPushIn)
-        identifier = .init("root-task-responder")
-        setAccessibilityIdentifier("task-center-button")
+        bezelStyle = .toolbar
+        borderShape = .circle
+        isBordered = true
+        showsBorderOnlyWhileMouseInside = true
+        title = ""
+        imagePosition = .noImage
+        identifier = .init(responderID)
+        setAccessibilityIdentifier(accessibilityID)
         target = self
         action = #selector(activate)
     }
@@ -114,9 +165,47 @@ final class RootTaskButton: NSButton {
     }
 }
 
-private struct RootTaskButtonHost: NSViewRepresentable {
-    let button: RootTaskButton
+final class RootTaskButton: RootToolbarButton {
+    private weak var temporaryParent: NSView?
+
+    init() { super.init(responderID: "root-task-responder", accessibilityID: "task-center-button") }
+    required init?(coder: NSCoder) { nil }
+
+    // SwiftUI can discard an outgoing item before its replacement has a
+    // window. Keep this same actionable NSButton at its last window position.
+    func keepInWindow(from host: NSView) -> Bool {
+        guard superview === host, let window = host.window, window.isVisible,
+              let frameView = window.contentView?.superview else { return false }
+        let slot = convert(bounds, to: frameView)
+        let focused = window.firstResponder === self
+        temporaryParent = frameView
+        frameView.addSubview(self)
+        isTransparent = true
+        autoresizingMask = []
+        frame = slot
+        if focused { window.makeFirstResponder(self) }
+        return true
+    }
+
+    func removeTemporaryPlacement() {
+        if let temporaryParent, superview === temporaryParent { removeFromSuperview() }
+        temporaryParent = nil
+    }
+
+    func attachToCurrentItem(_ view: NSView) {
+        guard let window = view.window, !isDescendant(of: view) else { return }
+        func findHost(in parent: NSView) -> RootToolbarButtonHost.Host? {
+            if let host = parent as? RootToolbarButtonHost.Host, host.button === self { return host }
+            return parent.subviews.lazy.compactMap { findHost(in: $0) }.first
+        }
+        if let host = findHost(in: view), host.window === window { host.attach() }
+    }
+}
+
+private struct RootToolbarButtonHost: NSViewRepresentable {
+    let button: RootToolbarButton
     let title: String
+    let showsNativeFeedback: Bool
     @Binding var pressed: Bool
     let trigger: () -> Void
 
@@ -125,6 +214,9 @@ private struct RootTaskButtonHost: NSViewRepresentable {
     func updateNSView(_ host: Host, context: Context) {
         host.button = button
         host.configure = {
+            if button.isTransparent == showsNativeFeedback {
+                button.isTransparent = !showsNativeFeedback
+            }
             button.trigger = trigger
             button.highlightChanged = { pressed = $0 }
             button.setAccessibilityLabel(title)
@@ -135,14 +227,21 @@ private struct RootTaskButtonHost: NSViewRepresentable {
 
     static func dismantleNSView(_ host: Host, coordinator: ()) {
         guard let button = host.button, button.superview === host else { return }
+        if let task = button as? RootTaskButton, task.keepInWindow(from: host) { return }
         button.trigger = nil
         button.highlightChanged = nil
         button.removeFromSuperview()
     }
 
     final class Host: NSView {
-        weak var button: RootTaskButton?
+        weak var button: RootToolbarButton?
         var configure: (() -> Void)?
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil, let task = button as? RootTaskButton { _ = task.keepInWindow(from: self) }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             attach()

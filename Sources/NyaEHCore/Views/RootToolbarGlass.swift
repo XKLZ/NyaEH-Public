@@ -33,7 +33,8 @@ struct RootToolbarMorph {
                 // The task button sits at the trailing edge. Move that edge with
                 // its glyph, independently of the help/settings width growing on the left.
                 let trailing = rect.maxX
-                let timing = to.width >= from.width ? eased(t / 0.38) : eased((t - 0.62) / 0.38)
+                let span: CGFloat = 5.0 / 6
+                let timing = to.width >= from.width ? eased(t / span) : eased((t - (1 - span)) / span)
                 rect.size.width = from.width + (to.width - from.width) * timing
                 rect.origin.x = trailing - rect.width
             }
@@ -64,13 +65,20 @@ struct RootToolbarMorph {
                 let anchor = nearest(i), left = i < anchor, depth = abs(i - anchor)
                 let neighbour = ordered[left ? i + 1 : i - 1]
                 guard let next = result[neighbour] else { continue }
-                let start = maxDepth == 1 ? 0 : 0.12 + 0.43 * CGFloat(depth - 1) / CGFloat(maxDepth - 1)
-                let end = maxDepth == 1 ? 1 : 0.57 + 0.43 * CGFloat(depth - 1) / CGFloat(maxDepth - 1)
-                let p = eased((progress - start) / (end - start))
+                let rank = CGFloat(depth - 1) / CGFloat(max(1, maxDepth - 1))
+                let start = rank / 6
+                let end = start + 5.0 / 6
                 let id = ordered[i], rect = full[id]!
-                let joint = left ? next.minX + 4 : next.maxX - 4
+                var p = eased((progress - start) / (end - start))
+                var joint = left ? next.minX + 4 : next.maxX - 4
                 if id == .shuffle {
-                    let size = rect.height * min(1, p * 1.3)
+                    if neighbour == .task {
+                        // Fold into the fixed task button. Its group's leading
+                        // edge also moves left as help arrives from the right.
+                        joint = next.maxX - next.height + 4
+                        p = eased((progress - 1.0 / 6) / (5.0 / 6))
+                    }
+                    let size = rect.height * p
                     result[id] = CGRect(x: joint + (rect.midX - joint) * p - size / 2, y: rect.midY - size / 2,
                                         width: size, height: size)
                 } else {
@@ -87,68 +95,148 @@ struct RootToolbarMorph {
     }
 }
 
+/// Logical symbol positions travel with their own glass. Keeping the actual
+/// presented position and visibility lets a second click reverse midway.
+struct ToolbarGlyphPose: Identifiable, Equatable {
+    let id: String
+    let group: RootToolbarCapsule
+    var center: CGPoint
+    var visibility: CGFloat
+
+    func opacity(among glyphs: [String: Self]) -> CGFloat {
+        guard id == "home-shuffle" else {
+            guard group.region == .trailing, group != .task, let task = glyphs["root-task-center"] else { return visibility }
+            // A newly positioned task may travel through the departing row.
+            // Give its persistent symbol clear space at the crossing.
+            let clearance = eased((abs(center.x - task.center.x) - 7) / 12)
+            return visibility * (1 - task.visibility * (1 - clearance))
+        }
+        // Help and shuffle exchange the same slot. At their crossing the
+        // search glyph takes precedence in both directions, without a second
+        // timer. Its current size and distance also work for rapid reversals.
+        var overlap: CGFloat = 0
+        for neighbour in glyphs.values where neighbour.id != id {
+            let separation = abs(center.x - neighbour.center.x)
+            let intersection = 1 - eased((separation - 7) / 12)
+            overlap = max(overlap, intersection * eased(neighbour.visibility / 0.55))
+        }
+        return eased((visibility - 0.22) / 0.78) * (1 - overlap)
+    }
+
+    static func endpoints(_ layout: RootToolbarLayout?, frames: [String: CGRect], offset: CGFloat = 0) -> [String: Self] {
+        var poses: [String: Self] = [:]
+        for (id, frame) in frames {
+            guard let group = layout?.group(for: id) else { continue }
+            poses[id] = Self(id: id, group: group, center: CGPoint(x: frame.midX + (group.region == .trailing ? offset : 0), y: frame.midY), visibility: 1)
+        }
+        return poses
+    }
+
+    static func interpolate(from source: [String: Self], to target: [String: Self], morph: RootToolbarMorph,
+                            shapes: RootToolbarMorph.Frames, progress: CGFloat) -> [String: Self] {
+        var result: [String: Self] = [:]
+        for id in Set(source.keys).union(target.keys) {
+            let old = source[id], next = target[id]
+            guard var pose = next ?? old, let current = shapes[pose.group] else { continue }
+            let a = morph.source[pose.group], b = morph.target[pose.group]
+            let delta = (b?.width ?? 0) - (a?.width ?? 0)
+            let t = abs(delta) > 0.01 ? min(1, max(0, (current.width - (a?.width ?? 0)) / delta)) : eased(progress)
+            // An item keeps its relative position in an expanding/contracting
+            // capsule. This also works for help, whose group retains the task.
+            let x0 = old.flatMap { item in a.map { (item.center.x - $0.minX) / $0.width } }
+            let x1 = next.flatMap { item in b.map { (item.center.x - $0.minX) / $0.width } }
+            let left = x0 ?? x1 ?? 0.5, right = x1 ?? left
+            pose.center = CGPoint(x: current.minX + current.width * (left + (right - left) * t), y: current.midY)
+            let initial = old?.visibility ?? 0
+            pose.visibility = initial + ((next?.visibility ?? 0) - initial) * t
+            result[id] = pose
+        }
+        return result
+    }
+}
+
 @MainActor @Observable
 final class RootToolbarGlass {
     @ObservationIgnored lazy var taskButton = RootTaskButton()
+    @ObservationIgnored lazy var shuffleButton = RootToolbarButton(responderID: "home-shuffle-responder", accessibilityID: "home-shuffle")
     private(set) var layout: RootToolbarLayout?
     private(set) var frames: [String: CGRect] = [:]
     private(set) var shapes: RootToolbarMorph.Frames = [:]
     private(set) var moving = false
+    private(set) var holdsUntilLayout = false
+    var artwork: [String: RootToolbarArtwork] = [:]
+    private(set) var glyphs: [String: ToolbarGlyphPose] = [:]
+    var pressedItem: String?
+    var usesNativeGlass: Bool { !moving }
+    @ObservationIgnored var isLiveResizing = false
     private(set) var taskFrame: CGRect?
-    struct Departure: Identifiable {
-        let id: String
-        let group: RootToolbarCapsule
-        let frame: CGRect
-        let image: NSImage
-        let taskAnchorX: CGFloat?
-    }
-    private(set) var departures: [Departure] = []
-    @ObservationIgnored var capture: ((Set<String>) -> [String: NSImage])?
+    @ObservationIgnored var measureVisibleItems: (() -> [String: CGRect])?
     private var source: RootToolbarMorph.Frames = [:]
+    private var sourceGlyphs: [String: ToolbarGlyphPose] = [:]
     private var startTask: CGRect?
+    private var keepsTrailingTaskPosition = false
+    @ObservationIgnored private var nativeTrailingCenter: CGFloat?
+
+    // AppKit uses a different trailing inset while shared material is hidden.
+    // Anchor the target's outermost slot, even when that slot changes owners.
+    var targetOffsetX: CGFloat {
+        guard moving, let layout, layout.items.isSubset(of: frames.keys) else { return 0 }
+        if let edge = nativeTrailingCenter, let outer = layout.groups.last, outer.id.region == .trailing,
+           let last = outer.items.last, let slot = frames[last] {
+            return edge - slot.midX
+        }
+        guard keepsTrailingTaskPosition, let startTask, let task = frames["root-task-center"] else { return 0 }
+        return startTask.midX - task.midX
+    }
+
+    func recordNativeTrailingCenter(_ center: CGFloat) {
+        if !moving { nativeTrailingCenter = center }
+    }
+
     private var previousFrame: CFTimeInterval?
     private var elapsed: CFTimeInterval = 0
-    private var duration: CFTimeInterval = 0
+
+    func navigate(to next: RootToolbarLayout, reduceMotion: Bool) {
+        guard layout != next else { return }
+        select(next, animated: true)
+        // A native item can briefly occupy its neighbour's slot during insertion.
+        // With reduced motion, hold the last complete frame and swap once.
+        holdsUntilLayout = reduceMotion && moving
+    }
 
     func select(_ next: RootToolbarLayout?, animated: Bool) {
+        guard !animated || layout != next else { return }
+        pressedItem = nil
+        holdsUntilLayout = false
         let old = layout
-        guard !animated || old != next else { return }
+        guard animated, !isLiveResizing, let old, let next else {
+            layout = next
+            finish()
+            return
+        }
+        if !moving, let measured = measureVisibleItems?() { updateFrames(measured) }
         source = shapes
+        sourceGlyphs = moving ? glyphs : ToolbarGlyphPose.endpoints(old, frames: frames)
+        glyphs = sourceGlyphs
+        keepsTrailingTaskPosition = (!moving || keepsTrailingTaskPosition) && old.endsWithTask && next.endsWithTask
+            && old.items.isSubset(of: frames.keys)
         startTask = taskFrame
         previousFrame = nil
         elapsed = 0
-        if let next {
-            let removed = (old?.items ?? []).subtracting(next.items)
-            departures.removeAll { next.items.contains($0.id) || shapes[$0.group] == nil }
-            // The toolbar can now install target responders immediately. Retain only pixels for outgoing labels.
-            for (id, img) in capture?(removed.subtracting(["home-shuffle", "root-task-center"])) ?? [:] {
-                if let group = old?.group(for: id), let rect = frames[id] {
-                    departures.removeAll { $0.id == id }
-                    departures.append(.init(id: id, group: group, frame: rect, image: img,
-                                            taskAnchorX: group == .task ? frames["root-task-center"]?.midX : nil))
-                }
-            }
-            let count = Set(old?.groups.map(\.id) ?? []).symmetricDifference(next.groups.map(\.id)).count
-            let multipleGroups = count > 1 || next.groups.count > 3 || (old?.groups.count ?? 0) > 3
-            duration = animated ? (multipleGroups ? 0.32 : 0.22) : 0
-        }
         layout = next
-        moving = next != nil
-        if !moving { finish() }
+        moving = true
     }
 
     private func targets() -> RootToolbarMorph.Frames {
         var result: RootToolbarMorph.Frames = [:]
+        let offset = targetOffsetX
         for group in layout?.groups ?? [] {
             for id in group.items {
                 guard let frame = frames[id] else { continue }
-                let rect: CGRect
-                if id == "root-task-center" || id == "home-shuffle" {
-                    rect = CGRect(x: frame.midX - (id == "root-task-center" ? 19 : 18), y: frame.midY - 18, width: 36, height: 36)
-                } else {
-                    let h = group.id.region == .center ? frame.height : 36
-                    rect = CGRect(x: frame.minX, y: frame.midY - h / 2, width: frame.width, height: h)
-                }
+                let width = group.items.count == 1 ? max(frame.width, 36) : frame.width
+                let height = group.id.region == .center ? frame.height : 36
+                let x = frame.midX + (group.id.region == .trailing ? offset : 0)
+                let rect = CGRect(x: x - width / 2, y: frame.midY - height / 2, width: width, height: height)
                 result[group.id] = result[group.id]?.union(rect) ?? rect
             }
         }
@@ -156,11 +244,22 @@ final class RootToolbarGlass {
     }
 
     private func finish() {
+        holdsUntilLayout = false
         moving = false
-        departures = []
+        glyphs = [:]
+        sourceGlyphs = [:]
         source = [:]
         shapes = targets()
         taskFrame = frames["root-task-center"]
+    }
+
+    func endTransition() {
+        if moving { finish() }
+    }
+
+    func windowResized() {
+        nativeTrailingCenter = nil
+        endTransition()
     }
 
     func updateFrames(_ value: [String: CGRect]) {
@@ -172,18 +271,25 @@ final class RootToolbarGlass {
     func sample(at time: CFTimeInterval, ready: Bool) {
         guard moving else { return }
         guard ready else { previousFrame = nil; return }
-        guard duration > 0 else { finish(); return }
+        if holdsUntilLayout { finish(); return }
         let last = previousFrame
         previousFrame = time
         guard let last else { return }
-        elapsed += min(1.0 / 30, max(0, time - last))
-        let t = min(1, elapsed / duration)
+        let delta = max(0, time - last)
+        elapsed += delta
+        let t = min(1, elapsed / 0.24)
         if t == 1 { finish(); return }
         let target = targets()
-        shapes = RootToolbarMorph(source: source, target: target).shapes(at: t)
-        if let dest = frames["root-task-center"] {
+        let morph = RootToolbarMorph(source: source, target: target)
+        shapes = morph.shapes(at: t)
+        if let dest = frames["root-task-center"]?.offsetBy(dx: targetOffsetX, dy: 0) {
             taskFrame = startTask?.toward(dest, by: eased(t)) ?? dest
         } else { taskFrame = nil }
+        let destination = ToolbarGlyphPose.endpoints(layout, frames: frames, offset: targetOffsetX)
+        glyphs = ToolbarGlyphPose.interpolate(from: sourceGlyphs, to: destination, morph: morph, shapes: shapes, progress: t)
+        if let taskFrame, sourceGlyphs["root-task-center"] != nil, destination["root-task-center"] != nil {
+            glyphs["root-task-center"]?.center = CGPoint(x: taskFrame.midX, y: taskFrame.midY)
+        }
     }
 }
 
@@ -193,28 +299,16 @@ extension EnvironmentValues {
 
 struct RootToolbarLabelMask: ViewModifier {
     @Environment(\.rootToolbarGlass) private var glass
-    let item: String
 
     func body(content: Content) -> some View {
-        if let glass {
-            content.mask {
-                GeometryReader { proxy in
-                    if !glass.moving { Rectangle() }
-                    else if item != "home-shuffle", item != "root-task-center",
-                            let group = glass.layout?.group(for: item), group != .task, let rect = glass.shapes[group], let frame = glass.frames[item] {
-                        Capsule().frame(width: rect.width, height: rect.height)
-                            .position(x: proxy.size.width / 2 + rect.midX - frame.midX, y: proxy.size.height / 2 + rect.midY - frame.midY)
-                    }
-                }
-            }
-        } else { content }
+        // Mask only the pixels; the native target remains in the responder and accessibility trees.
+        content.mask { Rectangle().fill(.white.opacity(glass?.moving == true ? 0 : 1)) }
     }
 }
 
 struct RootToolbarGlassSurface: View {
     let glass: RootToolbarGlass
     let revision: Int
-    let runningTask: Bool
     let taskTitle: String
     let openTasks: () -> Void
     let overflow: SearchToolbarOverflowMenus?
@@ -226,7 +320,7 @@ struct RootToolbarGlassSurface: View {
             GlassEffectContainer(spacing: 8) {
                 ZStack(alignment: .topLeading) {
                     ForEach(RootToolbarCapsule.allCases, id: \.self) { group in
-                        if let rect = glass.shapes[group] {
+                        if !glass.usesNativeGlass, let rect = glass.shapes[group] {
                             Capsule().fill(.clear)
                                 .frame(width: rect.width, height: rect.height)
                                 .glassEffect(.regular, in: Capsule())
@@ -239,52 +333,24 @@ struct RootToolbarGlassSurface: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             if glass.moving {
-                ForEach(glass.departures) { label in
-                    if let rect = glass.shapes[label.group] {
-                        let shift = label.taskAnchorX.flatMap { anchor in glass.taskFrame.map { $0.midX - anchor } } ?? 0
-                        let frame = label.frame.offsetBy(dx: shift, dy: 0)
-                        Image(nsImage: label.image).resizable()
-                            .modifier(GlassLabelPosition(frame: frame, glass: rect))
-                    }
-                }
-                if let rect = glass.shapes[.shuffle] {
-                    Image(systemName: "shuffle").font(.system(size: 17))
-                        .frame(width: rect.width, height: rect.height).clipShape(Capsule())
-                        .position(x: rect.midX, y: rect.midY)
-                }
-                if let rect = glass.taskFrame {
-                    if let group = glass.shapes[.task], let target = glass.frames["root-task-center"] {
-                        ForEach(["search-help", "root-settings"], id: \.self) { item in
-                            if let frame = glass.frames[item], glass.layout?.group(for: item) == .task {
-                                Image(systemName: item == "search-help" ? "questionmark.circle" : "gearshape")
-                                    .font(.system(size: 17))
-                                    .modifier(GlassLabelPosition(frame: frame.offsetBy(dx: rect.midX - target.midX, dy: 0), glass: group))
+                ForEach(glass.glyphs.keys.sorted(), id: \.self) { item in
+                    if let pose = glass.glyphs[item], let rect = glass.shapes[pose.group], let artwork = glass.artwork[item] {
+                        artwork
+                            .scaleEffect(0.35 + 0.65 * pose.visibility)
+                            .opacity(pose.opacity(among: glass.glyphs))
+                            .position(pose.center)
+                            .mask {
+                                Capsule().frame(width: rect.width, height: rect.height)
+                                    .position(x: rect.midX, y: rect.midY)
                             }
-                        }
+                            .zIndex(item == "root-task-center" ? 1 : 0)
                     }
-                    Image(systemName: runningTask ? "progress.indicator" : "checkmark.circle").font(.system(size: 17))
-                        .position(x: rect.midX - 1, y: rect.midY)
                 }
             }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-private struct GlassLabelPosition: ViewModifier {
-    let frame: CGRect
-    let glass: CGRect
-
-    func body(content: Content) -> some View {
-        content.frame(width: frame.width, height: frame.height)
-            .mask {
-                Capsule().frame(width: glass.width, height: glass.height)
-                    .position(x: frame.width / 2 + glass.midX - frame.midX,
-                              y: frame.height / 2 + glass.midY - frame.midY)
-            }
-            .position(x: frame.midX, y: frame.midY)
     }
 }
 
@@ -303,7 +369,7 @@ private struct RootToolbarFrameReader: NSViewRepresentable {
         view.taskTitle = taskTitle
         view.openTasks = openTasks
         view.overflow = overflow
-        glass.capture = { [weak view] ids in view?.snapshots(ids) ?? [:] }
+        glass.measureVisibleItems = { [weak view] in view?.visibleFrames() ?? [:] }
         view.refresh()
     }
     static func dismantleNSView(_ view: Reader, coordinator: ()) { view.stop() }
@@ -314,12 +380,20 @@ private struct RootToolbarFrameReader: NSViewRepresentable {
         var openTasks: (() -> Void)?
         var overflow: SearchToolbarOverflowMenus?
         private var link: CADisplayLink?
+        private var pressMonitor: Any?
+        private var pressOrigin: String?
+        private var hardwarePress = false
+        private var windowSize: CGSize?
         private var settling = 0
         private var previousInstalledIDs: Set<String> = []
         private var previousVisibleIDs: Set<String> = []
         private var stableFrames = 0
         private var toolbarViews: Set<ObjectIdentifier> = []
         private var obscured: [NSView: CGFloat] = [:]
+        private weak var insertingSearchField: NSSearchField?
+        private var hiddenSearchMaterial: NSGlassEffectView?
+        private var searchSlot = CGRect.null
+        private var updatingNativeVisibility = false
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -331,13 +405,70 @@ private struct RootToolbarFrameReader: NSViewRepresentable {
             self.link = link
             link.add(to: .main, forMode: .common)
             let center = NotificationCenter.default
-            center.addObserver(self, selector: #selector(refresh), name: NSWindow.didResizeNotification, object: window)
+            windowSize = window.frame.size
+            pressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) { [weak self] event in
+                self?.trackPress(event)
+                return event
+            }
+            center.addObserver(self, selector: #selector(clearPress), name: NSWindow.didResignKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(clearPress), name: NSMenu.didEndTrackingNotification, object: nil)
+            center.addObserver(self, selector: #selector(startLiveResize), name: NSWindow.willStartLiveResizeNotification, object: window)
+            center.addObserver(self, selector: #selector(endLiveResize), name: NSWindow.didEndLiveResizeNotification, object: window)
+            center.addObserver(self, selector: #selector(windowResized), name: NSWindow.didResizeNotification, object: window)
+            center.addObserver(self, selector: #selector(windowUpdated), name: NSWindow.didUpdateNotification, object: window)
             if let toolbar = window.toolbar {
-                center.addObserver(self, selector: #selector(refresh), name: NSToolbar.willAddItemNotification, object: toolbar)
+                center.addObserver(self, selector: #selector(willAddItem(_:)), name: NSToolbar.willAddItemNotification, object: toolbar)
                 center.addObserver(self, selector: #selector(refresh), name: NSToolbar.didRemoveItemNotification, object: toolbar)
             }
             center.addObserver(self, selector: #selector(toolbarViewMoved(_:)), name: NSView.frameDidChangeNotification, object: nil)
             center.addObserver(self, selector: #selector(splitResized(_:)), name: NSSplitView.didResizeSubviewsNotification, object: nil)
+            refresh()
+        }
+
+        // A native item can hold the event in AppKit's tracking loop. Observe
+        // its original slot while leaving delivery and the action to AppKit.
+        private func trackPress(_ event: NSEvent) {
+            if let window, event.window === window, hiddenSearchMaterial != nil,
+               event.type == .keyDown || (event.type == .leftMouseDown && searchSlot.contains(event.locationInWindow)) {
+                glass?.endTransition()
+                showSearchMaterial()
+            }
+            if event.type == .keyDown { return }
+            if event.type == .leftMouseUp { clearPress(); return }
+            guard let window, event.window === window, let glass, glass.usesNativeGlass else { clearPress(); return }
+            let point = convert(event.locationInWindow, from: nil)
+            if event.type == .leftMouseDown {
+                pressOrigin = glass.frames.first { $0.value.contains(point) }?.key
+                hardwarePress = NSEvent.pressedMouseButtons & 1 != 0
+                if pressOrigin != nil { refresh() }
+            }
+            guard let id = pressOrigin, let frame = glass.frames[id] else { clearPress(); return }
+            glass.pressedItem = frame.contains(point) ? id : nil
+        }
+
+        @objc private func clearPress() {
+            guard pressOrigin != nil || glass?.pressedItem != nil else { return }
+            pressOrigin = nil
+            hardwarePress = false
+            glass?.pressedItem = nil
+        }
+
+        @objc private func startLiveResize() {
+            glass?.isLiveResizing = true
+            glass?.windowResized()
+            refresh()
+        }
+
+        @objc private func endLiveResize() {
+            glass?.isLiveResizing = false
+            refresh()
+        }
+
+        @objc private func windowResized() {
+            if let size = window?.frame.size, size != windowSize {
+                windowSize = size
+                glass?.windowResized()
+            }
             refresh()
         }
 
@@ -356,51 +487,95 @@ private struct RootToolbarFrameReader: NSViewRepresentable {
         }
 
         func stop() {
+            clearPress()
+            if let pressMonitor { NSEvent.removeMonitor(pressMonitor); self.pressMonitor = nil }
+            glass?.isLiveResizing = false
+            glass?.taskButton.removeTemporaryPlacement()
             restoreNativeControls(except: [])
+            showSearchMaterial()
+            releaseInsertingField()
             NotificationCenter.default.removeObserver(self)
             link?.invalidate()
             link = nil
         }
 
         @objc func refresh() {
+            windowUpdated()
             settling = 5
             link?.isPaused = false
         }
 
-        func snapshots(_ ids: Set<String>) -> [String: NSImage] {
-            var images: [String: NSImage] = [:]
-            for item in window?.toolbar?.visibleItems ?? [] where ids.contains(item.itemIdentifier.rawValue) {
-                guard let view = item.view, view.window === window, !view.bounds.isEmpty,
-                      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
-                view.cacheDisplay(in: view.bounds, to: rep)
-                let image = NSImage(size: view.bounds.size)
-                image.addRepresentation(rep)
-                images[item.itemIdentifier.rawValue] = image
+        // A newly installed searchable item can acquire its glass after the
+        // toolbar notification but before the first display-link sample.
+        @objc private func windowUpdated() {
+            if let glass, glass.moving { revealNativeControls(window?.toolbar?.items ?? [], beside: glass) }
+        }
+
+        @objc private func willAddItem(_ note: Notification) {
+            if glass?.moving == true,
+               let item = note.userInfo?[NSToolbarUserInfoKey.itemKey] as? NSSearchToolbarItem,
+               !item.searchField.isHidden, item.searchField.currentEditor() == nil {
+                releaseInsertingField()
+                insertingSearchField = item.searchField
+                item.searchField.isHidden = true
             }
-            return images
+            refresh()
+        }
+
+        private func releaseInsertingField() {
+            insertingSearchField?.isHidden = false
+            insertingSearchField = nil
         }
 
         // Native search and the environment label occupy their final slots at once.
         // Bring them into view as the outgoing glass clears those slots. AppKit
         // retains their frames, responders and search interaction throughout.
         private func revealNativeControls(_ items: [NSToolbarItem], beside glass: RootToolbarGlass) {
+            guard !updatingNativeVisibility else { return }
+            updatingNativeVisibility = true
+            defer { updatingNativeVisibility = false }
             var covered: Set<NSView> = []
+            var searchMaterial: NSGlassEffectView?
             if glass.moving {
                 for item in items where item is NSSearchToolbarItem || item.itemIdentifier.rawValue == "environment-title" {
                     // NSSearchToolbarItem exposes its live field separately and can have a nil view.
-                    guard let view = item.view ?? (item as? NSSearchToolbarItem)?.searchField,
-                          view.window === window else { continue }
-                    let frame = convert(view.convert(view.bounds, to: nil), from: nil)
+                    guard let control = item.view ?? (item as? NSSearchToolbarItem)?.searchField,
+                          control.window === window else { continue }
+                    let frame = convert(control.convert(control.bounds, to: nil), from: nil)
                     let overlap = glass.shapes.values.filter { $0.maxY > frame.minY && $0.minY < frame.maxY }
                         .map { min($0.maxX, frame.maxX) - max($0.minX, frame.minX) }.max() ?? -12
                     guard overlap > -4 else { continue }
-                    let original = obscured[view] ?? view.alphaValue
-                    obscured[view] = original
-                    view.alphaValue = original * max(0.02, min(1, (8 - overlap) / 12))
-                    covered.insert(view)
+                    if let search = item as? NSSearchToolbarItem, search.searchField.currentEditor() != nil { continue }
+                    if item is NSSearchToolbarItem, let surface = nativeGlass(containing: control),
+                       !surface.isHidden || hiddenSearchMaterial === surface {
+                        // The system glass is composited separately from view opacity.
+                        // Its item keeps its measured slot and the same search field.
+                        searchMaterial = surface
+                        searchSlot = control.convert(control.bounds, to: nil)
+                    } else {
+                        let original = obscured[control] ?? control.alphaValue
+                        obscured[control] = original
+                        control.alphaValue = original * max(0.02, min(1, (8 - overlap) / 12))
+                        covered.insert(control)
+                    }
                 }
             }
+            if hiddenSearchMaterial !== searchMaterial {
+                showSearchMaterial()
+                hiddenSearchMaterial = searchMaterial
+                searchMaterial?.isHidden = true
+            }
+            // The field is initially detached when willAddItem fires. Once its
+            // own platter is attached, that platter alone owns the handoff.
+            if searchMaterial != nil || !glass.moving || insertingSearchField?.window === window {
+                releaseInsertingField()
+            }
             restoreNativeControls(except: covered)
+        }
+
+        private func showSearchMaterial() {
+            hiddenSearchMaterial?.isHidden = false
+            hiddenSearchMaterial = nil
         }
 
         private func restoreNativeControls(except covered: Set<NSView>) {
@@ -438,32 +613,62 @@ private struct RootToolbarFrameReader: NSViewRepresentable {
             item.menuFormRepresentation = menuItem
         }
 
+        private func nativeGlass(containing control: NSView) -> NSGlassEffectView? {
+            var ancestor = control.superview
+            while let view = ancestor {
+                if let glass = view as? NSGlassEffectView { return glass }
+                ancestor = view.superview
+            }
+            return nil
+        }
+
+        func visibleFrames() -> [String: CGRect] {
+            guard let window, let layout = glass?.layout else { return [:] }
+            let bounds = CGRect(origin: .zero, size: window.frame.size)
+            var frames: [String: CGRect] = [:]
+            for item in window.toolbar?.visibleItems ?? [] {
+                let id = item.itemIdentifier.rawValue
+                guard layout.group(for: id) != nil, let view = item.view,
+                      view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
+                let rect = view.convert(view.bounds, to: nil)
+                if !rect.isEmpty && rect.intersects(bounds) { frames[id] = convert(rect, from: nil) }
+            }
+            return frames
+        }
+
         @objc private func frameTick() {
             guard let glass, let toolbar = window?.toolbar, toolbar.isVisible else {
+                glass?.taskButton.removeTemporaryPlacement()
                 glass?.updateFrames([:])
                 if let glass, glass.moving { glass.sample(at: CACurrentMediaTime(), ready: false) }
                 link?.isPaused = true
                 return
             }
-            var frames: [String: CGRect] = [:]
+            let frames = visibleFrames()
+            if let id = pressOrigin {
+                if !glass.usesNativeGlass || frames[id] == nil {
+                    clearPress()
+                } else if hardwarePress, let window {
+                    if NSEvent.pressedMouseButtons & 1 == 0 { clearPress() }
+                    else {
+                        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                        glass.pressedItem = frames[id]?.contains(point) == true ? id : nil
+                    }
+                }
+            }
             let visible = toolbar.visibleItems ?? []
+            if let view = visible.first(where: { $0.itemIdentifier.rawValue == "root-task-center" })?.view {
+                glass.taskButton.attachToCurrentItem(view)
+            } else if !glass.moving {
+                glass.taskButton.removeTemporaryPlacement()
+            }
             let installed = Set(toolbar.items.map { $0.itemIdentifier.rawValue })
             for item in toolbar.items where !visible.contains(item) {
                 if item.itemIdentifier.rawValue == "root-task-center" {
                     installTaskMenu(on: item)
                 } else { overflow?.install(on: item) }
             }
-            var visibleIDs: Set<String> = []
-            for item in visible {
-                let id = item.itemIdentifier.rawValue
-                guard glass.layout?.group(for: id) != nil else { continue }
-                visibleIDs.insert(id)
-                guard let view = item.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
-                let rect = view.convert(view.bounds, to: nil)
-                if !rect.isEmpty, let window, rect.intersects(CGRect(origin: .zero, size: window.frame.size)) {
-                    frames[id] = convert(rect, from: nil)
-                }
-            }
+            let visibleIDs = Set(visible.map(\.itemIdentifier.rawValue)).intersection(glass.layout?.items ?? [])
             let unchanged = installed == previousInstalledIDs && visibleIDs == previousVisibleIDs && frames == glass.frames
             stableFrames = unchanged ? min(2, stableFrames + 1) : 0
             if !unchanged || toolbarViews.isEmpty {
@@ -479,17 +684,25 @@ private struct RootToolbarFrameReader: NSViewRepresentable {
                 }
                 toolbarViews = observed
             }
+            if !glass.moving, stableFrames >= 2, let layout = glass.layout, layout.items.isSubset(of: frames.keys),
+               let outer = layout.groups.last, outer.id.region == .trailing, let id = outer.items.last,
+               let item = visible.first(where: { $0.itemIdentifier.rawValue == id }), let slot = frames[id] {
+                if let view = item.view, nativeGlass(containing: view) != nil {
+                    glass.recordNativeTrailingCenter(slot.midX)
+                }
+            }
             previousInstalledIDs = installed
             previousVisibleIDs = visibleIDs
             glass.updateFrames(frames)
             if glass.moving {
                 let wanted = glass.layout?.items ?? []
                 let measured = frames.count == visibleIDs.count || stableFrames >= 2
-                glass.sample(at: CACurrentMediaTime(), ready: wanted.isSubset(of: installed) && measured)
+                glass.sample(at: CACurrentMediaTime(), ready: wanted.isSubset(of: installed) && measured
+                             && (!glass.holdsUntilLayout || stableFrames >= 2))
             }
-            revealNativeControls(visible, beside: glass)
+            revealNativeControls(toolbar.items, beside: glass)
             settling -= 1
-            if !glass.moving && settling <= 0 { link?.isPaused = true }
+            if !glass.moving && !(hardwarePress && pressOrigin != nil) && settling <= 0 { link?.isPaused = true }
         }
     }
 }

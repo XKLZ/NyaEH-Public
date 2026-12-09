@@ -41,11 +41,15 @@ struct ManagementToolbarButton: View {
     }
 
     var body: some View {
-        Button(action: perform) { Label(title, systemImage: symbol) }
+        if action == .candidates {
+            StandaloneToolbarButton(id: action.rawValue, title: title, symbol: symbol, action: perform)
+        } else {
+            Button(action: perform) { RootToolbarMark.symbol(symbol).label(title, item: action.rawValue) }
             .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: action.rawValue))
             .disabled(action == .update && (series ? store.isRefreshingCollectionRecommendations : store.isRefreshingVersionRecommendations))
             .help(title)
             .accessibilityIdentifier(action.rawValue)
+        }
     }
 
     private func perform() {

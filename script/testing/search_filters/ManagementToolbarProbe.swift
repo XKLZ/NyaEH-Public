@@ -6,7 +6,7 @@ import SwiftUI
 extension SearchToolbarProbe {
     func checkManagement() async throws {
         let management = [["management-create", "management-update"], ["root-task-center"], ["management-candidates"]]
-        let detail = [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["book-task-center"]]
+        let detail = [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["root-task-center"]]
         let favorites = [["root-task-center"]]
         let environmentName = try TestRuntime.current.get()?.name ?? ""
         let allActions = Set((management + detail + favorites).flatMap { $0 })
@@ -25,7 +25,16 @@ extension SearchToolbarProbe {
             try require(ids.filter(allActions.contains) == expected && !ids.contains("global-actions")
                         && ids.contains("environment-title"), "Unexpected toolbar: " + ids.description)
             guard let start = ids.firstIndex(of: expected[0]), start > 0 else { throw TestRuntime.failure("Missing actions") }
-            let positions = items[start...].map(\.itemIdentifier)
+            // AppKit may enumerate the navigation back item after the trailing actions.
+            // Its on-screen position is in the leading part of the detail column.
+            let backID = NSToolbarItem.Identifier("detail-navigation-back")
+            if groups == detail {
+                guard let back = items.first(where: { $0.itemIdentifier == backID })?.view,
+                      let first = items[start].view,
+                      back.convert(back.bounds, to: nil).maxX < first.convert(first.bounds, to: nil).minX
+                else { throw TestRuntime.failure("Detail Back must be leading") }
+            }
+            let positions = items[start...].map(\.itemIdentifier).filter { $0 != backID }
             let spaces = groups.map { $0.map(NSToolbarItem.Identifier.init(rawValue:)) }
             try require(items[start - 1].itemIdentifier == .flexibleSpace
                         && positions == Array(spaces.joined(separator: [.space])), "Wrong toolbar separators: " + ids.description)
@@ -147,14 +156,26 @@ extension SearchToolbarProbe {
         guard let details = input.find(localizer.string(.details), role: "AXButton") else {
             throw TestRuntime.failure("Missing favorite book detail button")
         }
+        let movie = try WindowFrames(folder: folder.appending(path: "favorites-book"), topStripHeight: 64)
+        setAppearance(.dark, false)
+        try await movie.start(window, framesPerSecond: 60)
+        try await Task.sleep(for: .milliseconds(150))
         _ = input.press(details)
         try await waitFor("book from favorites") { input.find("book-edit-metadata") != nil }
         try layout(detail)
         try require(input.isEnabled(try control("book-edit-metadata")) == true &&
                     input.isEnabled(try control("book-fetch-metadata")) == false &&
                     input.isEnabled(try control("book-rescan-cover")) == true, "Incorrect fixture detail command availability")
+        try await Task.sleep(for: .milliseconds(480))
+        try await press("detail.back")
+        try await waitFor("restored favorite controls") { input.find("book-edit-metadata") == nil }
+        try await Task.sleep(for: .milliseconds(480))
+        try await movie.stop()
+        _ = input.press(try control(localizer.string(.details)))
+        try await waitFor("book commands after reentry") { input.find("book-edit-metadata") != nil }
+        try await Task.sleep(for: .milliseconds(480))
         try await photo("book-dark")
-        try checkDarkTaskIcon(in: "book-dark", id: "book-task-center")
+        try checkDarkTaskIcon(in: "book-dark", id: "root-task-center")
         try await taskCenter()
         try await appearance(false)
         try await verifyHover(targetID: "book-edit-metadata", neighborID: "book-rescan-cover", prefix: "book-edit-")
@@ -167,7 +188,7 @@ extension SearchToolbarProbe {
         NSApp.windows.first { $0.isVisible && $0.canBecomeKey && !previous.contains($0) }?.performClose(nil)
         try await input.activateSearchTestWindow()
         try await press("detail.back")
-        try await waitFor("favorites restored") { window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "root-task-center" } == true }
+        try await waitFor("favorites restored") { input.find("book-edit-metadata") == nil }
         try layout(favorites)
 
         try await visit(5)
@@ -183,6 +204,27 @@ extension SearchToolbarProbe {
         try await waitFor("return from overflow") { window.attachedSheet == nil }
         try require(!preferences.isCollectionCandidateAreaVisible, "Overflow changed saved series preference")
         try layout(management)
+
+        // The series detail has its own root settings/task group. Push a member
+        // above it, then pop twice to recover the same Search results.
+        try await visit(0)
+        catalog.advancedSearchResultLayout = .row
+        catalog.advancedSearchText = "QA 1"
+        catalog.submitAdvancedSearch(isTagTranslationEnabled: false)
+        let seriesDetails = localizer.string(.searchSeriesDetails)
+        try await waitFor("series search result") { input.find(seriesDetails) != nil }
+        try await press(seriesDetails)
+        try await waitFor("series detail") { input.find("detail.back") != nil }
+        let ids = window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []
+        try require(ids.contains("root-settings") && ids.contains("root-task-center") && !ids.contains("book-edit-metadata"),
+                    "Series detail did not acquire its own controls")
+        guard let member = input.find("QA 1,", prefix: true, role: "AXButton") else { throw TestRuntime.failure("Missing series detail member") }
+        _ = input.press(member)
+        try await waitFor("topmost series member") { input.find("book-edit-metadata") != nil }
+        try await press("detail.back")
+        try await waitFor("series detail restored") { input.find("QA 1,", prefix: true, role: "AXButton") != nil && input.find("book-edit-metadata") == nil }
+        try await press("detail.back")
+        try await waitFor("search restored") { input.find(seriesDetails) != nil && input.find("detail.back") == nil }
     }
 
     private func checkDarkTaskIcon(in capture: String, id: String) throws {

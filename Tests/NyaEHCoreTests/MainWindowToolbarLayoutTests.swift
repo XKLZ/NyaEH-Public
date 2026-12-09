@@ -90,6 +90,124 @@ struct MainWindowToolbarLayoutTests {
         #expect(RootToolbarLayout(.tagCategory(.work)) == RootToolbarLayout(.tagCategory(.creator)))
     }
 
+    @Test("Root and detail toolbars return glass ownership to AppKit on resize")
+    func nativeGlassDuringResize() {
+        let glass = RootToolbarGlass()
+        let home = RootToolbarLayout(.home), search = RootToolbarLayout(.search)
+        glass.select(home, animated: false)
+        #expect(glass.usesNativeGlass && !glass.moving)
+        glass.select(search, animated: true)
+        #expect(!glass.usesNativeGlass && glass.moving)
+        glass.windowResized()
+        #expect(glass.usesNativeGlass && !glass.moving)
+        glass.isLiveResizing = true
+        glass.select(home, animated: true)
+        #expect(glass.usesNativeGlass && !glass.moving)
+        glass.isLiveResizing = false
+        glass.select(RootToolbarLayout(.search, expanded: false), animated: false)
+        #expect(glass.usesNativeGlass && !glass.moving)
+        glass.select(RootToolbarLayout(.favoriteManagement), animated: true)
+        glass.windowResized()
+        #expect(glass.usesNativeGlass && !glass.moving)
+        let detail = RootToolbarLayout(.favoriteManagement, route: .bookDetail("book"))
+        #expect(detail.trailing.flatMap(\.items) == ["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover", "root-task-center"])
+        glass.select(detail, animated: true)
+        glass.windowResized()
+        #expect(glass.usesNativeGlass && !glass.moving)
+        glass.navigate(to: home, reduceMotion: true)
+        let held = glass.shapes
+        glass.sample(at: 0, ready: false)
+        #expect(glass.holdsUntilLayout && glass.shapes == held)
+        glass.sample(at: 0.01, ready: true)
+        #expect(glass.usesNativeGlass && !glass.moving && glass.layout == home)
+    }
+
+    @Test("The visible detail selects the actions and a task with a trailing neighbour moves with its glass")
+    func detailActionsAndMovingTask() throws {
+        for page in [LibraryDestination.search, .collectionManagement, .tagCategory(.work)] {
+            let work = RootToolbarLayout(page, route: .workDetail(1), reservesQuerySpace: true)
+            #expect(work.groups.map(\.id) == [.topic, .task] && !work.reservesQuerySpace)
+            #expect(work == RootToolbarLayout(page, route: .characterDetail(2)))
+            #expect(RootToolbarLayout(page, route: .collectionDetail("3")).groups.map(\.id) == [.task])
+        }
+        let glass = RootToolbarGlass()
+        let management = RootToolbarLayout(.collectionManagement)
+        let favorites = RootToolbarLayout(.favoriteManagement)
+        let id = "root-task-center"
+        let start = CGRect(x: 800, y: 8, width: 36, height: 36)
+        let end = start.offsetBy(dx: 48, dy: 0)
+        glass.select(management, animated: false)
+        glass.updateFrames([id: start, "management-candidates": end])
+        glass.recordNativeTrailingCenter(end.midX)
+        glass.select(favorites, animated: true)
+        glass.updateFrames([id: end.offsetBy(dx: 4, dy: 0)])
+        #expect(glass.targetOffsetX == -4)
+        glass.sample(at: 1, ready: true)
+        glass.sample(at: 1.12, ready: true)
+        let center = try #require(glass.glyphs[id]?.center.x)
+        #expect(center > start.midX && center < end.midX)
+        #expect(glass.shapes[.task]?.midX == center)
+        let halfway = glass.glyphs
+        glass.select(management, animated: true)
+        #expect(glass.glyphs == halfway)
+    }
+
+    @Test("Home and Search symbols follow the glass and reverse from their presented positions")
+    func symbolMorphReversal() throws {
+        let home = RootToolbarLayout(.home), search = RootToolbarLayout(.search)
+        func itemFrames(_ layout: RootToolbarLayout) -> [String: CGRect] {
+            var trailing: CGFloat = 1160
+            var frames: [String: CGRect] = [:]
+            for group in layout.groups.reversed() {
+                for id in group.items.reversed() {
+                    let width: CGFloat = id.hasSuffix("-menu") ? 50 : 36
+                    trailing -= width
+                    frames[id] = CGRect(x: trailing, y: 8, width: width, height: 36)
+                }
+                trailing -= 10
+            }
+            return frames
+        }
+        let homeFrames = itemFrames(home), searchFrames = itemFrames(search)
+        let glass = RootToolbarGlass()
+        glass.select(home, animated: false)
+        glass.updateFrames(homeFrames)
+        glass.select(search, animated: true)
+        glass.updateFrames(searchFrames)
+        glass.sample(at: 1, ready: false)
+        #expect(glass.glyphs["home-shuffle"]?.visibility == 1)
+        glass.sample(at: 2, ready: true)
+        glass.sample(at: 2.105, ready: true)
+        let partial = glass.glyphs
+        for id in ["home-shuffle", "search-help", "search-mode-broad", "search-sort-menu", "search-layout-row"] {
+            let glyph = try #require(partial[id])
+            #expect(glyph.visibility > 0 && glyph.visibility < 1)
+            #expect(glass.shapes[glyph.group]?.contains(glyph.center) == true)
+        }
+        let task = try #require(partial["root-task-center"])
+        #expect(task.visibility == 1 && task.center.x == homeFrames["root-task-center"]?.midX)
+        var crossing = try #require(partial["home-shuffle"])
+        crossing.center = task.center
+        #expect(crossing.opacity(among: partial) == 0)
+        #expect(ToolbarButtonGeometry.standalone.slotWidth == ToolbarButtonGeometry.trailingTask.slotWidth)
+        #expect(ToolbarButtonGeometry.segment.faceWidth == ToolbarButtonGeometry.trailingTask.faceWidth)
+        glass.select(home, animated: true)
+        #expect(glass.glyphs == partial)
+        glass.updateFrames(homeFrames)
+        glass.sample(at: 3, ready: true)
+        glass.sample(at: 3.08, ready: true)
+        let shuffle = try #require(glass.glyphs["home-shuffle"])
+        let initialShuffle = try #require(partial[shuffle.id])
+        let sort = try #require(glass.glyphs["search-sort-menu"])
+        let initialSort = try #require(partial[sort.id])
+        #expect(shuffle.visibility > initialShuffle.visibility)
+        #expect(sort.visibility < initialSort.visibility)
+        glass.windowResized()
+        #expect(glass.glyphs.isEmpty && glass.usesNativeGlass)
+        glass.select(search, animated: false)
+        #expect(glass.glyphs.isEmpty && glass.usesNativeGlass)
+    }
+
     private func actionIDs(in toolbar: NSToolbar?) -> [String] {
         toolbar?.items.map(\.itemIdentifier.rawValue).filter { Page.allActionIDs.contains($0) } ?? []
     }
@@ -99,14 +217,13 @@ private enum Page {
     case home, search, coverSearch, categoryWide, categoryCompact, management, favorites, detail
 
     var isCategory: Bool { self == .categoryWide || self == .categoryCompact }
-    var ownsToolbar: Bool { self == .detail }
 
     var actionIDs: [String] { groups.flatMap { $0 } }
 
     var groups: [[String]] {
         switch self {
         case .home: [["home-shuffle"], ["root-task-center"]]
-        case .detail: [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["book-task-center"]]
+        case .detail: [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["root-task-center"]]
         case .management: [["management-create", "management-update"], ["root-task-center"], ["management-candidates"]]
         case .favorites: [["root-task-center"]]
         case .search: [["search-mode-broad", "search-mode-exact"],
@@ -130,7 +247,7 @@ private final class FixtureState {
 }
 
 /// Uses the production split/toolbar boundary and placement, with inert actions
-/// in place of database-backed pages. Book details contribute their own actions.
+/// in place of database-backed pages. Details contribute the navigation back button.
 private struct Fixture: View {
     let state: FixtureState
     let identity: Bool
@@ -147,7 +264,6 @@ private struct Fixture: View {
                             Button("Back") {}
                         }
                     }
-                    if state.page.ownsToolbar { FixtureActions(groups: state.page.groups) }
                 }
         } actions: {
             if identity {
@@ -160,7 +276,7 @@ private struct Fixture: View {
             if state.page.isCategory {
                 ToolbarItem(id: "category-pages", placement: .principal) { Button("Category") {} }
             }
-            if !state.page.ownsToolbar { FixtureActions(groups: state.page.groups) }
+            FixtureActions(groups: state.page.groups)
         }
         .toolbar(removing: .title)
     }
@@ -170,7 +286,7 @@ private struct FixtureActions: ToolbarContent {
     let groups: [[String]]
 
     var body: some ToolbarContent {
-        let task = groups.firstIndex { $0.contains("root-task-center") || $0.contains("book-task-center") }!
+        let task = groups.firstIndex { $0.contains("root-task-center") }!
         MainWindowToolbarGroups(groups: groups, anchor: task, actions: buttons, anchoredActions: buttons)
     }
 

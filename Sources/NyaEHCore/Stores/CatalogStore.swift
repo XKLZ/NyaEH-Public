@@ -333,7 +333,9 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func book(id: LibraryBook.ID) -> LibraryBook? {
-        bookIndex[id]
+        // Observe the catalog while resolving the displayed edition through its identity index.
+        _ = books
+        return bookIndex[id]
     }
 
     func collection(id: BookCollection.ID) -> BookCollection? {
@@ -379,9 +381,7 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func bookForCard(_ book: LibraryBook) -> LibraryBook {
-        // Targeted mutations refresh the identity index before this observation is delivered.
-        _ = books
-        return bookIndex[book.id] ?? book
+        self.book(id: book.id) ?? book
     }
 
     func cardVersionAlternatives(to book: LibraryBook, showsUserHidden: Bool) -> [LibraryBook] {
@@ -3651,8 +3651,17 @@ final class CatalogStore: BookCardLibrary {
         configuration: GalleryMetadataFetchConfiguration,
         localizer: AppLocalizer
     ) async {
+        guard let selectedBook else { return }
+        await fetchMetadata(for: selectedBook, configuration: configuration, localizer: localizer)
+    }
+
+    func fetchMetadata(
+        for book: LibraryBook,
+        configuration: GalleryMetadataFetchConfiguration,
+        localizer: AppLocalizer
+    ) async {
         guard !isDeletingBook else { return }
-        guard !isFetchingMetadata, !metadataBatchProgress.isActive, let selectedBook else {
+        guard !isFetchingMetadata, !metadataBatchProgress.isActive else {
             return
         }
 
@@ -3665,7 +3674,7 @@ final class CatalogStore: BookCardLibrary {
         do {
             let service = service
             let task = Task { try await service.fetchMetadata(
-                for: selectedBook,
+                for: book,
                 configuration: configuration
             ) }
             manualMetadataTask = task
@@ -3674,7 +3683,6 @@ final class CatalogStore: BookCardLibrary {
             guard !isDeletingBook, books.contains(where: { $0.databaseID == updatedBook.databaseID }) else { return }
             refresh()
             invalidateTagSummaries()
-            selectedBookID = updatedBook.id
             metadataFetchMessage = localizer.string(.metadataFetchSucceeded)
             updateWorkCharacterIndexIfNeeded(localizer: localizer)
             loadError = nil

@@ -39,8 +39,10 @@ struct UnifiedTopicLayoutMenu: View {
             .labelsHidden()
             .labelStyle(.titleAndIcon)
         } label: {
-            Label(localizer.string(.advancedSearchLayout), systemImage: visit.layout.symbol)
+            RootToolbarMark.choice(visit.layout.symbol).label(localizer.string(.advancedSearchLayout), item: "unified-topic-layout")
         }
+        .menuStyle(.button)
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "unified-topic-layout"))
         .menuIndicator(.hidden)
         .help(localizer.string(visit.layout.titleKey))
         .accessibilityValue(localizer.string(visit.layout.titleKey))

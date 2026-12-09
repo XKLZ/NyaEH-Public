@@ -28,7 +28,7 @@ struct SearchResultSortToolbarMenu: View {
         Menu {
             picker
         } label: {
-            ToolbarChoiceMenuLabel(title: localizer.string(.viewSortStrategy), systemImage: store.catalog.advancedSearchSortKey.systemImage)
+            RootToolbarMark.choice(store.catalog.advancedSearchSortKey.systemImage).label(localizer.string(.viewSortStrategy), item: "search-sort-menu")
         }
         .menuStyle(.button)
         .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "search-sort-menu"))
@@ -58,19 +58,28 @@ struct ToolbarSortDirectionButton: View {
             Label {
                 Text(next)
             } icon: {
-                let active = Color.primary
-                let inactive = active.opacity(0.30)
-                Image(systemName: "arrow.up.arrow.down")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(ascending ? active : inactive, ascending ? inactive : active)
+                ToolbarSortDirectionSymbol(ascending: ascending)
                     .contentTransition(.interpolate)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: ascending)
             }
         }
+        .modifier(RegisterToolbarArtwork(item: rootItem, mark: .direction(ascending: ascending)))
         .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: rootItem))
         .help(next)
         .accessibilityLabel(localizer.string(.sortDirection))
         .accessibilityValue(localizer.string(direction.titleKey))
+    }
+}
+
+struct ToolbarSortDirectionSymbol: View {
+    let ascending: Bool
+
+    var body: some View {
+        let active = Color.primary
+        let inactive = active.opacity(0.30)
+        Image(systemName: "arrow.up.arrow.down")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(ascending ? active : inactive, ascending ? inactive : active)
     }
 }
 
@@ -92,6 +101,7 @@ struct SearchGroupingToolbarButton: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isIndividual)
             }
         }
+        .modifier(RegisterToolbarArtwork(item: "search-grouping", mark: .symbol(isIndividual ? "document" : "document.on.document")))
         .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "search-grouping"))
         .help(next)
         .accessibilityLabel(localizer.string(.searchGroupingMode))
@@ -121,6 +131,7 @@ enum SearchToolbarSpace: Equatable {
 struct SearchResultLayoutControl: ToolbarContent {
     let store: SearchStore
     let localizer: AppLocalizer
+    let backgroundVisibility: Visibility
     var isEnabled = true
     let expanded: Bool
 
@@ -131,13 +142,13 @@ struct SearchResultLayoutControl: ToolbarContent {
                     SearchLayoutButton(store: store, layout: layout, localizer: localizer)
                         .disabled(!isEnabled)
                 }
-                .sharedBackgroundVisibility(.hidden)
+                .sharedBackgroundVisibility(backgroundVisibility)
             }
         } else {
             ToolbarItem(id: "search-layout-menu", placement: MainWindowToolbarLayout.actionPlacement) {
                 SearchLayoutMenu(store: store, localizer: localizer, isEnabled: isEnabled)
             }
-            .sharedBackgroundVisibility(.hidden)
+            .sharedBackgroundVisibility(backgroundVisibility)
         }
     }
 }
@@ -152,7 +163,7 @@ private struct SearchLayoutButton: View {
         Button {
             store.catalog.advancedSearchResultLayout = layout
         } label: {
-            Label(localizer.string(layout.titleKey), systemImage: layout.searchToolbarSymbol)
+            RootToolbarMark.symbol(layout.searchToolbarSymbol).label(localizer.string(layout.titleKey), item: "search-layout-" + layout.rawValue, selected: selected)
         }
         .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true, rootItem: "search-layout-" + layout.rawValue))
         .help(localizer.string(layout.titleKey))
@@ -189,7 +200,7 @@ private struct SearchLayoutMenu: View {
         Menu {
             picker
         } label: {
-            ToolbarChoiceMenuLabel(title: localizer.string(.advancedSearchLayout), systemImage: selected.searchToolbarSymbol)
+            RootToolbarMark.choice(selected.searchToolbarSymbol).label(localizer.string(.advancedSearchLayout), item: "search-layout-menu")
         }
         .menuStyle(.button)
         .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "search-layout-menu"))
@@ -288,83 +299,85 @@ struct ToolbarChoiceMenuLabel: View {
         Label {
             Text(title)
         } icon: {
-            HStack(spacing: 5) {
-                if let abbreviation {
-                    Text(verbatim: abbreviation).font(.system(size: 14, weight: .semibold))
-                } else {
-                    Image(systemName: systemImage)
-                }
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10, weight: .semibold))
-            }
+            RootToolbarMark.choice(systemImage, abbreviation: abbreviation)
             .accessibilityHidden(true)
         }
     }
 }
 
-/// The ControlGroup keeps its menu representation; only its expanded chrome is customized.
-struct SearchToolbarGlassControlGroupStyle: ControlGroupStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 0) {
-            configuration.content
-        }
-        // Styles belong on the individual triggers. An inherited icon-only button
-        // style also reaches menu rows and hides their titles.
-        .searchToolbarGlassSurface()
-    }
-}
-
-extension View {
-    func searchToolbarGlassSurface() -> some View {
-        fixedSize(horizontal: true, vertical: false)
-            .frame(height: 30)
-            .padding(3)
-            .glassEffect(.regular.interactive(), in: Capsule())
-            // The padding is outside the glass, so adjacent items cannot form a continuous capsule.
-            .padding(.horizontal, 6)
-    }
-}
-
 struct SearchToolbarButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.rootToolbarGlass) private var glass
     var isSelected = false
     var showsHover = false
     var rootItem: String?
+    var geometry: ToolbarButtonGeometry?
 
     func makeBody(configuration: Configuration) -> some View {
+        let pointerDown = rootItem.map { glass?.pressedItem == $0 } ?? false
         let label = configuration.label
-            .labelStyle(.iconOnly)
-            .font(.system(size: 17))
-            .symbolRenderingMode(.monochrome)
-            .padding(.horizontal, 6)
-            .frame(minWidth: 30, minHeight: 30)
-            .foregroundStyle(.primary)
-            .modifier(SearchToolbarHighlight(selected: isSelected, pressed: configuration.isPressed, tracksHover: showsHover && isEnabled))
-            .contentShape(Capsule())
+            .modifier(ToolbarButtonFace(geometry: geometry ?? rootItem.flatMap { glass?.layout?.geometry(for: $0) }, selected: isSelected,
+                                        pressed: configuration.isPressed || pointerDown, tracksHover: showsHover && isEnabled))
             .opacity(isEnabled ? 1 : 0.4)
-        if let rootItem {
-            label.modifier(RootToolbarLabelMask(item: rootItem))
+        if rootItem != nil {
+            label.modifier(RootToolbarLabelMask())
         } else {
             label
         }
     }
 }
 
-struct SearchToolbarHighlight: ViewModifier {
-    let selected: Bool
-    let pressed: Bool
-    let tracksHover: Bool
+/// Keep the hit target and symbol independent of the painted selection/rollover.
+/// A wide SF Symbol must never make its toolbar item wider than its neighbour.
+enum ToolbarButtonGeometry {
+    case standalone, segment, menu, trailingTask, textSegment
+
+    var slotWidth: CGFloat {
+        switch self {
+        case .standalone, .trailingTask: 36
+        case .segment: 38
+        case .textSegment: 94
+        case .menu: 50
+        }
+    }
+    var faceWidth: CGFloat {
+        switch self {
+        case .standalone: 30
+        case .segment, .trailingTask: 34
+        case .menu, .textSegment: slotWidth - 4
+        }
+    }
+    var faceHeight: CGFloat { self == .standalone ? 30 : 28 }
+}
+
+struct ToolbarButtonFace: ViewModifier {
+    let geometry: ToolbarButtonGeometry?
+    var selected = false
+    var pressed = false
+    var tracksHover = false
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let opacity = (selected ? 0.13 : 0.0) + (pressed ? 0.12 : (hovering ? 0.08 : 0))
+        let ordinary = (selected ? 0.13 : 0.0) + (hovering ? 0.08 : 0)
+        let down = geometry == nil ? (selected ? 0.25 : 0.12) : (selected ? 0.34 : 0.28)
+        let opacity = pressed ? down : ordinary
         content
+            .labelStyle(.iconOnly)
+            .font(.system(size: 17))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, geometry == nil ? 6 : 0)
+            .frame(minWidth: geometry == .textSegment ? 90 : 30, minHeight: geometry == nil ? 30 : nil)
+            .frame(width: geometry == .textSegment ? nil : geometry?.faceWidth, height: geometry?.faceHeight)
             .background {
                 Capsule()
                     .fill(.primary.opacity(opacity))
-                    .animation(tracksHover && !reduceMotion ? .easeOut(duration: 0.10) : nil, value: opacity)
+                    .animation(tracksHover && !pressed && !reduceMotion ? .easeOut(duration: 0.10) : nil, value: opacity)
             }
+            .padding(.horizontal, geometry == .textSegment ? 2 : 0)
+            .frame(width: geometry == .textSegment ? nil : geometry?.slotWidth, height: geometry == nil ? nil : 36)
+            .contentShape(RoundedRectangle(cornerRadius: geometry == nil ? 15 : 0))
             .background { if tracksHover { SearchToolbarHoverSurface(hovering: $hovering) } }
     }
 }
