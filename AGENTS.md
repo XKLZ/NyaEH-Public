@@ -148,6 +148,14 @@ Prefer existing patterns over new framework layers. Add abstractions only when t
 - Append to `AGENTSLOG.md` only for changes that may affect future implementation decisions: target/product structure, app entry points, database schema or data-root rules, verification commands, Xcode shell/signing/sandbox workflow, or cross-module behavior contracts.
 - Do not use `AGENTSLOG.md` as a detailed changelog. Skip ordinary UI tweaks, formatting-only changes, and localized bug fixes unless they change a rule future agents must know.
 
+## Project Backlog
+
+- The existing project chat `NyaEH 需求与 Bug 收件箱` owns backlog intake and Notion updates. The maintainer can report an item there directly. Other NyaEH chats handling a request or implementation send the item and later progress to that same chat under the maintainer's authorization. Locate it by exact title and project. Include the affected behavior, any known evidence, and the existing item link if available. If delivery is unavailable, leave the handoff in the originating chat and identify what is pending.
+- The inbox handles triage, tracking, and acceptance evidence. Implementation stays with the development chat. The inbox uses the maintainer's Notion database `NyaEH项目待办` under Home → NyaEH. Search for the database by title and check its ancestry without reading the parent page. Keep private links, chat IDs, and credentials out of the repository.
+- Before creating an item, check `全部记录` for the same page and behavior, including completed work. Update a matching item and retain its history. Set `应用` to `本地macOS`, choose `类型` (新功能, 改进, or Bug), and use `页面` and `区域` for the affected screen and technical area. Write the expected outcome and acceptance criteria in the item. For bugs, record known reproduction steps and actual versus expected behavior. Identify missing details.
+- Record a new request as `未开始`. Discussion or “先记下来” does not authorize implementation. When the development chat reports work has started, update the same item to `进行中`. For `阻塞`, record the obstacle and what would unblock it.
+- At handoff, record what changed and the evidence for the requested behavior. Use `待验证` when implementation still needs acceptance, and `完成` after targeted verification passes or the maintainer confirms the outcome. Link the item in the chat. Fill `版本` once the release containing the change is confirmed. If a Notion write fails or its result is uncertain, read back before retrying and report any outstanding sync.
+
 ## Release Notes
 
 - For releases after 1.6.2, follow the template in [the development guide](docs/development.md#更新说明规范). Use the corresponding `CHANGELOG.md` entry as the single wording source, with a short summary and only nonempty Added, Improved, Fixed, and Upgrade Notes sections. Keep the user-facing headings Chinese, sentences short, and feature labels bold; avoid implementation jargon, tables, or decorative images.
