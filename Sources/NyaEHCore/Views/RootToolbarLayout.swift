@@ -51,7 +51,7 @@ struct RootToolbarLayout: Equatable {
             switch route {
             case .bookDetail:
                 groups = [.init(.book, ["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"]), task]
-            case .workDetail, .characterDetail:
+            case .workDetail, .characterDetail, .creatorDetail:
                 groups = [ResultLayoutToolbarScope.topic.group(expanded: expanded), settings]
             case .collectionDetail:
                 groups = [settings]

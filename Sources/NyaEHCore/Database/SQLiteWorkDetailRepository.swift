@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 
 final class SQLiteWorkDetailRepository: WorkDetailRepository {
-    private let dbQueue: any DatabaseWriter
+    let dbQueue: any DatabaseWriter
 
     init(dbQueue: any DatabaseWriter) {
         self.dbQueue = dbQueue
@@ -436,7 +436,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
         displaySummary(row: row, prefix: "work_")
     }
 
-    private static func displaySummary(row: Row, prefix: String) -> TagDisplaySummary {
+    static func displaySummary(row: Row, prefix: String) -> TagDisplaySummary {
         let linksJSON: String? = row["\(prefix)links"]
         let linksData = linksJSON?.data(using: .utf8) ?? Data()
         let links = (try? JSONDecoder().decode([String].self, from: linksData)) ?? []
@@ -477,7 +477,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
         )
     }
 
-    private static func tagSummarySQL(includesTranslations: Bool) -> String {
+    static func tagSummarySQL(includesTranslations: Bool, predicate: String = "tags.id = ?") -> String {
         let translationColumns = includesTranslations
             ? """
               tag_translations.translated_name AS translated_name,
@@ -504,7 +504,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                    tags.raw_value,
                    \(translationColumns)
                    followed_tags.tag_id IS NOT NULL AS is_followed,
-                   COALESCE(total_counts.tag_count, 0) AS tag_count,
+                   (SELECT COUNT(*) FROM book_tags WHERE book_tags.tag_id = tags.id) AS tag_count,
                    tag_visual_profiles.foreground_asset_path,
                    tag_visual_profiles.foreground_scale,
                    tag_visual_profiles.foreground_offset_x,
@@ -518,15 +518,10 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                    tag_visual_profiles.created_at AS visual_created_at,
                    tag_visual_profiles.updated_at AS visual_updated_at
             FROM tags
-            LEFT JOIN (
-                SELECT tag_id, COUNT(book_id) AS tag_count
-                FROM book_tags
-                GROUP BY tag_id
-            ) AS total_counts ON total_counts.tag_id = tags.id
             \(translationJoin)
             LEFT JOIN followed_tags ON followed_tags.tag_id = tags.id
             LEFT JOIN tag_visual_profiles ON tag_visual_profiles.tag_id = tags.id
-            WHERE tags.id = ?
+            WHERE \(predicate)
             """
     }
 

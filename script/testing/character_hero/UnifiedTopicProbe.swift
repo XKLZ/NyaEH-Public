@@ -79,7 +79,9 @@ final class UnifiedTopicProbe {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             try runtime.writeReady()
-            if probe == "topic-creators" {
+            if probe == "creator-topics" {
+                try await creatorTopics()
+            } else if probe == "topic-creators" {
                 try await creatorSubpages()
             } else if probe == "topic-scroll" {
                 await scenario("scroll-sample") { try await self.scrollComparison() }
@@ -265,11 +267,12 @@ final class UnifiedTopicProbe {
             input.click(at: table.convert(.init(x: row.minX + 55, y: row.midY), to: nil))
             _ = try await wait("expanded native category sidebar") { table.numberOfRows >= 7 ? true : nil }
         }
-        if table.selectedRow == 3 { await clickSidebar(table, row: 0) }
-        await clickSidebar(table, row: 3)
+        let row = tab == .artist || tab == .group ? 4 : 3
+        if table.selectedRow == row { await clickSidebar(table, row: 0) }
+        await clickSidebar(table, row: row)
         try await activate("category-page-" + tab.rawValue)
         try await activate(name + ",", prefix: true, role: "AXButton")
-        _ = try await control("unified.nav")
+        _ = try await control("unified.hero.identity")
         _ = try await control("topic-layout-", prefix: true)
         await pause(380)
         checks.append("Opened formal " + tab.namespace + " topic " + name + " through its category card")
@@ -394,6 +397,312 @@ final class UnifiedTopicProbe {
             "metrics": "Window-only ScreenCaptureKit complete-frame PTS. Main Mach thread user+system CPU, including input delivery. One warmup excluded."]
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
             .write(to: captures.appending(path: "scroll-metrics.json"), options: .atomic)
+    }
+
+    private func creatorTopics() async throws {
+        let routes = BookBackRouteTrace()
+        NotificationCenter.default.addObserver(routes, selector: #selector(BookBackRouteTrace.observe(_:)),
+                                               name: .init("NyaEHQA.topicNavigation"), object: nil)
+        defer {
+            bookBackDiagnostic = ["events": routes.events]
+            NotificationCenter.default.removeObserver(routes)
+        }
+        func groupCard(_ name: String) async throws -> String {
+            let id = try await database.read { db in
+                try Int64.fetchOne(db, sql: "SELECT id FROM tags WHERE raw_value = ?", arguments: ["group:" + name])
+            }
+            guard let id else { throw TestRuntime.failure(name) }
+            return "unified.group." + String(id)
+        }
+        func chooseCharacter(_ id: Int64, title: String) async throws {
+            let (owner, current) = try await control("unified.hero.portrait")
+            if !owner.strings(current).contains(title) {
+                try await activate("unified.peers")
+                try await activate("unified.peer." + String(id))
+            }
+        }
+
+        try await verifyLongWorkList()
+
+        let birch = "Birch · 白桦"
+        let artistCard = "unified.artist.521"
+        let signed = try creatorFixtureCover("rune 15"), outside = try creatorFixtureCover("marin 14"), unsigned = try creatorFixtureCover("Atlas 21")
+        let longGroup = try await groupCard(HeroFixture.longGroupName)
+        try await category(.parody, open: HeroFixture.atlasName)
+        try await selectLayout(.cover)
+        try await switchTab("artist")
+        try await activate(artistCard)
+        try await creatorMenu(artistCard, kind: "作者", searchable: true, chooseTopic: true)
+        _ = try await control("marin 14, 2 页", prefix: true)
+        try await selectLayout(.cover)
+        _ = try await control(outside)
+        _ = try await control(signed)
+        try expect(find(unsigned) == nil, "Author overview contains signed books across works and excludes group-only books")
+        try await expectCreatorSubject(birch)
+        try await chooseProfilePage("work")
+        let originalSize = input.window.frame
+        input.window.setContentSize(.init(width: 805, height: 640))
+        await pause(380)
+        let startsAtAtlas = find(signed) != nil
+        let firstID = startsAtAtlas ? HeroFixture.atlas : HeroFixture.harbor
+        let workFrame = try await rect("creator.work.open." + String(firstID))
+        let navFrame = try await rect("unified.nav")
+        try expect(abs(workFrame.height - 76) < 1 && !navFrame.intersects(workFrame),
+                   "Work plaque matches compact Hero height and clears navigation in a narrow window")
+        let other = startsAtAtlas ? outside : signed
+        let center = CGPoint(x: workFrame.midX, y: workFrame.midY)
+        try input.wheel(at: center, horizontal: -Int32(ceil(workFrame.width)))
+        _ = try await control(other)
+        try expect(find(startsAtAtlas ? signed : outside) == nil, "A horizontal wheel gesture selects the next work in place")
+        try await activate("creator.work.previous")
+        _ = try await control(startsAtAtlas ? signed : outside)
+        input.click(at: input.window.convertPoint(fromScreen: center))
+        _ = try await control("creator.work.list")
+        let firstOption = "creator.work.option." + String(firstID)
+        await pause(320)
+        let firstRow = try await rect(firstOption)
+        actions.append("First work row: " + NSStringFromRect(firstRow) + ", folded " + NSStringFromRect(workFrame))
+        try expect(abs(firstRow.midY - center.y) < 2 && abs(firstRow.width - workFrame.width) < 2,
+                   "Expanding the work column keeps the selected card at the plaque")
+        try await activate(firstOption)
+        _ = try await control(startsAtAtlas ? signed : outside)
+        input.key(124, characters: "\u{f703}")
+        _ = try await control(other)
+        checks.append("Arrow buttons and the focused Right key change the displayed work and shelf")
+        if startsAtAtlas { try await activate("creator.work.previous") }
+        _ = try await control(signed)
+        try await photo("creator-work-logo")
+        try await activate("unified.hero.identity")
+        _ = try await control("unified.search")
+        let expandedWork = try await rect("creator.work.open." + String(HeroFixture.atlas))
+        try expect(abs(workFrame.width - expandedWork.width) < 1 && abs(workFrame.height - expandedWork.height) < 1,
+                   "Expanding the Hero preserves the work plaque dimensions")
+        try await expectCreatorSubject(birch)
+        try await activate("unified.hero.identity")
+        await pause(450)
+        if startsAtAtlas { try await activate("creator.work.next") }
+        else { try await activate("creator.work.previous") }
+        _ = try await control(outside)
+        try await photo("creator-work-name")
+        input.window.setFrame(originalSize, display: true)
+        await pause(350)
+        try await chooseProfilePage("character")
+        try await chooseCharacter(HeroFixture.a, title: HeroFixture.longName)
+        _ = try await control(outside)
+        try await chooseCharacter(HeroFixture.b, title: "凛")
+        _ = try await control(signed)
+        try expect(find(outside) == nil, "The portrait rail filters the author's signed editions")
+        try await expectCreatorSubject(birch)
+        try await chooseProfilePage("group")
+        try await activate(longGroup)
+        _ = try await control(outside)
+        try await activate("creator.toggleAssociated")
+        _ = try await control(unsigned)
+        try expect(find(outside) == nil, "Associated books are distinct from explicitly signed books")
+        try await activate(unsigned)
+        _ = try await control(localizer.string(.fetchMetadata))
+        let (owner, back) = try await control("detail.back")
+        try expect(owner.strings(back).contains(birch), "Book back button names the source artist")
+        let bookStack = routes.latestStack
+        // Send exactly one action to the book's visible toolbar button.
+        _ = owner.press(back)
+        _ = try await wait("book returns one layer to the author") {
+            routes.latestStack == Array(bookStack.dropLast()) ? true : nil
+        }
+        _ = try await control(unsigned)
+        try expect(find(outside) == nil, "Returning restores the group selection, associated shelf and cover layout")
+        try await photo("artist-associated-books")
+        try await activate("unified.back")
+        _ = try await control(signed)
+        try expect(find(outside) == nil, "Returning to the source work restores its selected artist")
+
+        try await switchTab("group")
+        try await creatorMenu(longGroup, kind: "社团", searchable: true, chooseTopic: true)
+        try await expectCreatorSubject(HeroFixture.longGroupName)
+        try await selectLayout(.cover)
+        _ = try await control(unsigned)
+        _ = try await control(outside)
+        try await chooseProfilePage("artist")
+        _ = try await control(outside)
+        try expect(find("unified.creatorSelector") == nil && find(unsigned) == nil,
+                   "One known artist is implicit, even when that artist has multiple groups")
+        try await activate("creator.toggleAssociated")
+        _ = try await control(unsigned)
+        try await expectCreatorSubject(HeroFixture.longGroupName)
+        try await activate("creator.toggleAssociated")
+        _ = try await control(outside)
+        try expect(find(unsigned) == nil, "The attribution button returns to the same signed shelf")
+        try await category(.group, open: "atlas press")
+        try await chooseProfilePage("artist")
+        _ = try await control(artistCard)
+        try await activate(artistCard)
+        try await selectLayout(.cover)
+        _ = try await control(signed)
+        try expect(find(outside) == nil && find("creator.toggleAssociated") == nil,
+                   "Choosing an artist in a multi-artist group scopes their shelf to this group")
+        try await expectCreatorSubject("atlas press")
+        try await category(.group, open: "beacon")
+        try await selectLayout(.cover)
+        _ = try await control(unsigned)
+        try await chooseProfilePage("artist")
+        _ = try await control(localizer.string(.creatorNoKnownArtists))
+        try expect(find("unified.creatorSelector") == nil, "A group without any known artist shows an empty author page")
+        try await chooseProfilePage("work")
+        _ = try await control(unsigned)
+        let single = try await rect("creator.workSelector")
+        input.click(at: input.window.convertPoint(fromScreen: CGPoint(x: single.midX, y: single.midY)))
+        await pause(200)
+        try expect(find("creator.work.list") == nil, "A single work keeps the ordinary plaque")
+        try expect(find("creator.work.next") == nil, "A group-only work stays reachable in the sole work plaque")
+        try await chooseProfilePage("character")
+        try await chooseCharacter(HeroFixture.b, title: "凛")
+        _ = try await control(unsigned)
+        try await expectCreatorSubject("beacon")
+        try await activate(unsigned)
+        let groupID = longGroup.dropFirst("unified.group.".count)
+        try await activate("book.tag." + groupID)
+        try await expectCreatorSubject(HeroFixture.longGroupName)
+        checks.append("Group tags on book detail open the group overview")
+
+        let soloSigned = try creatorFixtureCover("guest 20"), soloAssociated = try creatorFixtureCover("Atlas 36")
+        try await category(.artist, open: "lone pen")
+        try await expectCreatorSubject("lone pen")
+        try await chooseProfilePage("group")
+        try await selectLayout(.cover)
+        _ = try await control(soloSigned)
+        try expect(find("unified.creatorSelector") == nil && find(soloAssociated) == nil,
+                   "A one-to-one artist opens credited books directly")
+        try await activate("creator.toggleAssociated")
+        _ = try await control(soloAssociated)
+        try await category(.group, open: "lone press")
+        try await expectCreatorSubject("lone press")
+        try await selectLayout(.cover)
+        _ = try await control(soloSigned)
+        _ = try await control(soloAssociated)
+        try await chooseProfilePage("artist")
+        _ = try await control(soloSigned)
+        try expect(find("unified.creatorSelector") == nil && find(soloAssociated) == nil,
+                   "The reciprocal group opens its own overview, then its implicit artist")
+        try await chooseProfilePage("character")
+        try await chooseCharacter(105, title: "旅人")
+        _ = try await control(soloSigned)
+        try await activate("unified.peers")
+        try await activate("unified.peer.untagged")
+        _ = try await control(soloAssociated)
+        try expect(find(soloSigned) == nil, "A portrait placeholder and the untagged character select distinct group shelves")
+        try await chooseProfilePage("work")
+        _ = try await control(soloAssociated)
+        try await activate("creator.work.open." + String(HeroFixture.atlas))
+        try await activate("creator.work.option.untagged")
+        _ = try await control(soloSigned)
+        try expect(find(soloAssociated) == nil, "Untagged work is a selectable work plaque")
+
+        let endpoint = try await rect("creator.workSelector")
+        try await activate("creator.work.open.untagged")
+        let lastRow = try await rect("creator.work.option.untagged")
+        try expect(abs(lastRow.midY - endpoint.midY) < 2, "The last work stays anchored near the window edge")
+        try await activate("creator.work.option." + String(HeroFixture.atlas))
+        _ = try await control(soloAssociated)
+
+    }
+
+    private func creatorFixtureCover(_ title: String) throws -> String {
+        guard let book = catalog.books.first(where: { $0.title == title }) else { throw TestRuntime.failure(title) }
+        return "unified.cover." + book.id
+    }
+
+    private func chooseProfilePage(_ page: String) async throws {
+        // A transition shell can share the same frame. Deliver clicks to the visible window surface.
+        func click(_ id: String) async throws {
+            let rect = try await self.rect(id)
+            input.click(at: input.window.convertPoint(fromScreen: .init(x: rect.midX, y: rect.midY)))
+            await pause(420)
+        }
+        if find("unified.nav.work") == nil { try await click("unified.nav") }
+        try await click("unified.nav." + page)
+    }
+
+    private func expectCreatorSubject(_ name: String) async throws {
+        _ = try await wait("Hero for " + name) {
+            guard let (owner, identity) = self.find("unified.hero.identity") else { return nil as Bool? }
+            return owner.strings(identity).contains(name) ? true : nil
+        }
+        checks.append("The topic Hero retains its entry subject " + name)
+    }
+
+    private func verifyLongWorkList() async throws {
+        let longWindow = input.window.frame
+        input.window.setContentSize(.init(width: 805, height: 620))
+        for (tab, name) in [(TagCategoryTab.artist, "folio maker"), (.group, "folio press")] {
+            try await category(tab, open: name)
+            try await chooseProfilePage("work")
+            try await selectLayout(.cover)
+            let works = try await database.read { db in
+                try Int64.fetchAll(db, sql: "SELECT id FROM tags WHERE namespace='parody' AND name LIKE 'folio %' ORDER BY name")
+            }
+            let title = try creatorFixtureCover("marin 10")
+            let target = works[8]
+            let item = "creator.work.option." + String(target)
+            let plaque = try await rect("creator.workSelector")
+            let center = CGPoint(x: plaque.midX, y: plaque.midY)
+            input.click(at: input.window.convertPoint(fromScreen: center))
+            _ = try await control("creator.work.list")
+            await pause(250)
+            let list = try await rect("creator.work.list")
+            let wheelPoint = CGPoint(x: list.midX, y: list.midY)
+            try input.wheel(at: wheelPoint, vertical: -1500)
+            await pause(350)
+            let row = try await rect(item)
+            try expect(list.contains(CGPoint(x: row.midX, y: row.midY)),
+                       "The long work column scrolls to a nonadjacent work within the " + name + " viewport")
+            actions.append("Work option click: " + NSStringFromRect(row) + ", column " + NSStringFromRect(list))
+            input.click(at: input.window.convertPoint(fromScreen: CGPoint(x: row.midX, y: row.midY)))
+            _ = try await wait("work option commits and closes") {
+                self.find("creator.work.list") == nil && self.find(title) != nil ? true : nil
+            }
+            try await expectCreatorSubject(name)
+            try expect(find("creator.work.list") == nil && find(try creatorFixtureCover("marin 11")) == nil,
+                       "A distant work selection collapses the column and scopes the current topic")
+            try await activate(title)
+            _ = try await control(localizer.string(.fetchMetadata))
+            try await activate("detail.back")
+            _ = try await control(title)
+            try expect(find("creator.work.list") == nil, "Returning from a book retains the chosen work and closes the picker")
+
+            try await activate("unified.hero.identity")
+            _ = try await control("unified.search")
+            let openPlaque = try await rect("creator.workSelector")
+            let (owner, face) = try await control("creator.work.open." + String(target))
+            let visibleFace = owner.frame(face)
+            try expect(visibleFace.contains(CGPoint(x: openPlaque.midX, y: openPlaque.midY)),
+                       "The restored horizontal plaque visibly matches the selected work")
+            input.click(at: input.window.convertPoint(fromScreen: .init(x: openPlaque.midX, y: openPlaque.midY)))
+            _ = try await control("creator.work.list")
+            await pause(320)
+            let aligned = try await rect(item)
+            try expect(abs(aligned.midY - openPlaque.midY) < 2,
+                       "A middle selection remains anchored inside a scrollable work list")
+            if tab == .artist { try await photo("work-picker-expanded") }
+            input.key(125, characters: "\u{f701}")
+            input.key(53, characters: "\u{1b}")
+            _ = try await wait("Escape closes the work list") { self.find("creator.work.list") == nil ? true : nil }
+            _ = try await control(title)
+            try expect(find("creator.work.list") == nil, "Escape discards the pending keyboard choice")
+            input.key(49, characters: " ")
+            _ = try await control("creator.work.list")
+            input.key(125, characters: "\u{f701}")
+            input.key(36, characters: "\r")
+            _ = try await control(try creatorFixtureCover("marin 11"))
+            input.key(36, characters: "\r")
+            let panel = try await rect("creator.work.list")
+            let outsidePoint = CGPoint(x: panel.minX - 8, y: panel.midY)
+            input.click(at: input.window.convertPoint(fromScreen: outsidePoint))
+            _ = try await wait("outside click closes the work list") { self.find("creator.work.list") == nil ? true : nil }
+            _ = try await control(try creatorFixtureCover("marin 11"))
+            try expect(find("creator.work.list") == nil, "Keyboard selection commits once and an outside click only dismisses")
+        }
+        input.window.setFrame(longWindow, display: true)
+        await pause(350)
     }
 
     private func creatorSubpages() async throws {
@@ -605,7 +914,7 @@ final class UnifiedTopicProbe {
     }
 
     private func creatorMenu(_ key: String, kind: String, searchable: Bool,
-                             chooseSearch: Bool = false, photoName: String? = nil) async throws {
+                             chooseSearch: Bool = false, chooseTopic: Bool = false, photoName: String? = nil) async throws {
         let card = try await rect(key), window = input.window
         let local = window.convertPoint(fromScreen: .init(x: card.midX, y: card.midY))
         let searchTitle = localizer.string(.unifiedTopicSearch), destinationTitle = "跳转至" + kind
@@ -646,6 +955,9 @@ final class UnifiedTopicProbe {
                    !FileManager.default.fileExists(atPath: self.captures.appending(path: photoName + ".png").path) { return }
                 result = [searchTitle: menu.items[index].isEnabled, destinationTitle: menu.item(withTitle: destinationTitle)!.isEnabled]
                 if chooseSearch && menu.items[index].isEnabled { menu.performActionForItem(at: index) }
+                if chooseTopic, let destination = menu.item(withTitle: destinationTitle), destination.isEnabled {
+                    menu.performActionForItem(at: menu.index(of: destination))
+                }
                 menu.cancelTrackingWithoutAnimation()
             }
         }
@@ -662,8 +974,8 @@ final class UnifiedTopicProbe {
         let flags = try await wait("native context menu " + key) { result }
         if let captureError { throw TestRuntime.failure(captureError) }
         actions.append("Right-click " + key + ": " + String(describing: flags))
-        try expect(flags[searchTitle] == searchable && flags[destinationTitle] == false,
-                   key + " offers the expected search and disabled future destination")
+        try expect(flags[searchTitle] == searchable && flags[destinationTitle] == searchable,
+                   key + " offers the expected search and topic actions")
         await pause(220)
     }
 

@@ -21,7 +21,7 @@ enum HeroFixture {
     ]
 
     @MainActor
-    static func make(runtime: TestRuntime, seed: Bool, denseCreatorGroups: Bool) throws -> (NyaEHAppModel, DatabaseQueue) {
+    static func make(runtime: TestRuntime, seed: Bool, probe: String) throws -> (NyaEHAppModel, DatabaseQueue) {
         let db = try DatabaseQueue(path: runtime.dataRoot.appending(path: "NyaEH.sqlite").path)
         try DatabaseMigrator.nyaeh.migrate(db)
         let books = SQLiteLibraryBookRepository(dbQueue: db)
@@ -29,7 +29,7 @@ enum HeroFixture {
         let relations = SQLiteWorkCharacterRepository(dbQueue: db)
         if seed {
             try populate(runtime: runtime, db: db, books: books, tagRepo: tagRepo, relations: relations,
-                         denseCreatorGroups: denseCreatorGroups)
+                         probe: probe)
         }
         let versions = SQLiteVersionGroupRepository(dbQueue: db)
         let service = BookLibraryService(bookRepository: books, metadataRepository: SQLiteGalleryMetadataRepository(dbQueue: db),
@@ -45,7 +45,8 @@ enum HeroFixture {
     @MainActor
     private static func populate(runtime: TestRuntime, db: DatabaseQueue, books: SQLiteLibraryBookRepository,
                                  tagRepo: SQLiteTagRepository, relations: SQLiteWorkCharacterRepository,
-                                 denseCreatorGroups: Bool) throws {
+                                 probe: String) throws {
+        let denseCreatorGroups = ["topic-creators", "creator-topics"].contains(probe)
         let assets = runtime.dataRoot.appending(path: "TagAssets/CharacterHero")
         try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
         var tags: [(Int64, String, String, String)] = [
@@ -93,6 +94,10 @@ enum HeroFixture {
             if index == 14 { tokens += ["artist:birch", "group:atlas press"] }
             // A creator search from Atlas must find this Harbor edition too.
             if denseCreatorGroups && index == 13 { tokens += ["artist:birch", "group:" + longGroupName] }
+            if probe == "creator-topics", (1...12).contains(index) {
+                tokens += ["artist:folio maker", "group:folio press", String(format: "parody:folio %02d", index)]
+            }
+            if probe == "creator-topics" && index == 19 { tokens += ["artist:lone pen", "group:lone press"] }
             let tagJSON = String(decoding: try JSONEncoder().encode(tokens), as: UTF8.self)
             let source = runtime.sourceRoot.appending(path: "QA-\(index + 1).cbz")
             try TestRuntime.validateSourceFile(source)
@@ -105,6 +110,7 @@ enum HeroFixture {
             let source = runtime.sourceRoot.appending(path: "QA-\(number).cbz")
             try TestRuntime.validateSourceFile(source)
             var tags = number == 36 ? ["parody:atlas"] : ["parody:atlas", "character:marin", "character:rune"]
+            if probe == "creator-topics" && number == 36 { tags.append("group:lone press") }
             if denseCreatorGroups && number < 35 {
                 tags += ["group:" + longGroupName, "group:" + atlasGroups[number - 21]]
                 if number < 31 { tags.append("group:atlas press") }

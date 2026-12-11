@@ -22,13 +22,13 @@ struct CharacterHeroApp: App {
                 throw TestRuntime.failure("Start this host through verify.sh character-hero")
             }
             let probe = Bundle.main.object(forInfoDictionaryKey: "NyaEHNativeTopicProbe") as? String ?? "character-hero"
-            guard ["character-hero", "unified-topic", "topic-creators", "topic-scroll"].contains(probe) else { throw TestRuntime.failure("Unknown topic probe") }
+            guard ["character-hero", "unified-topic", "topic-creators", "creator-topics", "topic-scroll"].contains(probe) else { throw TestRuntime.failure("Unknown topic probe") }
             self.runtime = runtime
             unified = probe == "unified-topic"
             self.probe = probe
             reduced = mode == "dark-reduced"
             freshSession = !FileManager.default.fileExists(atPath: runtime.dataRoot.appending(path: "NyaEH.sqlite").path)
-            (model, database) = try HeroFixture.make(runtime: runtime, seed: freshSession, denseCreatorGroups: probe == "topic-creators")
+            (model, database) = try HeroFixture.make(runtime: runtime, seed: freshSession, probe: probe)
             // TestRuntime requires bundleID == defaultsSuite for QA. Standard resolves to
             // exactly this newly generated domain. Creating a named suite of the same ID fails.
             let suite = UserDefaults.standard

@@ -13,6 +13,7 @@ struct DevelopmentToolsView: View {
     let topicPrivacy: CoverPrivacyRule
     let topicIsActive: Bool
     let onTopicBook: (LibraryBook) -> Void
+    let onTopicDestination: (TagDisplaySummary) -> Void
     let onTopicSearch: (TagDisplaySummary) -> Void
     let onOpenRecentSearch: (Date) -> Void
     let configuration: NyaEHDevelopmentConfiguration
@@ -39,7 +40,7 @@ struct DevelopmentToolsView: View {
                 UnifiedTopicPage(visit: visit, store: topicStore, translatesTags: translatesTags,
                                  titleMode: titleDisplayMode, localizer: localizer, isActive: topicIsActive,
                                  onBack: { if topicVisit === visit { topicVisit = nil } },
-                                 onBook: onTopicBook, onSearch: onTopicSearch)
+                                 onBook: onTopicBook, onSearch: onTopicSearch, onDestination: onTopicDestination)
                     .id(ObjectIdentifier(visit))
                     .environment(\.coverPrivacyRule, topicPrivacy)
                     .accessibilityHidden(!topicIsActive)

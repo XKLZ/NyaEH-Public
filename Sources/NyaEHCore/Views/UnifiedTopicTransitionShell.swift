@@ -2,7 +2,8 @@ import SwiftUI
 
 struct UnifiedTopicViewport {
     let size: CGSize
-    let compact: CGFloat = 76
+    static let compactHeight: CGFloat = 76
+    var compact: CGFloat { Self.compactHeight }
     var expanded: CGFloat { max(225, size.height * 0.625) }
     var margin: CGFloat { min(32, max(12, size.width * 0.03)) }
 
@@ -21,6 +22,7 @@ struct UnifiedTopicTransitionShell: View {
     private var location: UnifiedTopicLocation {
         if let location = visit.location { return location }
         switch visit.entry {
+        case .creator(_, let id): return .profile(id, CreatorTopicFilter())
         case .work(let id): return .overview(id)
         case .character(let id):
             return .character(id, .initial(for: catalog.characterDetail(tagID: id)?.sections ?? []))
@@ -31,7 +33,7 @@ struct UnifiedTopicTransitionShell: View {
         let location = location
         let work = location.scope.workID.flatMap(catalog.workDetail(tagID:)) ?? visit.retainedWork
         let character = location.characterID.flatMap { catalog.characterDetail(tagID: $0) ?? visit.retainedCharacter }
-        let visibleCount = location.slots(work: work, character: character).map { slots in
+        let visibleCount = location.slots(work: work, character: character, creator: visit.creatorDetail).map { slots in
             Pagination.pageItems(slots, page: visit.pageByLocation[location] ?? 1, pageSize: visit.pageSize).count
         }
         let palette = TagVisualAssetService.backgroundMeshPalette(
@@ -46,8 +48,8 @@ struct UnifiedTopicTransitionShell: View {
                                  onPage: { _ in }, onPeer: { _ in }, onCreator: { _, _, _ in },
                                  onToggleExpansion: {}, onUnclassified: {},
                                  onManage: {}, onSearch: { _ in }, onImport: { _, _, _ in }, onDropError: { _ in },
-                                 choosingWork: location.scope == .choose)
-                    .redacted(reason: work == nil && character == nil ? .placeholder : [])
+                                 choosingWork: location.scope == .choose, creatorDetail: visit.creatorDetail)
+                    .redacted(reason: work == nil && character == nil && visit.creatorDetail == nil ? .placeholder : [])
                     .frame(height: geometry.heroHeight(at: visit.expansion))
                 placeholders(count: visibleCount ?? 12)
             }
@@ -58,6 +60,8 @@ struct UnifiedTopicTransitionShell: View {
         .background { WorkDetailMeshBackground(palette: palette).ignoresSafeArea() }
         .environment(\.tagVisualDropTargetsEnabled, false)
         .allowsHitTesting(false)
+        .environment(\.characterTopicRouteIsActive, false)
+        .accessibilityElement(children: .ignore)
         .accessibilityHidden(true)
     }
 

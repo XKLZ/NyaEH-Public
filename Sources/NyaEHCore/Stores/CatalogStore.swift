@@ -1174,6 +1174,12 @@ final class CatalogStore: BookCardLibrary {
         }.value
     }
 
+    var creatorTopicRevision: Int { changeBus.creatorTopicRevision }
+
+    func creatorTopic(tagID: Tag.DatabaseID, translatesTags: Bool) async throws -> CreatorTopicDetail? {
+        try await service.creatorTopic(tagID: tagID, translatesTags: translatesTags)
+    }
+
     func workDetail(tagID: Tag.DatabaseID) -> WorkDetail? {
         workDetailCache[tagID]
     }

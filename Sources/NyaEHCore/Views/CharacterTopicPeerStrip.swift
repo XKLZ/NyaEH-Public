@@ -310,7 +310,7 @@ struct CharacterPeerHoverArea: NSViewRepresentable {
         region.onPoint = onPoint
         region.onInsideMouseDown = onInsideMouseDown
         region.onFocusedKeyDown = onFocusedKeyDown
-        region.isEnabled = isEnabled
+        region.isEnabled = isEnabled && context.environment.isEnabled && context.environment.characterTopicRouteIsActive
         region.refreshAfterLayout()
     }
 

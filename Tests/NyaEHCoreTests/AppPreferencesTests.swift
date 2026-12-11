@@ -478,7 +478,8 @@ struct AppPreferencesTests {
         #expect(TagOpenDestinationResolver.destination(for: tag(namespace: "parody", name: "origin")) == .search)
         #expect(TagOpenDestinationResolver.destination(for: tag(namespace: "parody", name: "love live")) == .workDetail)
         #expect(TagOpenDestinationResolver.destination(for: tag(namespace: "character", name: "original")) == .characterDetail)
-        #expect(TagOpenDestinationResolver.destination(for: tag(namespace: "artist", name: "sample")) == .search)
+        #expect(TagOpenDestinationResolver.destination(for: tag(namespace: "artist", name: "sample")) == .creatorDetail(.artist))
+        #expect(TagOpenDestinationResolver.destination(for: tag(namespace: "group", name: "sample")) == .creatorDetail(.group))
     }
 
     @Test("book detail opens animate except in-detail replacement")

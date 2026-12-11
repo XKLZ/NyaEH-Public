@@ -3617,7 +3617,8 @@ private struct BookDetailTagPill: View {
                     .lineLimit(1)
             }
             .buttonStyle(.plain)
-            .help("\(localizer.string(.searchBooks)): \(tag.rawValue)")
+            .accessibilityIdentifier("book.tag.\(tag.id)")
+            .help("\(localizer.string(WorkCreatorKind(rawValue: tag.namespace) == nil ? .searchBooks : .view)) · \(tag.rawValue)")
         }
         .padding(.horizontal, isCompact ? 8 : 10)
         .padding(.vertical, isCompact ? 5 : 7)

@@ -9,6 +9,7 @@ enum BookOpenSource: String, Sendable {
     case search
     case library
     case workDetail
+    case creatorDetail
     case characterDetail
     case collectionDetail
     case management

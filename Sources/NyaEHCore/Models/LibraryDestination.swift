@@ -59,6 +59,7 @@ enum LibraryRoute: Hashable, Identifiable, Sendable {
     case collectionDetail(BookCollection.ID)
     case workDetail(Tag.DatabaseID)
     case characterDetail(Tag.DatabaseID)
+    case creatorDetail(WorkCreatorKind, Tag.DatabaseID)
     case bookDetail(LibraryBook.ID)
 
     var id: String {
@@ -67,6 +68,8 @@ enum LibraryRoute: Hashable, Identifiable, Sendable {
             return "collection.\(collectionID)"
         case .workDetail(let tagID):
             return "work.\(tagID)"
+        case .creatorDetail(let kind, let tagID):
+            return "\(kind.rawValue).\(tagID)"
         case .characterDetail(let tagID):
             return "character.\(tagID)"
         case .bookDetail(let bookID):
@@ -79,7 +82,7 @@ extension LibraryRoute {
     var coverPrivacyPage: CoverPrivacyPage? {
         switch self {
         case .bookDetail, .collectionDetail: nil
-        case .workDetail, .characterDetail: .topic
+        case .workDetail, .characterDetail, .creatorDetail: .topic
         }
     }
 }
@@ -98,11 +101,20 @@ enum LibraryNavigationPathReducer {
 
     static func pathAfterOpeningTopic(_ route: LibraryRoute, currentPath: [LibraryRoute]) -> [LibraryRoute] {
         switch route {
+        case .creatorDetail:
+            return pathKeepingSource(route, in: currentPath)
         case .workDetail, .characterDetail:
             return topicPath(appending: route, to: currentPath)
         case .bookDetail, .collectionDetail:
             return currentPath
         }
+    }
+
+    /// Creator links can be followed from a book as well as from another topic.
+    /// Returning to a route already in the stack also keeps layer identities unique.
+    private static func pathKeepingSource(_ route: LibraryRoute, in path: [LibraryRoute]) -> [LibraryRoute] {
+        if let index = path.firstIndex(of: route) { return Array(path[...index]) }
+        return path + [route]
     }
 
     private static func topicPath(appending route: LibraryRoute, to path: [LibraryRoute]) -> [LibraryRoute] {
@@ -123,6 +135,8 @@ enum LibraryNavigationPathReducer {
         switch source {
         case .bookDetail:
             return currentPath
+        case .creatorDetail:
+            return pathKeepingSource(route, in: currentPath)
         case .workDetail, .characterDetail, .collectionDetail:
             return pathAfterAppending(route, currentPath: currentPath)
         case .home, .search, .library, .management:
@@ -143,10 +157,12 @@ enum TagOpenDestination: Equatable {
     case search
     case workDetail
     case characterDetail
+    case creatorDetail(WorkCreatorKind)
 }
 
 enum TagOpenDestinationResolver {
     static func destination(for tag: TagDisplaySummary) -> TagOpenDestination {
+        if let kind = WorkCreatorKind(rawValue: tag.namespace) { return .creatorDetail(kind) }
         if tag.namespace == "character" {
             return .characterDetail
         }
@@ -391,6 +407,7 @@ enum WorkTopicSelection: Equatable {
         let entry: UnifiedTopicEntry
         switch route {
         case .workDetail(let id): entry = .work(id)
+        case .creatorDetail(let kind, let id): entry = .creator(kind, id)
         case .characterDetail(let id): entry = .character(id)
         case .bookDetail, .collectionDetail: return nil
         }
@@ -525,7 +542,7 @@ enum LibraryRouteMountDeferralPolicy {
 
     static func content(for route: LibraryRoute, deferredRouteIDs: Set<LibraryRoute.ID>) -> LibraryRouteMountContent {
         switch route {
-        case .workDetail, .characterDetail, .bookDetail:
+        case .workDetail, .characterDetail, .creatorDetail, .bookDetail:
             return deferredRouteIDs.contains(route.id) ? .transitionShell : .full
         case .collectionDetail:
             return .full
@@ -537,7 +554,7 @@ enum LibraryRouteMountDeferralPolicy {
             return []
         }
         switch topRoute {
-        case .workDetail, .characterDetail, .bookDetail:
+        case .workDetail, .characterDetail, .creatorDetail, .bookDetail:
             return [topRoute.id]
         case .collectionDetail:
             return []
@@ -577,14 +594,14 @@ enum LibraryRoutePresentation {
 
     static func transitionStyle(for route: LibraryRoute) -> LibraryRouteTransitionStyle {
         switch route {
-        case .bookDetail, .collectionDetail, .workDetail, .characterDetail:
+        case .bookDetail, .collectionDetail, .workDetail, .characterDetail, .creatorDetail:
             return .trailingMoveOpacity
         }
     }
 
     static func frozenContentPolicy(for route: LibraryRoute) -> LibraryRouteFrozenContentPolicy {
         switch route {
-        case .bookDetail, .collectionDetail, .workDetail, .characterDetail:
+        case .bookDetail, .collectionDetail, .workDetail, .characterDetail, .creatorDetail:
             return .placeholderOnly
         }
     }

@@ -5571,6 +5571,85 @@ struct SQLiteLibraryBookRepositoryTests {
     }
 
     @MainActor
+    @Test("creator topics apply global relations edition by edition before folding visible slots")
+    func creatorTopicProjection() throws {
+        let context = try makeContext()
+        func add(_ name: String, _ tags: [String]) throws -> LibraryBook {
+            let json = String(decoding: try JSONEncoder().encode(tags), as: UTF8.self)
+            return try insertBook(context, title: name, hash: name, filepath: "/tmp/\(name).cbz", tags: json)
+        }
+        let anchor = try add("anchor", ["artist:pen", "group:seed"])
+        let primary = try add("primary", ["parody:outside", "character:outsider"])
+        let source = try add("crossover", ["artist:pen", "artist:ink", "group:seed", "group:ink press",
+                                          "parody:atlas", "character:hero"])
+        let secondary = try add("secondary", ["artist:ink"])
+        let groupedAssociation = try add("unsigned translation", ["group:ink press"])
+        let independent = try add("other crossover", ["artist:ink", "artist:guest", "group:ink press", "group:venue",
+                                                       "parody:original"])
+        let unsigned = try add("unsigned", ["group:ink press", "group:seed", "parody:irrelevant", "character:unsigned guest"])
+        let untagged = try add("solo", ["artist:ink"])
+        let isolated = try add("isolated", ["group:no artists"])
+        let fake = try add("separate edition", ["artist:unrelated"])
+        let hidden = try add("hidden anchor", ["artist:ink", "group:conflict"])
+        let hiddenID = try #require(hidden.databaseID)
+        try context.database.dbQueue.write { db in
+            try db.execute(sql: "UPDATE library_books SET is_user_hidden = 1 WHERE id = ?", arguments: [hiddenID])
+        }
+        let service = BookLibraryService(bookRepository: context.books, metadataRepository: context.metadata,
+                                         versionGroupRepository: context.versionGroups)
+        _ = try service.createVersionGroup(with: [primary, source, secondary, groupedAssociation])
+        _ = try service.createVersionGroup(with: [isolated, fake])
+        let tags = try context.tags.fetchAllTags()
+        func read(_ raw: String) throws -> CreatorTopicDetail {
+            let id = try #require(tags.first { $0.rawValue == raw }?.id)
+            return try #require(try context.workDetails.fetchCreatorTopic(tagID: id, languageCode: nil))
+        }
+        let artist = try read("artist:ink")
+        #expect(Set(artist.overview.map(\.book.id)) == [primary.id, independent.id, untagged.id])
+        #expect(artist.works.map { $0.tag?.name } == ["atlas", "original", nil])
+        #expect(artist.works.last?.signed.map(\.book.id) == [untagged.id])
+        #expect(artist.characters.map { $0.tag?.name } == ["hero", nil])
+        #expect(artist.groups.map { $0.tag?.name } == ["ink press", nil])
+        let group = try #require(artist.groups.first)
+        let sourceID = try #require(source.databaseID)
+        #expect(group.inferred && group.supportingEditionIDs == [sourceID])
+        #expect(Set(group.signed.map(\.book.id)) == [primary.id, independent.id])
+        #expect(group.associated.map(\.book.id) == [unsigned.id])
+        #expect(artist.groups.last?.signed.map(\.book.id) == [untagged.id])
+        let press = try read("group:ink press")
+        #expect(Set(press.overview.map(\.book.id)) == [primary.id, independent.id, unsigned.id])
+        #expect(press.works.map { $0.tag?.name } == ["atlas", "irrelevant", "original"])
+        #expect(press.characters.map { $0.tag?.name } == ["hero", "unsigned guest", nil])
+        #expect(press.characters.first { $0.tag?.name == "unsigned guest" }?.signed.map(\.book.id) == [unsigned.id])
+        #expect(press.characters.last?.signed.map(\.book.id) == [independent.id])
+        #expect(press.artists.count == 1 && press.artists.first?.tag?.name == "ink")
+        #expect(press.artists.first?.associated.map(\.book.id) == [unsigned.id])
+        let noArtists = try read("group:no artists")
+        #expect(noArtists.artists.isEmpty && noArtists.overview.map(\.book.id) == [isolated.id])
+        #expect(noArtists.works.first?.signed.map(\.book.id) == [isolated.id])
+        #expect(noArtists.characters.first?.signed.map(\.book.id) == [isolated.id])
+        let direct = try read("group:seed")
+        #expect(direct.artists.first?.inferred == false)
+        let anchorID = try #require(anchor.databaseID)
+        #expect(direct.artists.first?.supportingEditionIDs == [anchorID])
+        #expect(direct.artists.first?.associated.contains { $0.book.id == unsigned.id } == true)
+
+        // A second definite artist preserves both direct relationships but removes unsigned attribution.
+        let secondAnchor = try add("second signature", ["artist:guest", "group:seed"])
+        let shared = try read("group:seed")
+        #expect(shared.artists.count == 2 && shared.artists.allSatisfy { $0.associated.isEmpty })
+        try context.tags.rebuildTags(forBookID: try #require(secondAnchor.databaseID), tagsJSON: #"["artist:guest"]"#)
+
+        // Deleting the only direct anchor also withdraws its dependent inference in other books.
+        try context.tags.rebuildTags(forBookID: try #require(anchor.databaseID), tagsJSON: #"["artist:pen"]"#)
+        let withdrawn = try read("group:ink press")
+        #expect(withdrawn.artists.isEmpty)
+        #expect(withdrawn.overview == press.overview)
+        let invalidID = try #require(tags.first { $0.rawValue == "parody:atlas" }?.id)
+        #expect(try context.workDetails.fetchCreatorTopic(tagID: invalidID, languageCode: nil) == nil)
+    }
+
+    @MainActor
     @Test("creator shelves combine in-work edition credits independently of characters and the displayed primary")
     func workTopicCreatorSections() throws {
         let context = try makeContext()

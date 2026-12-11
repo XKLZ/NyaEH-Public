@@ -257,16 +257,26 @@ struct ContentView: View {
         }
     }
 
+    /// Neighbouring topics share native item IDs, but their buttons bind to different visits.
+    private struct ToolbarGroupOwner: Hashable {
+        let group: RootToolbarGroup
+        let visit: ObjectIdentifier?
+    }
+
     private func trailingGroups(_ layout: RootToolbarLayout, task: Int, background: Visibility) -> some ToolbarContent {
-        MainWindowToolbarGroups(groups: layout.trailing, anchor: task) { group in
-            rootGroupActions(group, background: background)
-        } anchoredActions: { group in
-            rootTaskActions(group, background: background)
+        let topic = visibleTopicVisit
+        let groups = layout.trailing.map { group in
+            ToolbarGroupOwner(group: group, visit: group.id == .topic ? topic.map(ObjectIdentifier.init) : nil)
+        }
+        return MainWindowToolbarGroups(groups: groups, anchor: task) { item in
+            rootGroupActions(item.group, background: background, topic: topic)
+        } anchoredActions: { item in
+            rootTaskActions(item.group, background: background)
         }
     }
 
     @ToolbarContentBuilder
-    private func rootGroupActions(_ group: RootToolbarGroup, background: Visibility) -> some ToolbarContent {
+    private func rootGroupActions(_ group: RootToolbarGroup, background: Visibility, topic: UnifiedTopicVisit?) -> some ToolbarContent {
         if group.id == .shuffle { rootShuffleActions(background: background) }
         if group.id == .mode { rootModeActions(background: background) }
         if group.id == .sorting { rootSortingActions(group, background: background) }
@@ -274,17 +284,17 @@ struct ContentView: View {
             ResultLayoutToolbarControl(selection: Bindable(store).advancedSearchResultLayout, scope: .search,
                                       localizer: localizer, backgroundVisibility: background, expanded: group.items.count > 1)
         }
-        otherRootGroupActions(group, background: background)
+        otherRootGroupActions(group, background: background, topic: topic)
     }
 
     @ToolbarContentBuilder
-    private func otherRootGroupActions(_ group: RootToolbarGroup, background: Visibility) -> some ToolbarContent {
+    private func otherRootGroupActions(_ group: RootToolbarGroup, background: Visibility, topic: UnifiedTopicVisit?) -> some ToolbarContent {
         if group.id == .categorySort { rootCategorySortActions(background: background) }
         if group.id == .history {
             MainWindowActionItem(id: "import-history", title: localizer.string(.reviewHistory),
                                  systemImage: "clock.arrow.circlepath", background: background, standalone: true) { importHistory = true }
         }
-        if group.id == .topic, let visit = visibleTopicVisit {
+        if group.id == .topic, let visit = topic {
             ResultLayoutToolbarControl(selection: Bindable(visit).layout, scope: .topic,
                                        localizer: localizer, backgroundVisibility: background, expanded: group.items.count > 1)
         }
@@ -434,7 +444,7 @@ struct ContentView: View {
             }
         }
         switch route {
-        case .workDetail, .characterDetail, .bookDetail:
+        case .workDetail, .characterDetail, .creatorDetail, .bookDetail:
             return true
         case .collectionDetail:
             return false
@@ -791,7 +801,7 @@ private struct LibraryContentView: View {
             .toolbar {
                 if isTopRoute {
                     ToolbarItem(id: "detail-navigation-back", placement: .navigation) {
-                        Button(action: closeTopRoute) {
+                        Button { closeTopRoute(route) } label: {
                             Label(backTitle(forRouteAt: index), systemImage: "chevron.left")
                         }
                         .accessibilityIdentifier(route.coverPrivacyPage == .topic ? "unified.back" : "detail.back")
@@ -928,6 +938,7 @@ private struct LibraryContentView: View {
                     topicVisit: $developmentTopic, topicStore: appModel.tagDiscovery, translatesTags: isTagTranslationEnabled,
                     topicPrivacy: preferences.coverPrivacy.rule(for: .topic), topicIsActive: detailPath.isEmpty,
                     onTopicBook: { openBook($0, source: .workDetail) },
+                    onTopicDestination: openTag,
                     onTopicSearch: { tag in
                         store.searchBooks(matching: tag, isTagTranslationEnabled: isTagTranslationEnabled)
                         navigateToRoot(.search)
@@ -966,7 +977,7 @@ private struct LibraryContentView: View {
         switch LibraryRouteMountDeferralPolicy.content(for: route, deferredRouteIDs: routeMountDeferralIDs) {
         case .transitionShell:
             switch route {
-            case .workDetail, .characterDetail:
+            case .workDetail, .characterDetail, .creatorDetail:
                 topicTransitionShell(for: route)
             case .bookDetail(let bookID):
                 BookDetailTransitionShell(
@@ -1009,11 +1020,8 @@ private struct LibraryContentView: View {
                 resolveLibraryRootURL: resolveLibraryRootURL,
                 onSelectRelatedBook: { book in openBook(book, source: .bookDetail) },
                 onSelectTag: { tag in
-                    store.searchBooks(
-                        matching: tag,
-                        isTagTranslationEnabled: isTagTranslationEnabled
-                    )
-                    navigateToRoot(.search)
+                    if WorkCreatorKind(rawValue: tag.namespace) != nil { openTag(tag) }
+                    else { openSearch(for: tag) }
                 },
                 onTitleModeFeedback: showTransientFeedback
             )
@@ -1028,14 +1036,14 @@ private struct LibraryContentView: View {
                 onSelect: { book in openBook(book, source: .collectionDetail) }
             )
             .background(.background)
-        case .workDetail, .characterDetail:
+        case .workDetail, .characterDetail, .creatorDetail:
             if let visit = routeScrollOffsetStore.topicVisit(for: route) {
                 UnifiedTopicPage(visit: visit, store: appModel.tagDiscovery, translatesTags: isTagTranslationEnabled,
                                  titleMode: titleDisplayMode, localizer: localizer, isActive: detailPath.last == route,
                                  onBook: { book in
                                      guard detailPath.last == route else { return }
-                                     openBook(book, source: visit.location?.characterID == nil ? .workDetail : .characterDetail)
-                                 }, onSearch: openSearch)
+                                     openBook(book, source: visit.bookOpenSource)
+                                 }, onSearch: openSearch, onDestination: openTag)
                     .background(.background)
             }
         }
@@ -1065,7 +1073,7 @@ private struct LibraryContentView: View {
                 bookCount: collection.map { store.displayBooks(in: $0).count } ?? 0,
                 localizer: localizer
             )
-        case .workDetail, .characterDetail:
+        case .workDetail, .characterDetail, .creatorDetail:
             topicTransitionShell(for: route)
         }
     }
@@ -1141,14 +1149,11 @@ private struct LibraryContentView: View {
         )
     }
 
-    private func closeTopRoute() {
+    private func closeTopRoute(_ route: LibraryRoute) {
+        guard detailPath.last == route else { return }
         #if DEBUG
         reportQANavigation("closeTopRoute", path: detailPath)
         #endif
-        guard !detailPath.isEmpty else {
-            return
-        }
-
         withAnimation(.snappy(duration: 0.28)) {
             updateDetailPath(LibraryNavigationPathReducer.pathAfterGoingBack(from: detailPath))
         }
@@ -1214,6 +1219,8 @@ private struct LibraryContentView: View {
                 ?? localizer.string(.details)
         case .collectionDetail(let collectionID):
             return store.collection(id: collectionID)?.name ?? localizer.string(.selectCollection)
+        case .creatorDetail(let kind, _):
+            return localizer.string(kind == .artist ? .tagNamespaceArtist : .tagNamespaceGroup)
         case .workDetail(let tagID):
             return store.workDetail(tagID: tagID)?.work.displayText ?? localizer.string(.detailWorks)
         case .characterDetail(let tagID):
@@ -1227,6 +1234,10 @@ private struct LibraryContentView: View {
             openSearch(for: tag)
         case .workDetail:
             openWork(tag)
+        case .creatorDetail(let kind):
+            withAnimation(.snappy(duration: 0.35)) {
+                updateDetailPath(LibraryNavigationPathReducer.pathAfterOpeningTopic(.creatorDetail(kind, tag.id), currentPath: detailPath))
+            }
         case .characterDetail:
             openCharacter(tag)
         }
@@ -1330,7 +1341,7 @@ private struct LibraryContentView: View {
         switch source {
         case .bookDetail:
             return detailPath.dropLast().last?.id ?? baseDestination.id
-        case .workDetail, .characterDetail, .collectionDetail:
+        case .workDetail, .characterDetail, .creatorDetail, .collectionDetail:
             return detailPath.last?.id ?? baseDestination.id
         case .home, .search, .library, .management:
             return baseDestination.id

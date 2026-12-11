@@ -16,10 +16,17 @@ enum LibraryChange: Equatable, Sendable {
 @MainActor
 @Observable
 final class LibraryChangeBus {
+    private(set) var creatorTopicRevision = 0
     private(set) var revision = 0
     private(set) var lastChange: LibraryChange?
 
     func publish(_ change: LibraryChange) {
+        switch change {
+        case .booksUpserted, .booksDeleted, .tagsChanged, .versionGroupsChanged, .fullReload:
+            creatorTopicRevision &+= 1
+        case .readingStateChanged, .collectionsChanged:
+            break
+        }
         lastChange = change
         revision &+= 1
     }

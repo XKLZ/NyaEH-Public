@@ -51,15 +51,45 @@ struct CreatorSelectorFades: Equatable {
     }
 }
 
-struct UnifiedTopicCreatorSelector: View {
-    let sections: [WorkCreatorSection]
-    let kind: WorkCreatorKind
+protocol TopicNameChoice: Identifiable where ID == WorkCreatorSection.ID {
+    var title: String? { get }
+    var count: Int { get }
+    var inferred: Bool { get }
+    var searchTag: TagDisplaySummary? { get }
+}
+
+extension WorkCreatorSection: TopicNameChoice {
+    var title: String? { tag?.displayName }
+    var count: Int { slots.count }
+    var inferred: Bool { false }
+}
+
+extension CreatorTopicSection: TopicNameChoice {
+    var id: WorkCreatorSection.ID { tag.map { .tag($0.id) } ?? .untagged }
+    var title: String? { tag?.displayText }
+    var count: Int { signed.count + associated.count }
+    var searchTag: TagDisplaySummary? { tag }
+}
+
+extension WorkCreatorSection.ID {
+    var accessibilitySuffix: String {
+        switch self {
+        case .tag(let id): String(id)
+        case .untagged: "untagged"
+        }
+    }
+}
+
+struct UnifiedTopicCreatorSelector<Choice: TopicNameChoice>: View {
+    let sections: [Choice]
+    let dimension: UnifiedTopicSubpage
     let selected: WorkCreatorSection.ID?
     let width: CGFloat
     let expansion: CGFloat
     let navigation: CGRect?
     let localizer: AppLocalizer
     let onSearch: (TagDisplaySummary) -> Void
+    let onDestination: (TagDisplaySummary) -> Void
     let onSelect: (WorkCreatorSection.ID) -> Void
 
     @Environment(\.browsingFocusEffectHidden) private var hidesBrowsingFocus
@@ -71,7 +101,7 @@ struct UnifiedTopicCreatorSelector: View {
     var body: some View {
         let layout = CreatorSelectorLayout(width: width, count: sections.count) { index in
             let section = sections[index]
-            return CreatorCard.idealWidth(title: title(section), count: section.slots.count)
+            return CreatorCard.idealWidth(title: title(section), count: section.count)
         }
         let extraHeight = CreatorSelectorLayout.maximumHeight - layout.height
         let offset = extraHeight * expansion / 2
@@ -128,6 +158,7 @@ struct UnifiedTopicCreatorSelector: View {
             }
             .onChange(of: focused) { _, active in
                 if !active { keyboardChoice = nil }
+                else if selected == nil { keyboardChoice = sections.first?.id }
             }
             .onChange(of: selected, initial: true) {
                 if keyboardChoice != selected { keyboardChoice = nil }
@@ -147,13 +178,20 @@ struct UnifiedTopicCreatorSelector: View {
         }
     }
 
-    private func title(_ section: WorkCreatorSection) -> String {
-        section.tag?.displayName ?? localizer.string(kind.untaggedTitle)
+    private func title(_ section: Choice) -> String {
+        if let title = section.title { return title }
+        let key: L10nKey = switch dimension {
+        case .work: .creatorUntaggedWork
+        case .character: .creatorUntaggedCharacter
+        case .group: .unifiedUntaggedGroup
+        case .artist, .overview: .unifiedUntaggedArtist
+        }
+        return localizer.string(key)
     }
 
-    private func card(_ section: WorkCreatorSection, layout: CreatorSelectorLayout) -> some View {
+    private func card(_ section: Choice, layout: CreatorSelectorLayout) -> some View {
         let name = title(section)
-        let count = section.slots.count
+        let count = section.count
         let highlighted = keyboardChoice ?? (hidesBrowsingFocus ? nil : selected)
         return Button {
             focused = true
@@ -165,19 +203,25 @@ struct UnifiedTopicCreatorSelector: View {
         }
         .buttonStyle(.plain)
         .focusable(false)
+        .help(section.inferred ? name + " · " + localizer.string(.creatorInferredRelation) : name)
+        .accessibilityHint(section.inferred ? localizer.string(.creatorInferredRelation) : "")
         .accessibilityLabel(name)
         .accessibilityValue(localizer.workDetailBookCount(count))
         .accessibilityAddTraits(section.id == selected ? .isSelected : [])
-        .accessibilityIdentifier("unified.\(kind.rawValue).\(section.tag.map { String($0.id) } ?? "untagged")")
+        .accessibilityIdentifier("unified.\(dimension.rawValue).\(section.id.accessibilitySuffix)")
         .contextMenu {
             Button(localizer.string(.unifiedTopicSearch)) {
                 if let tag = section.searchTag { onSearch(tag) }
             }
-            .disabled(section.tag == nil)
+            .disabled(section.id == .untagged)
             .accessibilityIdentifier("unified.creator.search")
-            Button(localizer.string(kind == .artist ? .unifiedTopicGoToArtist : .unifiedTopicGoToGroup)) {}
-                .disabled(true)
+            if dimension == .artist || dimension == .group {
+                Button(localizer.string(dimension == .artist ? .unifiedTopicGoToArtist : .unifiedTopicGoToGroup)) {
+                    if let tag = section.searchTag { onDestination(tag) }
+                }
+                .disabled(section.id == .untagged)
                 .accessibilityIdentifier("unified.creator.destination")
+            }
         }
     }
 
@@ -203,7 +247,7 @@ struct UnifiedTopicCreatorSelector: View {
     private func reveal(_ id: WorkCreatorSection.ID?, proxy: ScrollViewProxy) {
         guard let id, let index = sections.firstIndex(where: { $0.id == id }) else { return }
         let section = sections[index]
-        let oversized = CreatorCard.idealWidth(title: title(section), count: section.slots.count) > width
+        let oversized = CreatorCard.idealWidth(title: title(section), count: section.count) > width
         proxy.scrollTo(id, anchor: oversized ? .leading : nil)
     }
 }

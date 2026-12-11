@@ -60,7 +60,9 @@ macOS 还会在自己的偏好目录自动记录这个窗口的位置和分栏�
 
 运行 `./script/verify.sh unified-topic light` 和 `./script/verify.sh unified-topic dark-reduced` 检查正式分类路由和调试入口。驱动在隔离书库内操作布局、分页、书籍返回、补标签和搜索，并在同一窗口采集头像列、页脚及点击回顶的过渡画面。结果存于 `.nyaeh-verification/reports/unified-topic-<会话 ID>/`。只检查角色专题可使用 `./script/verify.sh character-hero light` 或 `./script/verify.sh character-hero dark-reduced`。
 
-只验证作者和社团子页可运行 `./script/verify.sh topic-creators`，深色外观使用 `./script/verify.sh topic-creators dark-reduced`。该场景从作品与角色入口检查分组切换、键盘导航和书籍返回，并检查名单在页头展开过程中的宽度、横向滚动、导航避让，以及右键标签搜索的全库结果。
+验证独立作者与社团专题可运行 `./script/verify.sh creator-topics`。它使用合成馆藏检查作者与社团各自的四个子页、作品卡横向切换和纵向展开、角色头像切换、不同对应数量的选择区、署名与关联书目原位切换，以及从书籍详情返回的状态。
+
+只验证作品内的作者和社团子页可运行 `./script/verify.sh topic-creators`，深色外观使用 `./script/verify.sh topic-creators dark-reduced`。该场景从作品与角色入口检查分组切换、键盘导航和书籍返回，并检查名单在页头展开过程中的宽度、横向滚动、导航避让，以及右键标签搜索的全库结果。
 
 只检查专题滚动时可运行 `./script/verify.sh topic-scroll light`。它在同一角色书架记录 Hero 两端的停靠位置，并在预热后采集五段纵向滚动的窗口更新帧间隔和主线程 CPU 时间。对照旧实现时可用 `--reference-products <旧版 SwiftPM Debug 产品目录>`。截图与数据保存在 `.nyaeh-verification/reports/topic-scroll-<会话 ID>/`。
 

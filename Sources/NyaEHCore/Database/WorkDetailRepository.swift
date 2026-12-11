@@ -3,6 +3,7 @@
 import Foundation
 
 protocol WorkDetailRepository {
+    func fetchCreatorTopic(tagID: Tag.DatabaseID, languageCode: String?) throws -> CreatorTopicDetail?
     func fetchWorkDetail(parodyTagID: Tag.DatabaseID, languageCode: String?) throws -> WorkDetail?
     func fetchCharacterDetail(characterTagID: Tag.DatabaseID, languageCode: String?) throws -> CharacterDetail?
     func fetchWorkCharacterCandidates(parodyTagID: Tag.DatabaseID, languageCode: String?) throws -> [WorkCharacterCandidate]

@@ -1,11 +1,16 @@
 import SwiftUI
 
-enum UnifiedTopicSubpage: String, CaseIterable {
-    case overview, character, artist, group
+enum UnifiedTopicSubpage: String, Hashable {
+    case overview, work, character, artist, group
+    static let workPages: [Self] = [.overview, .character, .artist, .group]
+    static let artistPages: [Self] = [.overview, .work, .character, .group]
 
-    var titleKey: L10nKey {
+    static let groupPages: [Self] = [.overview, .work, .character, .artist]
+
+    func titleKey(in pages: [Self]) -> L10nKey {
         switch self {
-        case .overview: .unifiedTopicOverview
+        case .work: .tagCategoryParody
+        case .overview: pages == Self.workPages ? .unifiedTopicOverview : .creatorOverview
         case .character: .tagCategoryCharacter
         case .artist: .tagNamespaceArtist
         case .group: .tagNamespaceGroup
@@ -14,6 +19,7 @@ enum UnifiedTopicSubpage: String, CaseIterable {
 
     var symbol: String {
         switch self {
+        case .work: "rectangle.stack"
         case .overview: "square.grid.2x2"
         case .character: "person.2"
         case .artist: "paintbrush.pointed"
@@ -24,6 +30,7 @@ enum UnifiedTopicSubpage: String, CaseIterable {
 
 /// Keep the glass shell and keyboard focus mounted as the destination buttons unfold.
 struct UnifiedSubpageNavigation: View {
+    var pages = UnifiedTopicSubpage.workPages
     let current: UnifiedTopicSubpage
     let expandedWidth: CGFloat
     let hasWork: Bool
@@ -46,15 +53,15 @@ struct UnifiedSubpageNavigation: View {
 
     private static let height: CGFloat = 38
     private static let inset: CGFloat = 3
-    static func expandedWidth(for localizer: AppLocalizer) -> CGFloat {
+    static func expandedWidth(for localizer: AppLocalizer, pages: [UnifiedTopicSubpage] = UnifiedTopicSubpage.workPages) -> CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        let longest = UnifiedTopicSubpage.allCases.map {
-            (localizer.string($0.titleKey) as NSString).size(withAttributes: [.font: font]).width
+        let longest = pages.map {
+            (localizer.string($0.titleKey(in: pages)) as NSString).size(withAttributes: [.font: font]).width
         }.max() ?? 0
-        return CGFloat(UnifiedTopicSubpage.allCases.count) * max(76, ceil(longest) + 37) + 2 * inset
+        return CGFloat(pages.count) * max(76, ceil(longest) + 37) + 2 * inset
     }
 
-    private var optionWidth: CGFloat { (expandedWidth - 2 * Self.inset) / CGFloat(UnifiedTopicSubpage.allCases.count) }
+    private var optionWidth: CGFloat { (expandedWidth - 2 * Self.inset) / CGFloat(pages.count) }
     private var target: UnifiedTopicSubpage { keyboardOption ?? hovered ?? current }
     private var width: CGFloat { open ? expandedWidth : Self.height }
 
@@ -70,7 +77,7 @@ struct UnifiedSubpageNavigation: View {
             // masquerade as the new 38 pt trigger in AppKit's accessibility tree.
             if open {
                 HStack(spacing: 0) {
-                    ForEach(UnifiedTopicSubpage.allCases, id: \.self) { optionButton($0) }
+                    ForEach(pages, id: \.self) { optionButton($0) }
                 }
                 .padding(.horizontal, Self.inset)
             } else {
@@ -82,9 +89,9 @@ struct UnifiedSubpageNavigation: View {
                 }
                 .buttonStyle(.plain).focusable(false)
                 .frame(width: Self.height, height: Self.height)
-                .accessibilityLabel(localizer.string(current.titleKey))
+                .accessibilityLabel(localizer.string(current.titleKey(in: pages)))
                 .accessibilityIdentifier("unified.nav")
-                .help(localizer.string(current.titleKey))
+                .help(localizer.string(current.titleKey(in: pages)))
             }
         }
         .frame(width: width, height: Self.height, alignment: .leading)
@@ -108,7 +115,6 @@ struct UnifiedSubpageNavigation: View {
                 onPoint: { point in
                     guard visible else { return }
                     if !open && !ignoreHoverUntilExit { onOpen() }
-                    let pages = UnifiedTopicSubpage.allCases
                     let index = Int((point.x - Self.inset) / optionWidth)
                     let value = pages[min(max(0, index), pages.count - 1)]
                     if open && keyboardOption == nil && hovered != value { hovered = value }
@@ -161,7 +167,7 @@ struct UnifiedSubpageNavigation: View {
             if open {
                 highlight
                 HStack(spacing: 0) {
-                    ForEach(UnifiedTopicSubpage.allCases, id: \.self) { optionLabel($0) }
+                    ForEach(pages, id: \.self) { optionLabel($0) }
                 }
                 .padding(.horizontal, Self.inset)
                 .transition(.opacity)
@@ -182,7 +188,7 @@ struct UnifiedSubpageNavigation: View {
     }
 
     private var highlight: some View {
-        let index = UnifiedTopicSubpage.allCases.firstIndex(of: target) ?? 0
+        let index = pages.firstIndex(of: target) ?? 0
         return Capsule().fill(.primary.opacity(0.10))
             .overlay { Capsule().strokeBorder(.primary.opacity(0.10), lineWidth: 0.65) }
             .frame(width: optionWidth, height: Self.height - 2 * Self.inset)
@@ -194,10 +200,10 @@ struct UnifiedSubpageNavigation: View {
 
     private func optionLabel(_ page: UnifiedTopicSubpage) -> some View {
         Group {
-            if expandedWidth < Self.expandedWidth(for: localizer) {
+            if expandedWidth < Self.expandedWidth(for: localizer, pages: pages) {
                 Image(systemName: page.symbol)
             } else {
-                Label(localizer.string(page.titleKey), systemImage: page.symbol)
+                Label(localizer.string(page.titleKey(in: pages)), systemImage: page.symbol)
             }
         }
             .font(.system(size: NSFont.systemFontSize, weight: .medium))
@@ -210,9 +216,9 @@ struct UnifiedSubpageNavigation: View {
         let hint: L10nKey = switch page {
         case .overview: .unifiedTopicChooseWork
         case .character: .unifiedTopicNoCharacters
-        case .artist, .group: .unifiedTopicWorkPicker
+        case .work, .artist, .group: .unifiedTopicWorkPicker
         }
-        let description = localizer.string(available(page) ? page.titleKey : hint)
+        let description = localizer.string(available(page) ? page.titleKey(in: pages) : hint)
         return Button {
             if pressedWhileFolded || page == current {
                 pressedWhileFolded = false
@@ -224,7 +230,7 @@ struct UnifiedSubpageNavigation: View {
         }
         .buttonStyle(.plain).focusable(false)
         .disabled(!available(page))
-        .accessibilityLabel(localizer.string(page.titleKey))
+        .accessibilityLabel(localizer.string(page.titleKey(in: pages)))
         .accessibilityAddTraits(page == current ? .isSelected : [])
         .accessibilityIdentifier("unified.nav." + page.rawValue)
         .accessibilityHint(description)
@@ -249,7 +255,7 @@ struct UnifiedSubpageNavigation: View {
             hovered = nil
             onClose()
         } else if key == .leftArrow || key == .rightArrow {
-            let pages = UnifiedTopicSubpage.allCases.filter(available)
+            let pages = self.pages.filter(available)
             if let index = pages.firstIndex(of: keyboardOption ?? current) {
                 let next = min(max(0, index + (key == .rightArrow ? 1 : -1)), pages.count - 1)
                 keyboardOption = pages[next]

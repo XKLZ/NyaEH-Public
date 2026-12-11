@@ -544,6 +544,12 @@ struct BookLibraryService: @unchecked Sendable {
         )
     }
 
+    func creatorTopic(tagID: Tag.DatabaseID, translatesTags: Bool) async throws -> CreatorTopicDetail? {
+        try Task.checkCancellation()
+        guard let workDetailRepository else { throw NyaEHError.groupingRepositoryUnavailable }
+        return try workDetailRepository.fetchCreatorTopic(tagID: tagID, languageCode: translatesTags ? EhTagTranslationCache.languageCode : nil)
+    }
+
     func characterDetail(
         characterTagID: Tag.DatabaseID,
         isTagTranslationEnabled: Bool

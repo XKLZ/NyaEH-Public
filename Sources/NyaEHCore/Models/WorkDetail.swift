@@ -78,8 +78,8 @@ struct WorkDetail: Equatable, Sendable {
             // Character order can change after tagging a book. Choose fallback editions in
             // overview order and sort the representatives actually displayed.
             slots = WorkTopicBookSlot.fold(Array(editions.values), claims: [:], primaries: primaries,
-                                           fallbackOrder: Self.precedes)
-                .sorted { Self.precedes($0.book, $1.book) }
+                                           fallbackOrder: WorkTopicBookSlot.precedes)
+                .sorted { WorkTopicBookSlot.precedes($0.book, $1.book) }
             creators = WorkCreatorSection.project(editions: editions.values, tags: creatorTags, slots: slots)
             var logicalIDs: Set<WorkTopicBookSlot.ID> = []
             for (i, section) in sections.enumerated() {
@@ -96,14 +96,6 @@ struct WorkDetail: Equatable, Sendable {
                 }
             }
             totalBookCount = logicalIDs.count
-        }
-
-        private static func precedes(_ lhs: LibraryBook, _ rhs: LibraryBook) -> Bool {
-            if lhs.date != rhs.date { return lhs.date > rhs.date }
-            if lhs.title != rhs.title { return lhs.title < rhs.title }
-            if let left = lhs.databaseID, let right = rhs.databaseID { return left < right }
-            if (lhs.databaseID == nil) != (rhs.databaseID == nil) { return lhs.databaseID != nil }
-            return lhs.id < rhs.id
         }
     }
 }
@@ -139,9 +131,17 @@ struct WorkTopicBookSlot: Identifiable, Equatable, Sendable {
         }
     }
 
-    fileprivate static func fold(_ books: [LibraryBook], claims: [LibraryBook.DatabaseID: WorkCharacterClaim],
-                                 primaries: [BookVersionGroup.DatabaseID: LibraryBook],
-                                 fallbackOrder: ((LibraryBook, LibraryBook) -> Bool)? = nil) -> [Self] {
+    static func precedes(_ lhs: LibraryBook, _ rhs: LibraryBook) -> Bool {
+        if lhs.date != rhs.date { return lhs.date > rhs.date }
+        if lhs.title != rhs.title { return lhs.title < rhs.title }
+        if let left = lhs.databaseID, let right = rhs.databaseID { return left < right }
+        if (lhs.databaseID == nil) != (rhs.databaseID == nil) { return lhs.databaseID != nil }
+        return lhs.id < rhs.id
+    }
+
+    static func fold(_ books: [LibraryBook], claims: [LibraryBook.DatabaseID: WorkCharacterClaim],
+                     primaries: [BookVersionGroup.DatabaseID: LibraryBook],
+                     fallbackOrder: ((LibraryBook, LibraryBook) -> Bool)? = nil) -> [Self] {
         let matches = Dictionary(grouping: books, by: ID.init)
         var seen: Set<ID> = []
         var slots: [Self] = []

@@ -3,6 +3,7 @@ import SwiftUI
 enum UnifiedTopicEntry: Hashable {
     case work(Tag.DatabaseID)
     case character(Tag.DatabaseID)
+    case creator(WorkCreatorKind, Tag.DatabaseID)
 }
 
 /// One visit lives as long as its navigation entry, including while a book covers the page.
@@ -10,6 +11,8 @@ enum UnifiedTopicEntry: Hashable {
     let entry: UnifiedTopicEntry
     var layout = SearchResultLayout.card
     var location: UnifiedTopicLocation?
+    var creatorDetail: CreatorTopicDetail?
+    var savedFilters: [UnifiedTopicSubpage: CreatorTopicFilter] = [:]
     var retainedWork: WorkDetail?
     var retainedCharacter: CharacterDetail?
     var artwork: CharacterTopicArtwork?
@@ -39,6 +42,7 @@ enum UnifiedTopicEntry: Hashable {
         switch location {
         case .overview(let id), .creator(let id, _, _): return (catalog.workDetail(tagID: id) ?? retainedWork)?.work.displayText
         case .character(let id, _): return (catalog.characterDetail(tagID: id) ?? retainedCharacter)?.character.displayText
+        case .profile: return creatorDetail?.subject.displayText
         case nil: return nil
         }
     }
@@ -61,11 +65,13 @@ enum UnifiedWorkScope: Hashable {
 
 enum UnifiedTopicLocation: Hashable {
     case overview(Tag.DatabaseID)
+    case profile(Tag.DatabaseID, CreatorTopicFilter)
     case character(Tag.DatabaseID, UnifiedWorkScope)
     case creator(Tag.DatabaseID, WorkCreatorKind, WorkCreatorSection.ID?)
 
     var subpage: UnifiedTopicSubpage {
         switch self {
+        case .profile(_, let filter): filter.page
         case .overview: .overview
         case .character: .character
         case .creator(_, .artist, _): .artist
@@ -77,11 +83,13 @@ enum UnifiedTopicLocation: Hashable {
         switch self {
         case .overview(let id), .creator(let id, _, _): .work(id)
         case .character(_, let scope): scope
+        case .profile: .unmatched
         }
     }
 
-    func slots(work: WorkDetail?, character: CharacterDetail?) -> [WorkTopicBookSlot]? {
+    func slots(work: WorkDetail?, character: CharacterDetail?, creator: CreatorTopicDetail? = nil) -> [WorkTopicBookSlot]? {
         switch self {
+        case .profile(_, let filter): return creator?.slots(for: filter)
         case .overview: return work?.overviewSlots
         case .creator(_, let kind, let selection):
             return work.map { $0.creatorSections(for: kind).first { $0.id == selection }?.slots ?? [] }
@@ -115,14 +123,18 @@ struct UnifiedTopicPage: View {
     var onBack: (() -> Void)?
     let onBook: (LibraryBook) -> Void
     let onSearch: (TagDisplaySummary) -> Void
+    let onDestination: (TagDisplaySummary) -> Void
 
     @Environment(\.displayScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pending: UnifiedTopicRequest?
     @State private var failure: UnifiedTopicRequest?
+    @State private var creatorRetry = 0
+    @State private var creatorUnavailable = false
     @State private var footerHeight: CGFloat = 78
     @State private var resultsOpacity = 1.0
     @State private var toggleID = 0
+    @State private var workListOpen = false
     @State private var sheet: WorkSheet?
 
     private enum WorkSheet: String, Identifiable {
@@ -138,6 +150,28 @@ struct UnifiedTopicPage: View {
     private var character: CharacterDetail? {
         guard let id = visit.location?.characterID else { return nil }
         return store.catalog.characterDetail(tagID: id) ?? visit.retainedCharacter
+    }
+
+    private var displayedArtworkRequest: WorkTopicAvatarRequest? {
+        if let character { return artworkRequest(character.character) }
+        guard case let .profile(_, filter) = visit.location, filter.page == .character,
+              let tag = visit.creatorDetail?.section(for: filter)?.tag else { return nil }
+        return artworkRequest(tag)
+    }
+
+    private struct CreatorRead: Equatable {
+        let kind: WorkCreatorKind
+        let id: Tag.DatabaseID
+        let revision: Int
+        let tagRevision: Int
+        let translates: Bool
+        let retry: Int
+    }
+
+    private var creatorRead: CreatorRead? {
+        guard isActive, case let .creator(kind, id) = visit.entry else { return nil }
+        return CreatorRead(kind: kind, id: id, revision: store.creatorTopicRevision,
+                           tagRevision: store.tagSummaryRevision, translates: translatesTags, retry: creatorRetry)
     }
 
     var body: some View {
@@ -159,6 +193,31 @@ struct UnifiedTopicPage: View {
                             footer(location)
                         }
                     }
+                    .environment(\.characterTopicRouteIsActive, isActive && !workListOpen)
+                    .accessibilityHidden(workListOpen)
+                    .allowsHitTesting(!workListOpen)
+                    .overlayPreferenceValue(CreatorWorkAnchor.self) { anchor in
+                        if workListOpen, isActive, let anchor, case let .profile(_, filter) = location,
+                           filter.page == .work, let selected = filter.selection, let detail = visit.creatorDetail,
+                           detail.works.count > 1 {
+                            GeometryReader { proxy in
+                                CreatorWorkList(sections: detail.works, selected: selected,
+                                                anchor: proxy[anchor], viewport: proxy.size,
+                                                localizer: localizer, assetURL: store.catalog.tagVisualAssetURL(relativePath:),
+                                                onChoose: { choice in
+                                                    workListOpen = false
+                                                    if choice != selected { selectProfileChoice(choice) }
+                                                }, onClose: { workListOpen = false })
+                            }
+                            .ignoresSafeArea(.container, edges: .top)
+                        }
+                    }
+            } else if creatorUnavailable {
+                ContentUnavailableView {
+                    Label(localizer.string(.creatorUnavailable), systemImage: "exclamationmark.triangle")
+                } actions: {
+                    Button(localizer.string(.characterTopicRetry)) { creatorRetry += 1 }
+                }
             } else if let failure {
                 ContentUnavailableView {
                     Label(localizer.string(.workDetailUnavailable), systemImage: "exclamationmark.triangle")
@@ -167,10 +226,19 @@ struct UnifiedTopicPage: View {
                 UnifiedTopicTransitionShell(visit: visit, catalog: store.catalog, localizer: localizer)
             }
         }
+        .onChange(of: visit.location) { workListOpen = false }
+        .onChange(of: visit.creatorDetail?.works.count) { _, count in
+            if (count ?? 0) < 2 { workListOpen = false }
+        }
+        .onDisappear { workListOpen = false }
         .task(id: isActive) {
-            guard isActive else { pending = nil; return }
+            guard isActive else { pending = nil; workListOpen = false; return }
+            if case .creator = visit.entry { return }
             if visit.location == nil, pending == nil { request(visit.entry) }
             else { refreshCaches(); resolveCurrentScope(); reconcileCreatorSelection() }
+        }
+        .task(id: creatorRead) {
+            if let read = creatorRead { await loadCreator(read) }
         }
         .task(id: pending) {
             if let next = pending { await prepare(next) }
@@ -186,11 +254,11 @@ struct UnifiedTopicPage: View {
         .onChange(of: translatesTags) { _, _ in refreshCaches() }
         .onChange(of: resolvedCreatorLocation, initial: true) { _, _ in reconcileCreatorSelection() }
         .onChange(of: character?.sections.map(\.id)) { _, _ in resolveCurrentScope() }
-        .task(id: character.flatMap { artworkRequest($0.character) }) {
-            let target = character.flatMap { artworkRequest($0.character) }
+        .task(id: displayedArtworkRequest) {
+            let target = displayedArtworkRequest
             guard target != visit.preparedArt else { return }
             let loaded = if let target { try? await WorkTopicAvatarCache.characterArtwork(for: target) } else { nil as CharacterTopicArtwork? }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, target == displayedArtworkRequest else { return }
             visit.preparedArt = target
             visit.artwork = loaded
         }
@@ -214,10 +282,11 @@ struct UnifiedTopicPage: View {
                                    margin: geometry.margin, expansion: $visit.expansion, toggleID: toggleID,
                                    layout: visit.layout, page: visit.pageByLocation[location] ?? 1,
                                    pageSize: visit.pageSize, reading: visit.reading, isActive: isActive,
-                                   canSettle: pending == nil && sheet == nil) {
+                                   canSettle: pending == nil && sheet == nil && !workListOpen) {
                 results(location).opacity(resultsOpacity)
             } hero: {
-                UnifiedTopicHero(work: work, character: character, artwork: visit.artwork,
+                UnifiedTopicHero(work: work, character: character,
+                                 artwork: visit.preparedArt == displayedArtworkRequest ? visit.artwork : nil,
                                  location: location, expansion: visit.expansion,
                                  localizer: localizer, assetURL: store.catalog.tagVisualAssetURL(relativePath:),
                                  onPage: selectPage, onPeer: { request(.character($0.id), scope: location.scope) },
@@ -227,7 +296,11 @@ struct UnifiedTopicPage: View {
                                  onToggleExpansion: { toggleID += 1 }, onUnclassified: { sheet = .unclassified },
                                  onManage: { sheet = .management }, onSearch: onSearch, onImport: { kind, data, target in
                                      store.catalog.importDroppedTagImage(kind: kind, imageData: data, tag: target)
-                                 }, onDropError: { store.catalog.loadError = $0 }, choosingWork: location.scope == .choose)
+                                 }, onDropError: { store.catalog.loadError = $0 }, choosingWork: location.scope == .choose,
+                                 creatorDetail: visit.creatorDetail,
+                                 workListOpen: workListOpen, onOpenWorkList: { workListOpen = true },
+                                 onProfileChoice: selectProfileChoice,
+                                 onDestination: onDestination)
                     .padding(.horizontal, geometry.margin)
                     .frame(height: geometry.heroHeight(at: visit.expansion))
             }
@@ -254,7 +327,15 @@ struct UnifiedTopicPage: View {
         if isCharacter, case .character = visit.entry, let character, character.sections.count > 1 {
             workChoices(character, selection: location.scope)
         }
-        if location.scope != .choose {
+        if case let .profile(_, filter) = location, let detail = visit.creatorDetail,
+           filter.page == detail.counterpartPage, detail.knownCounterparts.isEmpty {
+            ContentUnavailableView(localizer.string(detail.isGroup ? .creatorNoKnownArtists : .creatorNoKnownGroups),
+                                   systemImage: detail.counterpartPage.symbol)
+        } else if location.scope != .choose {
+            if case let .profile(_, filter) = location, let detail = visit.creatorDetail,
+               filter.page == detail.counterpartPage, let section = detail.section(for: filter) {
+                attribution(section, filter: filter, detail: detail)
+            }
             UnifiedTopicResults(slots: slots(for: location), layout: visit.layout, page: visit.pageByLocation[location] ?? 1,
                                 pageSize: visit.pageSize, catalog: store.catalog, titleDisplayMode: titleMode,
                                 isTagTranslationEnabled: translatesTags, localizer: localizer, onSelectBook: onBook)
@@ -263,14 +344,14 @@ struct UnifiedTopicPage: View {
     }
 
     private func slots(for location: UnifiedTopicLocation) -> [WorkTopicBookSlot] {
-        location.slots(work: work, character: character) ?? []
+        location.slots(work: work, character: character, creator: visit.creatorDetail) ?? []
     }
 
     private func footer(_ location: UnifiedTopicLocation) -> some View {
         let count = slots(for: location).count
         let description: String
         switch location {
-        case .overview, .creator: description = localizer.unifiedTotalBookCount(count)
+        case .overview, .creator, .profile: description = localizer.unifiedTotalBookCount(count)
         case .character(_, .unmatched): description = localizer.unifiedUnmatchedBookCount(count)
         case .character: description = localizer.unifiedWorkBookCount(count)
         }
@@ -351,9 +432,57 @@ struct UnifiedTopicPage: View {
         visit.selectCreator(in: work, kind: kind, selection: selection)
     }
 
+    private func loadCreator(_ read: CreatorRead) async {
+        do {
+            guard let entry = try await store.catalog.creatorTopic(tagID: read.id, translatesTags: read.translates),
+                  entry.subject.namespace == read.kind.rawValue else { throw CreatorReadError.missing }
+            guard !Task.isCancelled, read == creatorRead else { return }
+            visit.applyCreator(entry)
+            creatorUnavailable = false
+        } catch {
+            guard !Task.isCancelled, read == creatorRead else { return }
+            visit.creatorDetail = nil
+            visit.location = nil
+            creatorUnavailable = true
+        }
+    }
+
+    private enum CreatorReadError: Error { case missing }
+
+    private func selectProfileChoice(_ choice: WorkCreatorSection.ID) {
+        guard let detail = visit.creatorDetail, case let .profile(_, filter) = visit.location else { return }
+        visit.selectFilter(CreatorTopicFilter(page: filter.page, selection: choice), in: detail)
+    }
+
+    @ViewBuilder private func attribution(_ section: CreatorTopicSection, filter: CreatorTopicFilter,
+                                          detail: CreatorTopicDetail) -> some View {
+        if !section.associated.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                let label = filter.associated ? localizer.string(.creatorReturnToSigned)
+                    : "\(localizer.string(.creatorAssociatedBooks)) (\(section.associated.count))"
+                Button {
+                    var choice = filter
+                    choice.associated.toggle()
+                    visit.selectFilter(choice, in: detail)
+                } label: {
+                    Label(label, systemImage: filter.associated ? "arrow.uturn.backward" : "books.vertical")
+                }
+                .accessibilityIdentifier("creator.toggleAssociated")
+                if filter.associated {
+                    Text(localizer.string(.creatorAssociationBasis)).font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     private func selectPage(_ subpage: UnifiedTopicSubpage) {
+        if let creator = visit.creatorDetail {
+            visit.selectProfilePage(subpage, in: creator)
+            return
+        }
         guard let work else { return }
         switch subpage {
+        case .work: return
         case .artist, .group:
             let kind: WorkCreatorKind = subpage == .artist ? .artist : .group
             let selection = visit.creatorSelection(in: work, kind: kind)
@@ -395,6 +524,7 @@ struct UnifiedTopicPage: View {
         var artKey: WorkTopicAvatarRequest?
         let nextLocation: UnifiedTopicLocation
         switch next.entry {
+        case .creator: return
         case .work(let id):
             nextLocation = .overview(id)
         case .character(let id):
