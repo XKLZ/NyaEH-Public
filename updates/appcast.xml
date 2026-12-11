@@ -6,6 +6,28 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/XKLZ/NyaEH-Public/releases</link>
     <description>Signed updates for the public edition of NyaEH.</description>
     <item>
+      <title>NyaEH 1.6.5</title>
+      <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.5</link>
+      <description>&lt;p&gt;本次更新围绕作者、社团与封面浏览，完善专题与工具栏体验。&lt;/p&gt;
+&lt;h3&gt;新增&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;作者与社团专题&lt;/strong&gt;：查看作者署名书目与社团完整书目，按作品、角色或对应的社团／作者浏览，也可查看符合条件的关联书目。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;作品内分类&lt;/strong&gt;：在同一作品内按作者或社团找书，缺少对应标签的书籍集中在「未标注」中查看。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;交互封面&lt;/strong&gt;：搜索与专题支持可翻面的封面布局，查看评分、阅读进度和版本信息，并可收藏或选择主版本。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;改进&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;布局切换&lt;/strong&gt;：搜索与专题共用卡片、封面、条目和扩展条目四种布局控件，窄窗口自动收为菜单。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;工具栏体验&lt;/strong&gt;：统一主窗口原生控件与玻璃背景，改善页面切换及窗口缩放时的过渡。&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <pubDate>Fri, 11 Dec 2026 14:49:24 +0000</pubDate>
+      <sparkle:version>165</sparkle:version>
+      <sparkle:shortVersionString>1.6.5</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/XKLZ/NyaEH-Public/releases/download/1.6.5/NyaEH-Public-1.6.5-165.app.zip" length="10356942" type="application/octet-stream" sparkle:edSignature="dMNfioIBXTix98mQ7kreBMlYKDL2mq1XCqltsJChLoG+tyICzKpB97xOoMhK/k/Li4KIp1g76I+HRZzaBVv9BA=="></enclosure>
+    </item>
+    <item>
       <title>NyaEH 1.6.4</title>
       <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.4</link>
       <description>&lt;p&gt;本次更新让搜索面板随滚动自然收起，腾出更多空间浏览书目。&lt;/p&gt;
@@ -97,6 +119,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: yHB2fQ+qCSreoLZsNbggyde5MRFGHnWlnVnqqsD7sfVlF+WmLG9nn09QBJIhAyY787PqHFDY6tyyW976Xii2Aw==
-length: 7861
+edSignature: ocUn4z0vVnm0RZdzyPkeOpHePo3uUotix4lq7veZIaH2z+fsyhm0/hPhu0PX3J3oqr0ahvPrzH62sLnU28kCAA==
+length: 9763
 -->
