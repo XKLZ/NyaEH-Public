@@ -3,9 +3,9 @@ set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 WORK="$(mktemp -d /private/tmp/nyaeh-public-build.XXXXXX)"
-DEST="${1:-/private/tmp/NyaEH-Public-1.6.4-164.app.zip}"
-VERSION=1.6.4
-BUILD=164
+DEST="${1:-/private/tmp/NyaEH-Public-1.6.5-165.app.zip}"
+VERSION=1.6.5
+BUILD=165
 cleanup() {
   result=$?
   if [[ "$result" != 0 && "${NYAEH_KEEP_FAILED_BUILD:-0}" == 1 ]]; then
