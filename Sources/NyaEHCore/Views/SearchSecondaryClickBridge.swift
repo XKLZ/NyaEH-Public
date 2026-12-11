@@ -77,6 +77,7 @@ extension View {
         localizer: AppLocalizer,
         outlineInset: CGFloat = -5,
         commandClickHeight: CGFloat? = nil,
+        commandClickOnly: Bool = false,
         onToggle: @escaping () -> Void
     ) -> some View {
         overlay {
@@ -89,7 +90,7 @@ extension View {
             }
         }
         .overlay(alignment: .top) {
-            SearchSecondaryClickBridge(onSecondaryClick: onToggle, commandClickOnly: commandClickHeight != nil)
+            SearchSecondaryClickBridge(onSecondaryClick: onToggle, commandClickOnly: commandClickOnly || commandClickHeight != nil)
                 .frame(height: commandClickHeight)
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])

@@ -26,6 +26,19 @@ struct RootToolbarGroup: Identifiable, Hashable {
     }
 }
 
+enum ResultLayoutToolbarScope: String {
+    case search = "search-layout"
+    case topic = "topic-layout"
+
+    var menuID: String { rawValue + "-menu" }
+    func buttonID(_ layout: SearchResultLayout) -> String { rawValue + "-" + layout.rawValue }
+
+    func group(expanded: Bool) -> RootToolbarGroup {
+        RootToolbarGroup(self == .search ? .layout : .topic,
+                         expanded ? SearchResultLayout.allCases.map(buttonID) : [menuID])
+    }
+}
+
 struct RootToolbarLayout: Equatable {
     let groups: [RootToolbarGroup]
     let reservesQuerySpace: Bool
@@ -39,7 +52,7 @@ struct RootToolbarLayout: Equatable {
             case .bookDetail:
                 groups = [.init(.book, ["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"]), task]
             case .workDetail, .characterDetail:
-                groups = [.init(.topic, ["unified-topic-layout"]), settings]
+                groups = [ResultLayoutToolbarScope.topic.group(expanded: expanded), settings]
             case .collectionDetail:
                 groups = [settings]
             }
@@ -52,7 +65,7 @@ struct RootToolbarLayout: Equatable {
             let mode = RootToolbarGroup(.mode, ["search-mode-broad", "search-mode-exact"])
             let sort = coverSearch ? ["search-grouping"] : ["search-sort-menu", "search-sort-direction", "search-grouping"]
             groups = (coverSearch ? [] : [mode]) + [.init(.sorting, sort),
-                .init(.layout, expanded ? SearchResultLayout.allCases.map { "search-layout-" + $0.rawValue } : ["search-layout-menu"]),
+                ResultLayoutToolbarScope.search.group(expanded: expanded),
                 .init(.task, ["search-help", "root-task-center"])]
         case .tagCategory:
             groups = [.init(.categoryPages, ["category-pages"]), .init(.categorySort, ["category-sort", "category-direction"]),
@@ -65,7 +78,7 @@ struct RootToolbarLayout: Equatable {
         case .importLibrary:
             groups = [.init(.history, ["import-history"]), settings]
         case .developmentTools:
-            groups = (topic ? [.init(.topic, ["unified-topic-layout"])] : []) + [settings]
+            groups = (topic ? [ResultLayoutToolbarScope.topic.group(expanded: expanded)] : []) + [settings]
         case .library, .collection:
             groups = [settings]
         }
@@ -77,7 +90,7 @@ struct RootToolbarLayout: Equatable {
 
     func geometry(for item: String) -> ToolbarButtonGeometry? {
         guard let group = groups.first(where: { $0.items.contains(item) }), group.id.region == .trailing else { return nil }
-        if item.hasSuffix("-menu") || item == "category-sort" || item == "unified-topic-layout" { return .menu }
+        if item.hasSuffix("-menu") || item == "category-sort" { return .menu }
         if group.items.count == 1 { return .standalone }
         return item == "root-task-center" ? .trailingTask : .segment
     }

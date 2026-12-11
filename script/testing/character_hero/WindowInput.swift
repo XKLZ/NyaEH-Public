@@ -36,6 +36,8 @@ struct WindowInput {
             .compactMap { value(node, $0) as? String }.filter { !$0.isEmpty }
     }
 
+    func help(_ node: NSObject) -> String? { value(node, "accessibilityHelp") as? String }
+
     func isButton(_ node: NSObject) -> Bool { value(node, "accessibilityRole") as? String == "AXButton" }
 
     func isEnabled(_ node: NSObject) -> Bool? {
@@ -84,12 +86,13 @@ struct WindowInput {
         }
     }
 
-    func key(_ code: UInt16, characters: String, flags: NSEvent.ModifierFlags = [], ignoringModifiers: String? = nil) {
+    func key(_ code: UInt16, characters: String, flags: NSEvent.ModifierFlags = [], ignoringModifiers: String? = nil, throughApplication: Bool = false) {
         for kind in [NSEvent.EventType.keyDown, .keyUp] {
             let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: flags,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                 characters: characters, charactersIgnoringModifiers: ignoringModifiers ?? characters, isARepeat: false, keyCode: code)!
-            window.sendEvent(event)
+            if throughApplication { NSApp.sendEvent(event) }
+            else { window.sendEvent(event) }
         }
     }
 

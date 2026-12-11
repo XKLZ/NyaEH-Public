@@ -3,6 +3,7 @@ import SwiftUI
 // 每个系列只提供原生浮窗的锚点；唯一的展示/返回状态由搜索页持有。
 struct SearchCollectionPopoverAnchor<Content: View>: View {
     let source: SearchDisplayItem
+    let coversOnly: Bool
     let state: SearchCollectionPopoverState
     let isSearchActive: Bool
     let viewport: CGSize
@@ -22,6 +23,7 @@ struct SearchCollectionPopoverAnchor<Content: View>: View {
             .popover(item: presentationBinding, arrowEdge: nil) { session in
                 SearchCollectionMembersPopover(
                     source: source,
+                    coversOnly: coversOnly,
                     session: session,
                     viewport: viewport,
                     titleDisplayMode: titleDisplayMode,
@@ -33,6 +35,7 @@ struct SearchCollectionPopoverAnchor<Content: View>: View {
                     onDetails: { onDetails(session.id, source.item) },
                     onClose: { state.dismiss(presentationID: session.id) }
                 )
+                .managedFocusAppearance()
                 .editionDeckHost()
                 .id(session.id)
             }
@@ -85,6 +88,7 @@ struct SearchCollectionPopoverAnchor<Content: View>: View {
 
 private struct SearchCollectionMembersPopover: View {
     let source: SearchDisplayItem
+    let coversOnly: Bool
     let session: SearchCollectionPopoverSession
     let viewport: CGSize
     let titleDisplayMode: BookTitleDisplayMode
@@ -98,6 +102,7 @@ private struct SearchCollectionMembersPopover: View {
 
     @State private var scrollPosition: ScrollPosition
     @State private var scrollOffset: CGFloat
+    @State private var backDeckMembers: Set<LibraryBook.ID> = []
     @State private var hasRestoredScroll = false
     @State private var requestedFocus: SearchCollectionPopoverFocus?
     @FocusState private var focusedTarget: SearchCollectionPopoverFocus?
@@ -105,6 +110,7 @@ private struct SearchCollectionMembersPopover: View {
     // 一次性的种子属于 session 身份；关闭重开后以新的 session 创建视图。
     init(
         source: SearchDisplayItem,
+        coversOnly: Bool,
         session: SearchCollectionPopoverSession,
         viewport: CGSize,
         titleDisplayMode: BookTitleDisplayMode,
@@ -117,6 +123,7 @@ private struct SearchCollectionMembersPopover: View {
         onClose: @escaping () -> Void
     ) {
         self.source = source
+        self.coversOnly = coversOnly
         self.session = session
         self.viewport = viewport
         self.titleDisplayMode = titleDisplayMode
@@ -139,6 +146,7 @@ private struct SearchCollectionMembersPopover: View {
     @Environment(\.bookCardAggregatesVersions) private var aggregatesVersions
 
     private var metadataMemberIDs: Set<LibraryBook.ID> {
+        if coversOnly { return backDeckMembers }
         guard let catalog, aggregatesVersions, !cardFields.isDisjoint(with: .metadata) else { return [] }
         return Set(source.books.compactMap { member in
             let book = catalog.bookForCard(member)
@@ -147,7 +155,7 @@ private struct SearchCollectionMembersPopover: View {
     }
 
     private var metrics: SearchCollectionPopoverMetrics {
-        SearchCollectionPopoverMetrics(viewport: viewport, memberCount: source.books.count, cardMetrics: cardMetrics, fields: cardFields)
+        SearchCollectionPopoverMetrics(viewport: viewport, memberCount: source.books.count, cardMetrics: cardMetrics, fields: cardFields, coversOnly: coversOnly)
     }
 
     private var initialFocus: SearchCollectionPopoverFocus {
@@ -168,9 +176,13 @@ private struct SearchCollectionMembersPopover: View {
                         alignment: .leading,
                         spacing: SearchCollectionPopoverMetrics.verticalSpacing
                     ) {
-                        ForEach(source.books) { book in
-                            memberButton(book)
-                                .id(book.id)
+                        if coversOnly {
+                            ForEach(source.books, id: \.groupedCoverKey) { book in
+                                memberButton(book)
+                                    .background { Color.clear.id(book.id) }
+                            }
+                        } else {
+                            ForEach(source.books) { book in memberButton(book).id(book.id) }
                         }
                     }
                     .padding(metrics.gridPadding)
@@ -210,6 +222,7 @@ private struct SearchCollectionMembersPopover: View {
 
         }
         .frame(width: metrics.size.width, height: metrics.size.height)
+        .onPreferenceChange(CoverDeckMembers.self) { backDeckMembers = $0 }
         .defaultFocus($focusedTarget, initialFocus)
         .onChange(of: source.books.map(\.id)) { _, memberIDs in
             let needsFallback: Bool
@@ -225,13 +238,21 @@ private struct SearchCollectionMembersPopover: View {
                 requestedFocus = .member(id)
             }
         }
+        .onKeyPress(.tab, phases: .down) { key in
+            guard coversOnly, key.modifiers.subtracting(.shift).isEmpty else { return .ignored }
+            let target = SearchCollectionPopoverFocus.next(after: focusedTarget,
+                backwards: key.modifiers.contains(.shift), memberIDs: source.books.map(\.id), metadataIDs: metadataIDs, coversOnly: true)
+            if let id = target.memberID, id != focusedTarget?.memberID { requestedFocus = target }
+            focusedTarget = target
+            return .handled
+        }
         .onKeyPress(.return) {
             switch focusedTarget {
             case .member(let bookID):
                 guard let book = source.books.first(where: { $0.id == bookID }) else { return .ignored }
                 activate(book)
             case .details: onDetails()
-            case .metadata, .reader, nil: return .ignored
+            case .metadata, .reader, .flip, .favorite, nil: return .ignored
             }
             return .handled
         }
@@ -262,19 +283,18 @@ private struct SearchCollectionMembersPopover: View {
     }
 
     private func memberButton(_ book: LibraryBook) -> some View {
-        BookCardButton(
-            book: book,
-            titleDisplayMode: titleDisplayMode,
-            localizer: localizer,
-            metrics: metrics.bookCardMetrics,
-            showsUnobstructedCover: true,
-            selection: BookCardSelection(isSelected: selectedBookIDs.contains(book.id), toggle: {
-                onToggleMemberSelection(book)
-            }),
-            collectionFocus: $focusedTarget,
-            beforeGroupNavigation: onClose,
-            action: activate
-        )
+        let selection = BookCardSelection(isSelected: selectedBookIDs.contains(book.id), toggle: { onToggleMemberSelection(book) })
+        return Group {
+            if coversOnly {
+                PureCoverBook(book: book, titleDisplayMode: titleDisplayMode, localizer: localizer,
+                                metrics: metrics.bookCardMetrics, selection: selection, collectionFocus: $focusedTarget,
+                                beforeGroupNavigation: onClose, action: activate)
+            } else {
+                BookCardButton(book: book, titleDisplayMode: titleDisplayMode, localizer: localizer,
+                               metrics: metrics.bookCardMetrics, showsUnobstructedCover: true, selection: selection,
+                               collectionFocus: $focusedTarget, beforeGroupNavigation: onClose, action: activate)
+            }
+        }
         .onChange(of: requestedFocus, initial: true) { _, target in
             if let target, target.memberID == book.id {
                 focusedTarget = target

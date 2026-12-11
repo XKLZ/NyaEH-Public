@@ -60,6 +60,11 @@ struct NyaEHCommands: Commands {
                 viewOptionButton(.setLayoutCard, isSelected: viewCommands?.layout == .card, isEnabled: viewCommands?.layout != nil) {
                     viewCommands?.setLayout(.card)
                 }
+                if viewCommands?.supportsCoverLayout == true {
+                    viewOptionButton(.setLayoutCover, isSelected: viewCommands?.layout == .cover, isEnabled: true) {
+                        viewCommands?.setLayout(.cover)
+                    }
+                }
                 viewOptionButton(.setLayoutRow, isSelected: viewCommands?.layout == .row, isEnabled: viewCommands?.layout != nil) {
                     viewCommands?.setLayout(.row)
                 }

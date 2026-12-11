@@ -228,7 +228,7 @@ private enum Page {
         case .favorites: [["root-task-center"]]
         case .search: [["search-mode-broad", "search-mode-exact"],
                        ["search-sort-menu", "search-sort-direction", "search-grouping"],
-                       ["search-layout-card", "search-layout-row", "search-layout-expandedRow"],
+                       ["search-layout-card", "search-layout-cover", "search-layout-row", "search-layout-expandedRow"],
                        ["search-help", "root-task-center"]]
         case .coverSearch: [["search-grouping"], ["search-layout-menu"], ["search-help", "root-task-center"]]
         case .categoryWide, .categoryCompact: [["category-sort", "category-direction"], ["root-task-center"]]

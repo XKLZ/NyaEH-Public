@@ -118,8 +118,8 @@ enum SearchToolbarSpace: Equatable {
 
     init(detailWidth: CGFloat, reservesQuerySpace: Bool = false) {
         let available = detailWidth - (reservesQuerySpace ? Self.queryReservation : 0)
-        if available >= 820 { self = .wide }
-        else if available >= 540 { self = .intermediate }
+        if available >= 854 { self = .wide }
+        else if available >= 574 { self = .intermediate }
         else { self = .compact }
     }
 
@@ -128,89 +128,78 @@ enum SearchToolbarSpace: Equatable {
     }
 }
 
-struct SearchResultLayoutControl: ToolbarContent {
-    let store: SearchStore
+struct ResultLayoutToolbarControl: ToolbarContent {
+    @Binding var selection: SearchResultLayout
+    let scope: ResultLayoutToolbarScope
     let localizer: AppLocalizer
     let backgroundVisibility: Visibility
-    var isEnabled = true
     let expanded: Bool
 
     var body: some ToolbarContent {
         if expanded {
             ForEach(SearchResultLayout.allCases) { layout in
-                ToolbarItem(id: "search-layout-" + layout.rawValue, placement: MainWindowToolbarLayout.actionPlacement) {
-                    SearchLayoutButton(store: store, layout: layout, localizer: localizer)
-                        .disabled(!isEnabled)
+                ToolbarItem(id: scope.buttonID(layout), placement: MainWindowToolbarLayout.actionPlacement) {
+                    ResultLayoutButton(selection: $selection, layout: layout, itemID: scope.buttonID(layout), localizer: localizer)
                 }
                 .sharedBackgroundVisibility(backgroundVisibility)
             }
         } else {
-            ToolbarItem(id: "search-layout-menu", placement: MainWindowToolbarLayout.actionPlacement) {
-                SearchLayoutMenu(store: store, localizer: localizer, isEnabled: isEnabled)
+            ToolbarItem(id: scope.menuID, placement: MainWindowToolbarLayout.actionPlacement) {
+                ResultLayoutMenu(selection: $selection, itemID: scope.menuID, localizer: localizer)
             }
             .sharedBackgroundVisibility(backgroundVisibility)
         }
     }
 }
 
-private struct SearchLayoutButton: View {
-    let store: SearchStore
+private struct ResultLayoutButton: View {
+    @Binding var selection: SearchResultLayout
     let layout: SearchResultLayout
+    let itemID: String
     let localizer: AppLocalizer
 
     var body: some View {
-        let selected = store.catalog.advancedSearchResultLayout == layout
+        let selected = selection == layout
         Button {
-            store.catalog.advancedSearchResultLayout = layout
+            selection = layout
         } label: {
-            RootToolbarMark.symbol(layout.searchToolbarSymbol).label(localizer.string(layout.titleKey), item: "search-layout-" + layout.rawValue, selected: selected)
+            RootToolbarMark.symbol(layout.searchToolbarSymbol).label(localizer.string(layout.titleKey), item: itemID, selected: selected)
         }
-        .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true, rootItem: "search-layout-" + layout.rawValue))
+        .buttonStyle(SearchToolbarButtonStyle(isSelected: selected, showsHover: true, rootItem: itemID))
         .help(localizer.string(layout.titleKey))
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("search-layout-" + layout.rawValue)
+        .accessibilityIdentifier(itemID)
     }
 }
 
-private struct SearchLayoutMenu: View {
-    let store: SearchStore
+private struct ResultLayoutMenu: View {
+    @Binding var selection: SearchResultLayout
+    let itemID: String
     let localizer: AppLocalizer
-    let isEnabled: Bool
-
-    var selection: Binding<SearchResultLayout> {
-        Binding(get: { store.catalog.advancedSearchResultLayout }, set: { store.catalog.advancedSearchResultLayout = $0 })
-    }
-
-    var picker: some View {
-        Picker(localizer.string(.advancedSearchLayout), selection: selection) {
-            ForEach(SearchResultLayout.allCases) { layout in
-                Label(localizer.string(layout.titleKey), systemImage: layout.searchToolbarSymbol)
-                    .tag(layout)
-            }
-        }
-        .pickerStyle(.inline)
-        .labelsHidden()
-        .labelStyle(.titleAndIcon)
-        .buttonStyle(.automatic)
-        .disabled(!isEnabled)
-    }
 
     var body: some View {
-        let selected = store.catalog.advancedSearchResultLayout
         Menu {
-            picker
+            Picker(localizer.string(.advancedSearchLayout), selection: $selection) {
+                ForEach(SearchResultLayout.allCases) { layout in
+                    Label(localizer.string(layout.titleKey), systemImage: layout.searchToolbarSymbol)
+                        .tag(layout)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            .labelStyle(.titleAndIcon)
+            .buttonStyle(.automatic)
         } label: {
-            RootToolbarMark.choice(selected.searchToolbarSymbol).label(localizer.string(.advancedSearchLayout), item: "search-layout-menu")
+            RootToolbarMark.choice(selection.searchToolbarSymbol).label(localizer.string(.advancedSearchLayout), item: itemID)
         }
         .menuStyle(.button)
-        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "search-layout-menu"))
+        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: itemID))
         .menuIndicator(.hidden)
         .tint(.primary)
-        .help(localizer.string(selected.titleKey))
+        .help(localizer.string(selection.titleKey))
         .accessibilityLabel(localizer.string(.advancedSearchLayout))
-        .accessibilityValue(localizer.string(selected.titleKey))
-        .accessibilityIdentifier("search-layout-menu")
-        .disabled(!isEnabled)
+        .accessibilityValue(localizer.string(selection.titleKey))
+        .accessibilityIdentifier(itemID)
     }
 }
 
@@ -221,13 +210,19 @@ struct SearchToolbarOverflowMenus {
     let store: SearchStore
     let localizer: AppLocalizer
     let glass: RootToolbarGlass
+    let topicVisit: UnifiedTopicVisit?
 
     func install(on item: NSToolbarItem) {
         switch item.itemIdentifier.rawValue {
-        case "search-layout-menu":
+        case ResultLayoutToolbarScope.search.menuID:
             repair(item, title: .advancedSearchLayout, choices: SearchResultLayout.allCases,
-                   selection: SearchLayoutMenu(store: store, localizer: localizer, isEnabled: true).selection,
+                   selection: Bindable(store.catalog).advancedSearchResultLayout,
                    label: \.titleKey, symbol: \.searchToolbarSymbol)
+        case ResultLayoutToolbarScope.topic.menuID:
+            guard let topicVisit else { return }
+            repair(item, title: .advancedSearchLayout, choices: SearchResultLayout.allCases,
+                   selection: Bindable(topicVisit).layout, label: \.titleKey, symbol: \.searchToolbarSymbol,
+                   owner: topicVisit)
         case "search-sort-menu":
             repair(item, title: .viewSortStrategy, choices: SearchResultSortKey.allCases,
                    selection: SearchResultSortToolbarMenu(store: store, localizer: localizer, isEnabled: true).selection,
@@ -238,10 +233,11 @@ struct SearchToolbarOverflowMenus {
 
     private func repair<Choice: Equatable>(_ item: NSToolbarItem, title: L10nKey, choices: [Choice],
                                            selection: Binding<Choice>, label: KeyPath<Choice, L10nKey>,
-                                           symbol: KeyPath<Choice, String>) {
+                                           symbol: KeyPath<Choice, String>, owner: UnifiedTopicVisit? = nil) {
         let identifier = NSUserInterfaceItemIdentifier("search-overflow-" + item.itemIdentifier.rawValue)
-        if item.menuFormRepresentation?.identifier == identifier { return }
-        if let submenu = item.menuFormRepresentation?.submenu, !submenu.items.isEmpty { return }
+        if item.menuFormRepresentation?.identifier == identifier {
+            if (item.menuFormRepresentation?.representedObject as? UnifiedTopicVisit) === owner { return }
+        } else if let submenu = item.menuFormRepresentation?.submenu, !submenu.items.isEmpty { return }
         let title = localizer.string(title)
         let menu = NSMenu(title: title)
         for choice in choices {
@@ -259,6 +255,7 @@ struct SearchToolbarOverflowMenus {
         }
         let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         parent.identifier = identifier
+        parent.representedObject = owner
         parent.submenu = menu
         item.menuFormRepresentation = parent
     }

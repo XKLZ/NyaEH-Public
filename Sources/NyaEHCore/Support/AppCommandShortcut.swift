@@ -56,6 +56,7 @@ enum AppCommandID: String, CaseIterable {
     case navigateImport
     case increaseCardSize
     case decreaseCardSize
+    case setLayoutCover
     case setLayoutCard
     case setLayoutRow
     case setLayoutExpandedRow
@@ -120,6 +121,7 @@ enum AppShortcutPreset {
         AppCommandShortcut(id: .navigateImport, menu: .file, titleKey: .importLibrary, key: nil, modifiers: []),
         AppCommandShortcut(id: .increaseCardSize, menu: .view, titleKey: .increaseCardSize, key: .character("+"), modifiers: [.command]),
         AppCommandShortcut(id: .decreaseCardSize, menu: .view, titleKey: .decreaseCardSize, key: .character("-"), modifiers: [.command]),
+        AppCommandShortcut(id: .setLayoutCover, menu: .view, titleKey: .advancedSearchCovers, key: nil, modifiers: []),
         AppCommandShortcut(id: .setLayoutCard, menu: .view, titleKey: .advancedSearchCards, key: nil, modifiers: []),
         AppCommandShortcut(id: .setLayoutRow, menu: .view, titleKey: .advancedSearchRows, key: nil, modifiers: []),
         AppCommandShortcut(id: .setLayoutExpandedRow, menu: .view, titleKey: .advancedSearchExpanded, key: nil, modifiers: []),

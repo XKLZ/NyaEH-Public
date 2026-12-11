@@ -53,6 +53,7 @@ struct ContentView: View {
     @State private var metadataEditor = BookMetadataEditorWindowPresenter()
     @State private var searchDockEditing = SearchDockEditing()
     @State private var searchToolbarSpace = SearchToolbarSpace.wide
+    @State private var expandsTopicLayout = true
     @State private var isSearchSyntaxHelpPresented = false
     @State private var routeStateResetToken = 0
     @State private var isTaskCenterPresented = false
@@ -148,6 +149,9 @@ struct ContentView: View {
             .onGeometryChange(for: SearchToolbarSpace.self) { [reserve = !preferences.isAdvancedSearchHeaderPinned] geometry in
                 SearchToolbarSpace(detailWidth: geometry.size.width, reservesQuerySpace: reserve)
             } action: { searchToolbarSpace = $0 }
+            .onGeometryChange(for: Bool.self) { SearchToolbarSpace(detailWidth: $0.size.width) != .compact } action: {
+                expandsTopicLayout = $0
+            }
             .onGeometryChange(for: Bool.self) { $0.size.width < 1_120 } action: { compactManagement = $0 }
 
         } actions: {
@@ -160,8 +164,7 @@ struct ContentView: View {
             GeometryReader { geometry in
                 RootToolbarGlassSurface(glass: rootToolbarGlass, revision: routeStateResetToken,
                                         taskTitle: localizer.string(.taskCenter), openTasks: { isTaskCenterPresented = true },
-                                        overflow: detailPath.isEmpty && baseDestination == .search ? SearchToolbarOverflowMenus(store: appModel.search,
-                                            localizer: localizer, glass: rootToolbarGlass) : nil)
+                                        overflow: toolbarOverflowMenus)
                 let task = rootToolbarGlass.taskFrame
                 Color.clear.frame(width: 1, height: 1)
                     .popover(isPresented: $isTaskCenterPresented, arrowEdge: .bottom) {
@@ -268,8 +271,8 @@ struct ContentView: View {
         if group.id == .mode { rootModeActions(background: background) }
         if group.id == .sorting { rootSortingActions(group, background: background) }
         if group.id == .layout {
-            SearchResultLayoutControl(store: appModel.search, localizer: localizer, backgroundVisibility: background,
-                                      expanded: !group.items.contains("search-layout-menu"))
+            ResultLayoutToolbarControl(selection: Bindable(store).advancedSearchResultLayout, scope: .search,
+                                      localizer: localizer, backgroundVisibility: background, expanded: group.items.count > 1)
         }
         otherRootGroupActions(group, background: background)
     }
@@ -281,13 +284,9 @@ struct ContentView: View {
             MainWindowActionItem(id: "import-history", title: localizer.string(.reviewHistory),
                                  systemImage: "clock.arrow.circlepath", background: background, standalone: true) { importHistory = true }
         }
-        if group.id == .topic {
-            ToolbarItem(id: "unified-topic-layout", placement: MainWindowToolbarLayout.actionPlacement) {
-                if let visit = visibleTopicVisit {
-                    UnifiedTopicLayoutMenu(visit: visit, localizer: localizer)
-                }
-            }
-            .sharedBackgroundVisibility(background)
+        if group.id == .topic, let visit = visibleTopicVisit {
+            ResultLayoutToolbarControl(selection: Bindable(visit).layout, scope: .topic,
+                                       localizer: localizer, backgroundVisibility: background, expanded: group.items.count > 1)
         }
         if group.id == .book, case let .bookDetail(id) = detailPath.last {
             let book = store.book(id: id)
@@ -416,6 +415,12 @@ struct ContentView: View {
         }
     }
 
+    private var toolbarOverflowMenus: SearchToolbarOverflowMenus? {
+        let topic = visibleTopicVisit
+        guard topic != nil || (detailPath.isEmpty && baseDestination == .search) else { return nil }
+        return SearchToolbarOverflowMenus(store: appModel.search, localizer: localizer, glass: rootToolbarGlass, topicVisit: topic)
+    }
+
     private var visibleTopicVisit: UnifiedTopicVisit? {
         if let route = detailPath.last { return routeScrollOffsetStore.topicVisit(for: route) }
         return baseDestination == .developmentTools ? developmentTopic : nil
@@ -438,7 +443,8 @@ struct ContentView: View {
 
     private func toolbarLayout(for destination: LibraryDestination, route: LibraryRoute? = nil) -> RootToolbarLayout {
         let cover = store.isCoverImageSearchActive
-        return RootToolbarLayout(destination, route: route, coverSearch: cover, expanded: searchToolbarSpace.expandsLayout(coverSearch: cover),
+        let expanded = destination == .search && route == nil ? searchToolbarSpace.expandsLayout(coverSearch: cover) : expandsTopicLayout
+        return RootToolbarLayout(destination, route: route, coverSearch: cover, expanded: expanded,
                                  topic: destination == .developmentTools && developmentTopic != nil,
                                  reservesQuerySpace: !preferences.isAdvancedSearchHeaderPinned)
     }

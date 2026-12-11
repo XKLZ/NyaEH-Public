@@ -36,6 +36,15 @@ struct SearchToolbarProbe {
         try await Task.sleep(for: .milliseconds(230))
     }
 
+    func selectTopicLayout(_ layout: SearchResultLayout) async throws {
+        let button = ResultLayoutToolbarScope.topic.buttonID(layout)
+        if input.find(button) != nil {
+            try await press(button)
+        } else {
+            try await select(localizer.string(layout.titleKey), from: control(ResultLayoutToolbarScope.topic.menuID))
+        }
+    }
+
     func photo(_ name: String) async throws {
         try await WindowFrames.photograph(window, to: folder.appending(path: "toolbar-" + name + ".png"))
     }
@@ -353,15 +362,14 @@ struct SearchToolbarProbe {
         _ = input.press(story)
         try await Task.sleep(for: .milliseconds(400))
         try require(input.find("category-sort") == nil, "Category controls still present on details")
-        let topicLayout = try control("unified.layout.menu")
-        try await select(localizer.string(.unifiedTopicCovers), from: topicLayout)
+        try await selectTopicLayout(.cover)
         guard let cover = input.find("unified.cover.", prefix: true) else { throw TestRuntime.failure("Missing topic edition") }
         _ = input.press(cover)
         try await Task.sleep(for: .milliseconds(400))
         _ = try control("book-edit-metadata")
-        try require(input.find("unified.layout.menu") == nil, "Covered topic still owns a toolbar action")
+        try require(input.find("topic-layout-", prefix: true) == nil, "Covered topic still owns a toolbar action")
         try await press("detail.back")
-        try require(input.strings(try control("unified.layout.menu")).contains(localizer.string(.unifiedTopicCovers)),
+        try require(input.find("unified.cover.", prefix: true) != nil,
                     "Returning to the topic lost its layout")
         try await press("unified.back")
         _ = try control("category-sort")

@@ -256,7 +256,7 @@ struct SearchControlInteractionTests {
     func menuChoiceTitlesAndSymbols() {
         let keys = SearchResultSortKey.allCases.map(\.titleKey) + SearchResultLayout.allCases.map(\.titleKey)
             + [.advancedSearchMode, .searchToolbarTools, .searchGroupingMode,
-               .searchGroupedResults, .searchIndividualResults]
+               .searchGroupedResults, .searchIndividualResults, .showCoverInfo, .showCoverFront]
         for language in AppLanguage.concreteLanguages {
             let localizer = AppLocalizer(language: language)
             for key in keys {
@@ -264,7 +264,7 @@ struct SearchControlInteractionTests {
                 #expect(localizer.string(key) != key.rawValue)
             }
         }
-        let symbols = SearchResultSortKey.allCases.map(\.systemImage) + SearchResultLayout.allCases.map(\.searchToolbarSymbol)
+        let symbols = SearchResultSortKey.allCases.map(\.systemImage) + SearchResultLayout.allCases.map(\.searchToolbarSymbol) + ["arrow.2.squarepath"]
         for symbol in symbols {
             #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil)
         }

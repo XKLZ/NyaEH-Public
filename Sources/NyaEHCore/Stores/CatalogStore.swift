@@ -3095,7 +3095,7 @@ final class CatalogStore: BookCardLibrary {
                     selectedVersionGroupID: selectedVersionGroup
                 )
                 pendingOrganizationMutations.removeAll { $0.0 == token }
-                applyOrganizationResult(result)
+                applyOrganizationResult(result, for: mutation)
                 loadError = result.failures.isEmpty ? nil : result.failures.joined(separator: "\n")
                 organizationSaveError = loadError
                 if case .acceptCreateCollection = mutation {
@@ -3121,7 +3121,7 @@ final class CatalogStore: BookCardLibrary {
                     selectedCollectionID: selectedCollection,
                     selectedVersionGroupID: selectedVersionGroup
                 ) {
-                    applyOrganizationResult(snapshot)
+                    applyOrganizationResult(snapshot, for: mutation)
                 }
                 loadError = errorMessage
                 organizationSaveError = errorMessage
@@ -3158,7 +3158,7 @@ final class CatalogStore: BookCardLibrary {
         await organizationTail?.value
     }
 
-    private func applyOrganizationResult(_ result: OrganizationMutationResult) {
+    private func applyOrganizationResult(_ result: OrganizationMutationResult, for mutation: OrganizationMutation) {
         if let updatedCollections = result.collections {
             collections = updatedCollections
             collectionIndex = Dictionary(uniqueKeysWithValues: updatedCollections.map { ($0.id, $0) })
@@ -3188,7 +3188,16 @@ final class CatalogStore: BookCardLibrary {
         reloadAddToSelectedCollectionRecommendationsAsync()
         reloadAddToSelectedVersionGroupRecommendationsAsync()
         if !result.books.isEmpty { changeBus.publish(.booksUpserted(result.books)) }
-        reloadSearchAfterLibraryChange()
+        if case .setPrimaryVersion = mutation, advancedSearchResultLayout == .cover {
+            // Membership, visibility and cover distances are unchanged. Swap the displayed
+            // edition in place so the cover back and its series popover keep their identity.
+            advancedSearchDisplayItems = makeAdvancedSearchDisplayItems(from: advancedSearchHits)
+            if !isCoverImageSearchActive, let translation = lastSearchTranslationEnabled {
+                submitAdvancedSearch(isTagTranslationEnabled: translation, useDraftText: false)
+            }
+        } else {
+            reloadSearchAfterLibraryChange()
+        }
     }
 
     private func applyOptimisticOrganizationMutation(_ mutation: OrganizationMutation) {

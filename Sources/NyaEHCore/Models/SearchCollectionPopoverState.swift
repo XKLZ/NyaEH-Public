@@ -40,7 +40,7 @@ final class SearchCollectionPopoverState {
 
     func open(collectionID: BookCollection.ID, context: SearchCollectionPopoverContext) {
         clear()
-        guard context.layout == .card else { return }
+        guard context.layout.isGrid else { return }
         self.context = context
         presentation = SearchCollectionPopoverSession(id: UUID(), collectionID: collectionID, position: .init())
     }
@@ -59,7 +59,7 @@ final class SearchCollectionPopoverState {
     }
 
     func invalidate(ifContextChanged next: SearchCollectionPopoverContext) {
-        guard next.layout == .card else {
+        guard next.layout.isGrid else {
             clear()
             return
         }
@@ -116,24 +116,26 @@ final class SearchCollectionPopoverState {
 enum SearchCollectionPopoverFocus: Hashable {
     case details
     case member(LibraryBook.ID)
+    case flip(LibraryBook.ID)
+    case favorite(LibraryBook.ID)
     case metadata(LibraryBook.ID)
     case reader(LibraryBook.ID)
 
     var memberID: LibraryBook.ID? {
         switch self {
-        case .member(let id), .metadata(let id), .reader(let id): id
+        case .member(let id), .metadata(let id), .reader(let id), .flip(let id), .favorite(let id): id
         case .details: nil
         }
     }
 
     static func next(
         after current: Self?, backwards: Bool, memberIDs: [LibraryBook.ID],
-        metadataIDs: Set<LibraryBook.ID> = [], showsReader: Bool = false
+        metadataIDs: Set<LibraryBook.ID> = [], showsReader: Bool = false, coversOnly: Bool = false
     ) -> Self {
-        let targets: [Self] = memberIDs.flatMap { id in
-            var row: [Self] = [.member(id)]
+        let targets: [Self] = memberIDs.flatMap { id -> [Self] in
+            var row: [Self] = coversOnly ? [.member(id), .flip(id), .favorite(id)] : [.member(id)]
             if metadataIDs.contains(id) { row.append(.metadata(id)) }
-            if showsReader { row.append(.reader(id)) }
+            if !coversOnly && showsReader { row.append(.reader(id)) }
             return row
         } + [.details]
         guard let current, let index = targets.firstIndex(of: current) else {
@@ -158,7 +160,7 @@ struct SearchCollectionPopoverMetrics: Equatable {
     var cardWidth: CGFloat { bookCardMetrics.cardWidth }
     let memberHeight: CGFloat
 
-    init(viewport: CGSize, memberCount: Int, cardMetrics: BookCardMetrics = .default, fields: BookCardFields = .all) {
+    init(viewport: CGSize, memberCount: Int, cardMetrics: BookCardMetrics = .default, fields: BookCardFields = .all, coversOnly: Bool = false) {
         // 给四张当前尺寸的卡片及列间距留足宽度，窗口较窄时仍按可用空间换行。
         let fourColumnWidth = CGFloat(max(0, cardMetrics.width)) * 4 + Self.horizontalSpacing * 3 + 32
         let width = min(max(560, fourColumnWidth), max(0, viewport.width - 32))
@@ -168,7 +170,7 @@ struct SearchCollectionPopoverMetrics: Equatable {
         bookCardMetrics = BookCardMetrics(width: min(max(0, cardMetrics.width), Int(contentWidth)))
         columns = max(1, Int((contentWidth + Self.horizontalSpacing) / (bookCardMetrics.cardWidth + Self.horizontalSpacing)))
         let rows = max(1, Int(ceil(Double(max(0, memberCount)) / Double(columns))))
-        memberHeight = bookCardMetrics.cardHeight(for: fields)
+        memberHeight = coversOnly ? bookCardMetrics.coverHeight : bookCardMetrics.cardHeight(for: fields)
         contentHeight = gridPadding * 2 + CGFloat(rows) * memberHeight + CGFloat(rows - 1) * Self.verticalSpacing
         // 向上取整并留少量空间，避免分数点尺寸及原生焦点滚动造成单排的轻微溢出。
         let naturalHeight = ceil(Self.headerHeight + Self.dividerHeight + contentHeight + 12)

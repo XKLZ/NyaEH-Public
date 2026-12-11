@@ -33,7 +33,7 @@ struct SearchFiltersApp: App {
                 for index in 1...14 {
                     let offset = index <= 7 ? 0 : (index <= 13 ? -1 : -2)
                     try Self.insert(index, date: Calendar.current.date(byAdding: .day, value: offset, to: today)!,
-                                    runtime: runtime, books: books, categoryFixture: ["category-toolbar", "root-transitions"].contains(windowProbe))
+                                    runtime: runtime, books: books, categoryFixture: ["category-toolbar", "root-transitions", "search-covers"].contains(windowProbe))
                     if index == 2 || index == 7 {
                         try pipeline.reconcile(books: books.fetchAll())
                         guard let batch = try pipeline.createBatchFromPendingItems() else { throw TestRuntime.failure("Missing fixture batch") }
@@ -63,6 +63,25 @@ struct SearchFiltersApp: App {
                 _ = try service.setMarked(true, for: book)
                 if windowProbe == "management-toolbar" { try service.addBook(book, to: service.createCollection(name: "QA Series")) }
             }
+            if windowProbe == "search-covers", fresh {
+                for var book in try books.fetchAll() {
+                    guard let index = Int(book.id) else { throw TestRuntime.failure("Missing fixture ID") }
+                    book.coverPath = try Self.fixtureCover(index, in: runtime.dataRoot)
+                    book.pages = index + 10
+                    book.rating = Double(35 + index % 15) / 10
+                    _ = try books.update(book)
+                }
+                for members in [[1], [2, 3], [4, 5, 6, 7]] {
+                    let series = try service.createCollection(name: "QA series " + String(members.count))
+                    for id in members {
+                        guard let book = try books.fetch(id: Int64(id)) else { throw TestRuntime.failure("Missing series fixture") }
+                        try service.addBook(book, to: series)
+                    }
+                }
+                let editions = try books.fetchAll().filter { ["13", "14"].contains($0.id) }.sorted { $0.id < $1.id }
+                _ = try service.createVersionGroup(with: editions)
+                try service.setPrimaryVersion(editions[0])
+            }
             model = NyaEHAppModel(catalog: CatalogStore(service: service))
             UserDefaults.standard.set(["zh-Hans"], forKey: "AppleLanguages")
             preferences = try AppPreferences.forHost(runtime)
@@ -88,7 +107,8 @@ struct SearchFiltersApp: App {
     private static func fixtureCover(_ index: Int, in directory: URL) throws -> String {
         // Saturated diagonal bands make the same cover identifiable beneath the toolbar glass.
         let cover = directory.appending(path: "qa-cover-\(index).png")
-        let image = NSImage(size: NSSize(width: 160, height: 240), flipped: false) { frame in
+        let size = index == 12 ? NSSize(width: 240, height: 160) : NSSize(width: 160, height: 240)
+        let image = NSImage(size: size, flipped: false) { frame in
             let colors: [NSColor] = [.systemIndigo, .systemOrange, .systemTeal, .systemPink]
             colors[index % colors.count].setFill()
             frame.fill()
@@ -115,6 +135,7 @@ struct SearchFiltersApp: App {
             ContentView(appModel: model, preferences: preferences,
                         developmentConfiguration: windowProbe == "root-transitions" ? .init(readerTestArchiveURL: runtime.sourceRoot.appending(path: "QA-1.cbz")) : nil,
                         environmentTitle: windowProbe == "search-filters" ? nil : runtime.name)
+                .managedFocusAppearance()
                 .tint(.pink)
                 .preferredColorScheme(probeScheme)
                 .environment(\._accessibilityReduceMotion, reducedMotion)
@@ -152,7 +173,10 @@ struct SearchFiltersApp: App {
                 reducedMotion = reduced
             }
             if windowProbe != "search-filters" {
-                if windowProbe == "toolbar-resize" {
+                if windowProbe == "search-covers" {
+                    try await toolbarProbe.checkSearchCovers()
+                    report["checks"] = "four layouts, saved cover layout, native title help, small landscape flip, keyboard, favorite, reduced motion, hover edition deck and change primary on back, grouped and individual editions, series member return, work and character cover backs"
+                } else if windowProbe == "toolbar-resize" {
                     try await toolbarProbe.checkToolbarResize()
                     report["checks"] = "toolbar feedback and held presses, continuous resize, compact and overflow actions, navigation reversals, reduced motion, mode keyboard controls, docked editing and cover search"
                 } else if windowProbe == "root-transitions" {
@@ -632,7 +656,7 @@ struct SearchFiltersApp: App {
             _ = popover.press(member)
             try await press("detail.back", owner: input)
             _ = try await wait("restored series at its visible card", read: seriesPopover)
-            report["pinChecks"] = "30 text detail round trips across card, row and expanded row, rapid toggles, narrow panel scrolling, empty and cover results, series popover restoration"
+            report["pinChecks"] = "detail round trips across all search layouts, rapid toggles, narrow panel scrolling, empty and cover results, series popover restoration"
             report["dateCalendar"] = "field remains editable, month browsing, day/today selection, Escape, Option-Down, Tab/Shift-Tab, narrow pinned and scrolling headers, pink accent"
             report["toolbar"] = "title hidden in text and cover search, wide, compact and overflow actions, keyboard selection, hover, light/dark, text and cover panel pins"
             report["headerHeights"] = "collapsed=\(collapsed), expanded=\(expanded), empty=\(empty), applied=\(applied)"

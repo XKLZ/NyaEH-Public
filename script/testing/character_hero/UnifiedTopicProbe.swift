@@ -270,7 +270,7 @@ final class UnifiedTopicProbe {
         try await activate(localizer.string(tab.titleKey), role: "AXCheckBox")
         try await activate(name + ",", prefix: true, role: "AXButton")
         _ = try await control("unified.nav")
-        _ = try await control("unified.layout.menu")
+        _ = try await control("topic-layout-", prefix: true)
         await pause(380)
         checks.append("Opened formal " + tab.namespace + " topic " + name + " through its category card")
     }
@@ -278,7 +278,7 @@ final class UnifiedTopicProbe {
     private func backToCategory(_ tab: TagCategoryTab) async throws {
         try await activate("unified.back")
         _ = try await control(localizer.string(tab.titleKey), role: "AXCheckBox")
-        try expect(find("unified.nav") == nil && find("unified.layout.menu") == nil,
+        try expect(find("unified.nav") == nil && find("topic-layout-", prefix: true) == nil,
                    "Formal topic returns to the source " + tab.namespace + " category")
     }
 
@@ -572,16 +572,22 @@ final class UnifiedTopicProbe {
 
     /// Drive the real menu attached to this window's toolbar. Keep observing until
     /// the menu enters its tracking loop, which can occur after AXPress returns.
-    private func selectLayout(_ layout: UnifiedTopicResultLayout) async throws {
+    private func selectLayout(_ layout: SearchResultLayout) async throws {
+        _ = try await control("topic-layout-", prefix: true)
+        let button = ResultLayoutToolbarScope.topic.buttonID(layout)
+        if find(button) != nil {
+            try await activate(button)
+            return
+        }
         trace("Open toolbar menu to select " + layout.rawValue)
         let title = localizer.string(layout.titleKey)
         input.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        let (driver, origin) = try await control("unified.layout.menu")
+        let (driver, origin) = try await control("topic-layout-menu")
         let toolbarFrame = driver.frame(origin)
         try expect(toolbarFrame.midY > input.window.frame.maxY - 60 && toolbarFrame.midX > input.window.frame.midX,
                    "Layout menu is in the trailing window toolbar")
-        let menuID = "unified.layout." + layout.rawValue
+        let menuID = ResultLayoutToolbarScope.topic.buttonID(layout)
         let tracking = MenuTracking()
         func findItem(in menu: NSMenu) -> (NSMenu, Int)? {
             for (index, item) in menu.items.enumerated() {
@@ -655,7 +661,7 @@ final class UnifiedTopicProbe {
         actions.append("Toolbar menu \(layout.rawValue): \(items)")
         guard tracking.performed else { throw TestRuntime.failure("Missing toolbar menu item \(title), menus=\(items)") }
         _ = try await wait("selected toolbar layout " + title) {
-            guard let (owner, button) = self.find("unified.layout.menu"), owner.strings(button).contains(title) else { return nil as Bool? }
+            guard let (owner, button) = self.find("topic-layout-menu"), owner.strings(button).contains(title) else { return nil as Bool? }
             return true
         }
         if !tracking.menus.isEmpty {
@@ -738,10 +744,10 @@ final class UnifiedTopicProbe {
     }
 
     private func content() async throws {
-        for layout: UnifiedTopicResultLayout in [.cover, .row, .expandedRow, .card] {
+        for layout: SearchResultLayout in [.cover, .row, .expandedRow, .card] {
             try await selectLayout(layout)
             if layout == .cover { _ = try await control("unified.cover.", prefix: true) }
-            checks.append("Activated " + layout.rawValue + " display from the window toolbar menu")
+            checks.append("Activated " + layout.rawValue + " display from the window toolbar")
         }
         try await selectLayout(.cover)
         let (beforePage, oldIdentity) = try await readingGeometry("Before page change")
@@ -754,7 +760,7 @@ final class UnifiedTopicProbe {
         checks.append("Second results page includes the unclassified book")
         try await activate("Atlas 36", role: "AXButton")
         _ = try await control(localizer.string(.fetchMetadata))
-        try expect(find("unified.layout.menu") == nil, "Topic layout menu is absent from book details")
+        try expect(find("topic-layout-", prefix: true) == nil, "Topic layout menu is absent from book details")
         await pause(500)
         let back = try await wait("book toolbar Back") {
             self.input.elements(self.input.window).first {
@@ -767,9 +773,8 @@ final class UnifiedTopicProbe {
         _ = try await wait("book dismissal") { self.find(self.localizer.string(.fetchMetadata)) == nil ? true : nil }
         _ = try await control("unified.hero.identity")
         _ = try await control("Atlas 36")
-        let (modeOwner, modeControl) = try await control("unified.layout.menu")
-        try expect(modeOwner.strings(modeControl).contains(localizer.string(.unifiedTopicCovers)),
-                   "Returning from the book restores the selected toolbar menu layout")
+        _ = try await control("topic-layout-", prefix: true)
+        _ = try await control("unified.cover.", prefix: true)
         let afterBack = try await rect("unified.nav")
         measure(abs(afterBack.midX - afterPage.midX) < 3, "Book return keeps Hero height", "\(afterPage) -> \(afterBack)")
         checks.append("Opening a book and returning restores the overview page")

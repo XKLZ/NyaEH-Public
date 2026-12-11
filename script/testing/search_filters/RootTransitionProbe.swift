@@ -344,7 +344,7 @@ extension SearchToolbarProbe {
         try await Task.sleep(for: .milliseconds(350))
         driver.key(36, characters: "\r")
         try await Task.sleep(for: .milliseconds(300))
-        if input.find("unified.layout.menu") == nil, picker.find("unified.chooser.search") != nil {
+        if input.find("topic-layout-", prefix: true) == nil, picker.find("unified.chooser.search") != nil {
             // Some hosts keep key events on the parent while presenting a
             // sheet. Click the sole visible result through its owning table.
             let tables = [driver, picker].compactMap { $0.window.contentView }.flatMap(input.views)
@@ -354,10 +354,10 @@ extension SearchToolbarProbe {
                 WindowInput(window: owner).click(at: table.convert(.init(x: row.minX + 40, y: row.midY), to: nil))
             }
         }
-        for _ in 0..<50 where input.find("unified.layout.menu") == nil { try await Task.sleep(for: .milliseconds(25)) }
-        try await select(localizer.string(.unifiedTopicCovers), from: control("unified.layout.menu"))
+        for _ in 0..<50 where input.find("topic-layout-", prefix: true) == nil { try await Task.sleep(for: .milliseconds(25)) }
+        try await selectTopicLayout(.cover)
         try await press("unified.back")
-        try require(input.find("unified.layout.menu") == nil && input.find("unified.entry.character") != nil,
+        try require(input.find("topic-layout-", prefix: true) == nil && input.find("unified.entry.character") != nil,
                     "Debug topic toolbar did not return to its root layout")
         if let reducedMotionFailure { throw reducedMotionFailure }
     }

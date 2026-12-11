@@ -16,8 +16,8 @@ struct UnifiedTopicResultsTests {
     @Test("A retiring toolbar binding remains valid after dismissal without changing a new visit")
     func retiringLayoutMenu() throws {
         var current: UnifiedTopicVisit? = UnifiedTopicVisit(entry: .work(11))
-        let menu = UnifiedTopicLayoutMenu(visit: try #require(current), localizer: AppLocalizer(language: .en))
-        let layout = menu.$visit.layout
+        let visit = try #require(current)
+        let layout = Bindable(visit).layout
         layout.wrappedValue = .cover
         current = nil
         #expect(layout.wrappedValue == .cover)

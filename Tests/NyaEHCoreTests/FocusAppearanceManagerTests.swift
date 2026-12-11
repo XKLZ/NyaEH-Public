@@ -72,6 +72,25 @@ struct FocusAppearanceManagerTests {
         }
     }
 
+    @Test("Cover controls distinguish keyboard navigation from mouse focus and text editing")
+    func coverControlsFollowInput() {
+        var state = FocusAppearanceState()
+        let settings = FocusAppearanceAccessibilitySettings(fullKeyboardAccessEnabled: true)
+        #expect(!state.revealsFocusedControls(accessibility: settings))
+        state.receive(.tab)
+        #expect(state.revealsFocusedControls(accessibility: settings))
+        state.receive(.mouseDown(onEditableText: false))
+        #expect(!state.revealsFocusedControls(accessibility: settings))
+        state.receive(.textEditingBegan)
+        #expect(!state.revealsFocusedControls(accessibility: settings))
+        state.receive(.directionalNavigation)
+        #expect(state.revealsFocusedControls(accessibility: settings))
+        state.receive(.windowResignedKey)
+        #expect(!state.revealsFocusedControls(accessibility: settings))
+        #expect(state.revealsFocusedControls(accessibility: .init(voiceOverEnabled: true)))
+        #expect(state.revealsFocusedControls(accessibility: .init(switchControlEnabled: true)))
+    }
+
     @Test("Only ordinary Tab and Shift-Tab enable keyboard navigation")
     func tabPolicy() {
         #expect(FocusAppearanceEventPolicy.isNavigationTab(keyCode: 48, modifiers: []))

@@ -78,7 +78,8 @@ struct AdvancedSearchView: View {
     private var resultPresentationInput: SearchResultPresentationInput {
         SearchResultPresentationInput(
             items: pageItems,
-            layout: store.catalog.advancedSearchResultLayout
+            layout: store.catalog.advancedSearchResultLayout,
+            individualBooks: isCollectionMembersExpanded
         )
     }
 
@@ -405,7 +406,7 @@ struct AdvancedSearchView: View {
                 onPrimaryActivate: activateItem,
                 onCollectionMember: activateCollectionMember,
                 onCollectionDetails: { presentationID, item in
-                    guard store.catalog.advancedSearchResultLayout == .card,
+                    guard store.catalog.advancedSearchResultLayout.isGrid,
                           collectionPopoverState.presentation?.id == presentationID else { return }
                     openFullDetail(item)
                 },
@@ -726,7 +727,7 @@ struct AdvancedSearchView: View {
         position: SearchCollectionBrowsePosition
     ) {
         let memberID = position.focusedMemberID ?? book.id
-        guard store.catalog.advancedSearchResultLayout == .card,
+        guard store.catalog.advancedSearchResultLayout.isGrid,
               let collectionID = collectionPopoverState.presentation?.collectionID,
               let member = pageItems.first(where: { $0.id == "collection.\(collectionID)" })?
                 .books.first(where: { $0.id == memberID }) else { return }
@@ -971,7 +972,7 @@ struct AdvancedSearchView: View {
             showsPagination: FloatingPaginationPresentation.showsPagination(
                 itemCount: store.catalog.advancedSearchTotalCount
             ) && (!store.catalog.isCoverImageSearchActive || isCollectionMembersExpanded),
-            showsTrailingPanel: store.catalog.advancedSearchResultLayout == .card,
+            showsTrailingPanel: store.catalog.advancedSearchResultLayout.isGrid,
             localizer: localizer,
             resetsPageOnPageSizeChange: false
         ) {
@@ -1009,7 +1010,7 @@ struct AdvancedSearchView: View {
                 .accessibilityLabel(localizer.string(.advancedSearch))
         }
 
-        if store.catalog.advancedSearchResultLayout == .card {
+        if store.catalog.advancedSearchResultLayout.isGrid {
             Divider()
 
             Button {
@@ -1034,10 +1035,11 @@ struct AdvancedSearchView: View {
 
     private var viewCommandContext: NyaEHViewCommandContext {
         NyaEHViewCommandContext(
-            canIncreaseCardSize: store.catalog.advancedSearchResultLayout == .card && cardWidth < BookCardMetrics.maximumWidth,
+            canIncreaseCardSize: store.catalog.advancedSearchResultLayout.isGrid && cardWidth < BookCardMetrics.maximumWidth,
             increaseCardSize: { cardWidth = BookCardMetrics.normalizedWidth(cardWidth + BookCardMetrics.step) },
-            canDecreaseCardSize: store.catalog.advancedSearchResultLayout == .card && cardWidth > BookCardMetrics.minimumWidth,
+            canDecreaseCardSize: store.catalog.advancedSearchResultLayout.isGrid && cardWidth > BookCardMetrics.minimumWidth,
             decreaseCardSize: { cardWidth = BookCardMetrics.normalizedWidth(cardWidth - BookCardMetrics.step) },
+            supportsCoverLayout: true,
             layout: store.catalog.advancedSearchResultLayout,
             setLayout: { store.catalog.advancedSearchResultLayout = $0 },
             sortStrategy: nil,
@@ -1662,6 +1664,7 @@ struct SearchSuggestionSelection {
 struct SearchResultPresentationInput: Equatable {
     var items: [SearchDisplayItem]
     var layout: SearchResultLayout
+    var individualBooks = false
 }
 
 struct SearchResultPresentationSnapshot: Equatable {
@@ -1676,7 +1679,7 @@ struct SearchResultPresentationSnapshot: Equatable {
     init(input: SearchResultPresentationInput) {
         self.input = input
         entries = input.items.enumerated().map { index, item in
-            SearchResultPresentationEntry(index: index, source: item)
+            SearchResultPresentationEntry(index: index, source: item, groupsCoverEditions: input.layout == .cover && !input.individualBooks)
         }
         generation = UUID()
     }
@@ -1693,7 +1696,14 @@ struct SearchResultPresentationEntry: Identifiable, Equatable {
     let index: Int
     let source: SearchDisplayItem
 
-    var id: String { "entity.\(source.id)" }
+    let groupsCoverEditions: Bool
+
+    var id: String {
+        if groupsCoverEditions, case .book(let book) = source.item {
+            return "entity." + book.groupedCoverKey.stableID
+        }
+        return "entity.\(source.id)"
+    }
 }
 
 private struct SearchResultsView<TopContent: View>: View {
@@ -1744,7 +1754,7 @@ private struct SearchResultsView<TopContent: View>: View {
     private var coverPrefetchRequestsByItem: [[CoverPrefetchRequest]] {
         let pixelBucket: Int
         switch layout {
-        case .card:
+        case .card, .cover:
             let scale = CGFloat(NSScreen.main?.backingScaleFactor ?? 2)
             pixelBucket = CoverImageLoader.pixelBucket(for: cardMetrics.coverHeight * scale)
         case .row:
@@ -1759,7 +1769,7 @@ private struct SearchResultsView<TopContent: View>: View {
             case .book(let book):
                 books = [book]
             case .collection(let collectionItem):
-                books = layout == .card ? Array(collectionItem.books.prefix(3)) : []
+                books = Array(collectionItem.books.prefix(layout.collectionCoverCount))
             }
             var seenPaths: Set<String> = []
             return books.compactMap { book in
@@ -1894,7 +1904,7 @@ private struct SearchResultsView<TopContent: View>: View {
     @ViewBuilder
     private func content(viewport: CGSize) -> some View {
         switch layout {
-        case .card:
+        case .card, .cover:
             LazyVGrid(
                 columns: [
                     GridItem(.adaptive(minimum: cardMetrics.gridMinimumWidth, maximum: cardMetrics.gridMaximumWidth), spacing: 22, alignment: .top)
@@ -1907,7 +1917,7 @@ private struct SearchResultsView<TopContent: View>: View {
                     collectionAnchor(for: entry.source, viewport: viewport) {
                         LibraryDisplayItemCardButton(
                             item: item, titleDisplayMode: titleDisplayMode, localizer: localizer,
-                            metrics: cardMetrics, showsUnobstructedCover: true,
+                            metrics: cardMetrics, showsUnobstructedCover: true, coversOnly: layout == .cover,
                             selection: BookCardSelection(isSelected: isSelected(item), toggle: { onToggleSelection(item) }),
                             action: onPrimaryActivate
                         )
@@ -2121,6 +2131,7 @@ private struct SearchResultsView<TopContent: View>: View {
         if SearchPrimaryActivationPolicy.opensCollectionPopover(for: item.item, layout: layout) {
             SearchCollectionPopoverAnchor(
                 source: item,
+                coversOnly: layout == .cover,
                 state: collectionPopoverState,
                 isSearchActive: isSearchActive,
                 viewport: viewport,

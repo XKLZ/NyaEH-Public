@@ -64,7 +64,7 @@ struct UnifiedTopicHeroClick: Equatable {
     struct Position {
         var depth: CGFloat = 0
         var anchor: WorkTopicBookSlot.ID?
-        var layout: UnifiedTopicResultLayout
+        var layout: SearchResultLayout
         var pageSize: Int
         var page: Int
         var width: CGFloat
@@ -141,7 +141,7 @@ struct UnifiedTopicScrollPane<Content: View, Hero: View>: View {
     let margin: CGFloat
     @Binding var expansion: CGFloat
     let toggleID: Int
-    let layout: UnifiedTopicResultLayout
+    let layout: SearchResultLayout
     let page: Int
     let pageSize: Int
     let reading: UnifiedTopicReadingMemory
@@ -164,7 +164,7 @@ struct UnifiedTopicScrollPane<Content: View, Hero: View>: View {
 
     private struct Context: Equatable {
         let location: UnifiedTopicLocation
-        let layout: UnifiedTopicResultLayout
+        let layout: SearchResultLayout
         let page: Int
         let pageSize: Int
     }

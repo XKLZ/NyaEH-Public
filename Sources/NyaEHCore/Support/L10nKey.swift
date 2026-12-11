@@ -125,7 +125,6 @@ enum L10nKey: String, CaseIterable, Sendable {
     case unifiedTopicNoCharacters
     case unifiedTopicChooseWork
     case unifiedTopicWorkPicker
-    case unifiedTopicCovers
     case shelfPreview
     case shelfCurrent
     case shelfRedesign
@@ -558,6 +557,9 @@ enum L10nKey: String, CaseIterable, Sendable {
     case advancedSearch
     case advancedSearchActiveFilters
     case advancedSearchBroad
+    case advancedSearchCovers
+    case showCoverInfo
+    case showCoverFront
     case advancedSearchCards
     case advancedSearchClear
     case searchDateFilter

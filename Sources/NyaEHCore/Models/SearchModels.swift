@@ -53,6 +53,7 @@ enum BookSearchScope: String, CaseIterable, Identifiable, Codable, Hashable, Sen
 
 enum SearchResultLayout: String, CaseIterable, Identifiable, Codable, Sendable {
     case card
+    case cover
     case row
     case expandedRow
 
@@ -60,6 +61,7 @@ enum SearchResultLayout: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var titleKey: L10nKey {
         switch self {
+        case .cover: .advancedSearchCovers
         case .card: .advancedSearchCards
         case .row: .advancedSearchRows
         case .expandedRow: .advancedSearchExpanded
@@ -68,6 +70,7 @@ enum SearchResultLayout: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var systemImage: String {
         switch self {
+        case .cover: "photo"
         case .card: "square.grid.3x3"
         case .row: "list.bullet"
         case .expandedRow: "list.bullet.rectangle"
@@ -76,6 +79,16 @@ enum SearchResultLayout: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 extension SearchResultLayout {
+    var isGrid: Bool { self == .card || self == .cover }
+
+    var collectionCoverCount: Int {
+        switch self {
+        case .cover: 1
+        case .card: 3
+        case .row, .expandedRow: 0
+        }
+    }
+
     var searchToolbarSymbol: String { self == .card ? "square.grid.2x2" : systemImage }
 }
 
@@ -202,6 +215,13 @@ enum LibrarySearchEntityKey: Hashable, Sendable {
     }
 }
 
+extension LibraryBook {
+    /// A cover for a series member represents one logical edition slot within that series.
+    var groupedCoverKey: LibrarySearchEntityKey {
+        versionGroupID.map { .versionGroup(String($0)) } ?? .book(id)
+    }
+}
+
 struct LibrarySearchHit: Equatable, Sendable {
     var entityKey: LibrarySearchEntityKey
     var representativeBook: LibraryBook
@@ -294,7 +314,7 @@ struct SearchResultSelectionState: Equatable, Sendable {
 
 enum SearchPrimaryActivationPolicy {
     static func opensCollectionPopover(for item: LibraryDisplayItem, layout: SearchResultLayout) -> Bool {
-        guard layout == .card, case .collection = item else { return false }
+        guard layout.isGrid, case .collection = item else { return false }
         return true
     }
 

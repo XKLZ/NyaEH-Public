@@ -23,7 +23,7 @@ extension SearchToolbarProbe {
             guard !visible.isEmpty else { continue }
             // The combined AX button contains the cover, title, metadata and reader
             // action. Aim at the visible cover itself when checking a grid card.
-            let isCard = catalog.advancedSearchResultLayout == .card && rect.height > rect.width
+            let isCard = catalog.advancedSearchResultLayout.isGrid && rect.height > rect.width
             let point = CGPoint(x: visible.midX, y: isCard ? min(visible.maxY - 2, rect.maxY - rect.width / 2) : visible.midY)
             if point.x >= header.minX && point.x <= header.maxX && point.y < header.minY && point.y > window.frame.minY + 65 { return point }
         }

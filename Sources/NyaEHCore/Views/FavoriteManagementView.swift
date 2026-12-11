@@ -111,7 +111,7 @@ private struct FavoriteManagementResults: View {
     var body: some View {
         ScrollView {
             switch layout {
-            case .card:
+            case .card, .cover:
                 LazyVGrid(
                     columns: [
                         GridItem(.adaptive(minimum: BookCardMetrics.default.cardWidth + 26, maximum: BookCardMetrics.default.cardWidth + 46), spacing: 22, alignment: .top)

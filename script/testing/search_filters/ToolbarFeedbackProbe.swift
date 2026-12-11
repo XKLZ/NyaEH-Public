@@ -11,7 +11,7 @@ extension SearchToolbarProbe {
         try FileManager.default.createDirectory(at: states, withIntermediateDirectories: true)
         try await input.activateSearchTestWindow()
         try await Task.sleep(for: .milliseconds(600))
-        let layouts: [SearchResultLayout] = [.card, .row, .expandedRow]
+        let layouts = SearchResultLayout.allCases
         let ids = home ? ["home-shuffle", "root-task-center"] : layouts.map { "search-layout-" + $0.rawValue }
         for (index, id) in ids.enumerated() {
             if !home { catalog.advancedSearchResultLayout = layouts[(index + 1) % layouts.count] }

@@ -1,55 +1,5 @@
 import SwiftUI
 
-enum UnifiedTopicResultLayout: String, CaseIterable {
-    case cover, card, row, expandedRow
-
-    var titleKey: L10nKey {
-        switch self {
-        case .cover: .unifiedTopicCovers
-        case .card: SearchResultLayout.card.titleKey
-        case .row: SearchResultLayout.row.titleKey
-        case .expandedRow: SearchResultLayout.expandedRow.titleKey
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .cover: "rectangle.grid.3x2"
-        case .card: SearchResultLayout.card.systemImage
-        case .row: SearchResultLayout.row.systemImage
-        case .expandedRow: SearchResultLayout.expandedRow.systemImage
-        }
-    }
-}
-
-struct UnifiedTopicLayoutMenu: View {
-    @Bindable var visit: UnifiedTopicVisit
-    let localizer: AppLocalizer
-
-    var body: some View {
-        Menu {
-            Picker(localizer.string(.advancedSearchLayout), selection: $visit.layout) {
-                ForEach(UnifiedTopicResultLayout.allCases, id: \.self) { mode in
-                    Label(localizer.string(mode.titleKey), systemImage: mode.symbol)
-                        .tag(mode)
-                        .accessibilityIdentifier("unified.layout." + mode.rawValue)
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            .labelStyle(.titleAndIcon)
-        } label: {
-            RootToolbarMark.choice(visit.layout.symbol).label(localizer.string(.advancedSearchLayout), item: "unified-topic-layout")
-        }
-        .menuStyle(.button)
-        .buttonStyle(SearchToolbarButtonStyle(showsHover: true, rootItem: "unified-topic-layout"))
-        .menuIndicator(.hidden)
-        .help(localizer.string(visit.layout.titleKey))
-        .accessibilityValue(localizer.string(visit.layout.titleKey))
-        .accessibilityIdentifier("unified.layout.menu")
-    }
-}
-
 struct UnifiedTopicFooter: View {
     @Binding var page: Int
     @Binding var pageSize: Int
@@ -80,7 +30,7 @@ struct UnifiedTopicFooter: View {
 /// The topic owns the vertical scroller so both the Hero and these cells use the same viewport.
 struct UnifiedTopicResults: View {
     let slots: [WorkTopicBookSlot]
-    let layout: UnifiedTopicResultLayout
+    let layout: SearchResultLayout
     let page: Int
     let pageSize: Int
     let catalog: CatalogStore
@@ -131,19 +81,10 @@ struct UnifiedTopicResults: View {
 
     @ViewBuilder private func gridCell(_ slot: WorkTopicBookSlot) -> some View {
         if layout == .cover {
-            let title = BookTitleFormatter.displayTitle(for: slot.book, mode: titleDisplayMode)
-            Button { onSelectBook(slot.book) } label: {
-                BookCoverThumbnail(book: slot.book, width: metrics.cardWidth, height: SearchExpandedRowMetrics.coverHeight,
-                                   cornerRadius: SearchExpandedRowMetrics.coverCornerRadius, fitsEntireImage: true,
-                                   showsFitBackground: false)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .bookCardHoverSurface()
-            .accessibilityLabel(title)
-            .accessibilityIdentifier("unified.cover." + slot.book.id)
-            .help(title)
-            .contextMenu { bookMenu(slot.book) }
+            PureCoverBook(book: slot.book, titleDisplayMode: titleDisplayMode, localizer: localizer,
+                          metrics: metrics, coverHeight: SearchExpandedRowMetrics.coverHeight,
+                          cornerRadius: SearchExpandedRowMetrics.coverCornerRadius,
+                          accessibilityPrefix: "unified.cover.", action: onSelectBook)
         } else {
             BookCardButton(book: slot.book, titleDisplayMode: titleDisplayMode, localizer: localizer,
                            metrics: metrics, action: onSelectBook)

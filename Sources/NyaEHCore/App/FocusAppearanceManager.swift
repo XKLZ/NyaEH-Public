@@ -49,6 +49,10 @@ struct FocusAppearanceState: Equatable {
         }
     }
 
+    func revealsFocusedControls(accessibility: FocusAppearanceAccessibilitySettings) -> Bool {
+        mode == .keyboardNavigation || accessibility.requiresPersistentFocusEffect
+    }
+
     func hidesDefaultFocusEffect(accessibility: FocusAppearanceAccessibilitySettings) -> Bool {
         mode == .browsing && !accessibility.requiresPersistentFocusEffect
     }

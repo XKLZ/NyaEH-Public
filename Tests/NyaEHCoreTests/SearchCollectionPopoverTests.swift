@@ -4,10 +4,10 @@ import Testing
 
 @Suite("Search series member popover")
 struct SearchCollectionPopoverTests {
-    @Test("only collection cards use the series popover")
+    @Test("both grid layouts open collections in the series popover")
     func activationByLayout() {
         for layout in SearchResultLayout.allCases {
-            #expect(SearchPrimaryActivationPolicy.opensCollectionPopover(for: source().item, layout: layout) == (layout == .card))
+            #expect(SearchPrimaryActivationPolicy.opensCollectionPopover(for: source().item, layout: layout) == [.card, .cover].contains(layout))
             #expect(!SearchPrimaryActivationPolicy.opensCollectionPopover(for: .book(book(1)), layout: layout))
 
         }
@@ -61,11 +61,11 @@ struct SearchCollectionPopoverTests {
         #expect(state.returnSession == nil)
     }
 
-    @Test("member detail saves position and restores once at the matching laid-out anchor")
-    func detailReturn() throws {
+    @Test("member detail saves position and restores once at the matching laid-out anchor", arguments: [SearchResultLayout.card, .cover])
+    func detailReturn(layout: SearchResultLayout) throws {
         let source = source()
         let state = SearchCollectionPopoverState()
-        state.open(collectionID: "1", context: context())
+        state.open(collectionID: "1", context: context(layout: layout))
         let original = try #require(state.presentation)
         #expect(state.activateMember(
             presentationID: original.id, bookID: "2",
@@ -80,7 +80,7 @@ struct SearchCollectionPopoverTests {
         state.restoreAtAnchor(collectionID: "1")
         #expect(state.presentation == nil)
 
-        state.requestReturn(context: context(), items: [source])
+        state.requestReturn(context: context(layout: layout), items: [source])
         #expect(state.restoreRequestID == original.id)
         #expect(state.returnSession?.anchorID == "entity.collection.1")
         state.restoreAtAnchor(collectionID: "2")
@@ -94,7 +94,7 @@ struct SearchCollectionPopoverTests {
         dismissOriginal()
         #expect(state.presentation == restored)
         state.dismiss(presentationID: restored.id)
-        state.requestReturn(context: context(), items: [source])
+        state.requestReturn(context: context(layout: layout), items: [source])
         #expect(state.presentation == nil)
         #expect(state.restoreRequestID == nil)
     }
@@ -203,6 +203,12 @@ struct SearchCollectionPopoverTests {
     @Test("Tab and Shift-Tab cycle members and details without escaping the popover")
     func focusTraversal() {
         let ids = ["1", "2", "3"]
+        #expect(SearchCollectionPopoverFocus.next(after: .member("1"), backwards: false, memberIDs: ids, coversOnly: true) == .flip("1"))
+        #expect(SearchCollectionPopoverFocus.next(after: .favorite("1"), backwards: true, memberIDs: ids, coversOnly: true) == .flip("1"))
+        #expect(SearchCollectionPopoverFocus.next(after: .favorite("1"), backwards: false, memberIDs: ids,
+                                                 metadataIDs: ["1"], coversOnly: true) == .metadata("1"))
+        #expect(SearchCollectionPopoverFocus.next(after: .favorite("2"), backwards: false, memberIDs: ids,
+                                                 metadataIDs: ["1"], coversOnly: true) == .member("3"))
         #expect(SearchCollectionPopoverFocus.next(after: nil, backwards: false, memberIDs: ids) == .member("1"))
         #expect(SearchCollectionPopoverFocus.next(after: .member("1"), backwards: false, memberIDs: ids) == .member("2"))
         #expect(SearchCollectionPopoverFocus.next(after: .member("3"), backwards: false, memberIDs: ids) == .details)
@@ -291,6 +297,18 @@ struct SearchCollectionPopoverTests {
         #expect(!SearchCollectionPopoverMetrics.isAnchorVisible(CGRect(x: 10, y: -80, width: 120, height: 70), viewport: viewport))
         #expect(!SearchCollectionPopoverMetrics.isAnchorVisible(CGRect(x: 10, y: 510, width: 120, height: 70), viewport: viewport))
         #expect(SearchCollectionPopoverMetrics.isAnchorVisible(CGRect(x: 10, y: 24, width: 120, height: 70), viewport: viewport))
+    }
+
+    @Test("grouped cover keeps its identity when switching primary and individual editions stay distinct")
+    func coverEditionIdentity() {
+        func entry(_ id: Int64, individual: Bool) -> SearchResultPresentationEntry {
+            var edition = book(id)
+            edition.versionGroupID = 42
+            let hit = SearchDisplayItem(item: .book(edition), matchedBookIDs: [edition.id], otherVersionMatchedBookIDs: [])
+            return SearchResultPresentationSnapshot(input: .init(items: [hit], layout: .cover, individualBooks: individual)).entries[0]
+        }
+        #expect(entry(1, individual: false).id == entry(2, individual: false).id)
+        #expect(entry(1, individual: true).id != entry(2, individual: true).id)
     }
 
     @Test("every layout retains the series anchor and members from the current result")

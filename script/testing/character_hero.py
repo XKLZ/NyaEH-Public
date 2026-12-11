@@ -27,7 +27,7 @@ def build(root, products, output, log, run, sources=None):
 
 def finish(session, reports, running, probe=None):
     probe = probe or session.get('topicProbe', 'character-hero')
-    if probe not in ('character-hero', 'unified-topic', 'topic-scroll', 'search-filters', 'category-toolbar', 'management-toolbar', 'root-transitions', 'toolbar-resize'):
+    if probe not in ('character-hero', 'unified-topic', 'topic-scroll', 'search-filters', 'search-covers', 'category-toolbar', 'management-toolbar', 'root-transitions', 'toolbar-resize'):
         raise ValueError('Unknown window probe')
     capture = Path(session['data']) / probe
     marker = capture / 'result.json'

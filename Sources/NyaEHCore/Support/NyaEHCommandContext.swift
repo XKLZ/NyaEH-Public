@@ -28,6 +28,7 @@ struct NyaEHViewCommandContext {
     let increaseCardSize: @MainActor () -> Void
     let canDecreaseCardSize: Bool
     let decreaseCardSize: @MainActor () -> Void
+    var supportsCoverLayout = false
     let layout: SearchResultLayout?
     let setLayout: @MainActor (SearchResultLayout) -> Void
     let sortStrategy: TagSortStrategy?

@@ -110,7 +110,8 @@ struct BookCardView: View {
                 face
             }
             if current.mark || (catalog != nil && revealsActions) {
-                favoriteButton(for: current)
+                BookCardFavoriteButton(book: current, localizer: localizer, outerCornerRadius: showsUnobstructedCover ? 0 : 8)
+                    .focused($focus, equals: .favorite)
                     .frame(width: metrics.cardWidth, alignment: .trailing)
             }
             if showsStack {
@@ -142,8 +143,15 @@ struct BookCardView: View {
                          selection: selection, beforeNavigation: beforeGroupNavigation, showDetail: action)
         }
     }
+}
 
-    private func favoriteButton(for book: LibraryBook) -> some View {
+struct BookCardFavoriteButton: View {
+    let book: LibraryBook
+    let localizer: AppLocalizer
+    let outerCornerRadius: CGFloat
+    @Environment(\.bookCardCatalog) private var catalog
+
+    var body: some View {
         Button {
             catalog?.setCardMarked(!book.mark, book: book)
         } label: {
@@ -152,18 +160,16 @@ struct BookCardView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .frame(width: 27, height: 26)
                 .background(.regularMaterial, in: UnevenRoundedRectangle(
-                    bottomLeadingRadius: 10, topTrailingRadius: showsUnobstructedCover ? 0 : 8
+                    bottomLeadingRadius: 10, topTrailingRadius: outerCornerRadius
                 ))
         }
         .buttonStyle(.plain)
         .allowsHitTesting(catalog != nil)
         .disabled(catalog == nil)
-        .focused($focus, equals: .favorite)
         .help(localizer.string(book.mark ? .markedStatus : .toggleMarked))
         .accessibilityLabel(localizer.string(.toggleMarked))
         .accessibilityValue(book.mark ? localizer.string(.markedStatus) : "")
     }
-
 }
 
 struct CardReadButtonLabel: View {
@@ -304,13 +310,34 @@ struct BookCardTitleView: View {
     }
 }
 
-private extension BookCardEditionStack {
+extension BookCardEditionStack {
     func versionDescription(at index: Int, titleDisplayMode: BookTitleDisplayMode) -> String {
         let book = editions[index]
         let title = BookTitleFormatter.displayTitle(for: book, mode: titleDisplayMode)
         let labels = VersionLabelFormatter.labels(from: book.versionLabel)
         let position = (index + 1).formatted() + "/" + editions.count.formatted()
         return ([title] + labels + [position]).joined(separator: " · ")
+    }
+}
+
+struct BookCardMetadataStackLabel: View {
+    let metadata: BookCardMetadata
+    let depth: Int
+    let fields: BookCardFields
+    let localizer: AppLocalizer
+    let metrics: BookCardMetrics
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ForEach((1..<depth).reversed(), id: \.self) { layer in
+                RoundedRectangle(cornerRadius: BookCardMetrics.detailCornerRadius)
+                    .strokeBorder(.secondary.opacity(0.46))
+                    .mask(alignment: .top) { Rectangle().frame(height: 2) }
+                    .padding(.horizontal, CGFloat(layer) * 3)
+                    .offset(y: CGFloat(-layer) * 2)
+            }
+            BookCardMetadataRow(metadata: metadata, fields: fields, localizer: localizer, metrics: metrics)
+        }
     }
 }
 
@@ -323,6 +350,9 @@ struct BookCardMetadataStack: View {
     let focus: FocusState<BookCardControl?>.Binding
     let collectionFocus: FocusState<SearchCollectionPopoverFocus?>.Binding?
     let openRequest: Int
+    // A moving cover paints this label on its own face and keeps this control at rest.
+    var drawsLabel = true
+    var presentationChanged: ((Bool) -> Void)?
 
     @Environment(\.bookCardCatalog) private var catalog
     @Environment(\.bookCardActions) private var actions
@@ -333,17 +363,9 @@ struct BookCardMetadataStack: View {
     var body: some View {
         let current = stack.editions[0]
         let button = Button { showFromKeyboard() } label: {
-            ZStack(alignment: .bottom) {
-                ForEach((1..<stack.depth).reversed(), id: \.self) { layer in
-                    RoundedRectangle(cornerRadius: BookCardMetrics.detailCornerRadius)
-                        .strokeBorder(.secondary.opacity(0.46))
-                        .mask(alignment: .top) { Rectangle().frame(height: 2) }
-                        .padding(.horizontal, CGFloat(layer) * 3)
-                        .offset(y: CGFloat(-layer) * 2)
-                }
-                BookCardMetadataRow(metadata: BookCardMetadata(book: current), fields: fields, localizer: localizer, metrics: metrics)
-            }
-                .opacity(session?.isPresented == true ? 0 : 1)
+            BookCardMetadataStackLabel(metadata: BookCardMetadata(book: current), depth: stack.depth,
+                                       fields: fields, localizer: localizer, metrics: metrics)
+                .opacity(drawsLabel && session?.isPresented != true ? 1 : 0)
                 .frame(width: metrics.contentWidth, height: metrics.metadataHeight, alignment: .bottom)
                 .contentShape(Rectangle())
         }
@@ -372,6 +394,7 @@ struct BookCardMetadataStack: View {
                                           catalog: catalog, actions: actions)) })
         }
         .onChange(of: session?.isPresented) { _, presented in
+            presentationChanged?(presented == true)
             if presented == false { session = nil }
         }
         .background {
@@ -381,7 +404,10 @@ struct BookCardMetadataStack: View {
                 }
             }
         }
-        .onDisappear { session?.sourceLeft() }
+        .onDisappear {
+            session?.sourceLeft()
+            presentationChanged?(false)
+        }
         if let collectionFocus {
             button.focused(collectionFocus, equals: .metadata(current.id))
         } else {
@@ -499,6 +525,7 @@ private struct EditionDeckCards: View {
                     .accessibilityValue(BookCardMetadataRow(metadata: BookCardMetadata(book: edition), fields: .metadata,
                                                             localizer: localizer).descriptions.joined(separator: ", "))
                     .help(title)
+                    .accessibilityIdentifier("edition.deck.option." + edition.id)
                 }
                 .id(edition.id)
                 .zIndex(Double(stack.editions.count - index))
@@ -925,25 +952,40 @@ struct LibraryDisplayItemCardButton: View {
     let localizer: AppLocalizer
     var metrics: BookCardMetrics = .default
     var showsUnobstructedCover = false
+    var coversOnly = false
     var selection: BookCardSelection?
     let action: (LibraryDisplayItem) -> Void
+    @FocusState private var seriesFocused: Bool
 
     var body: some View {
         switch item {
         case .book(let book):
-            BookCardButton(book: book, titleDisplayMode: titleDisplayMode, localizer: localizer, metrics: metrics,
-                           showsUnobstructedCover: showsUnobstructedCover, selection: selection) { action(.book($0)) }
+            if coversOnly {
+                PureCoverBook(book: book, titleDisplayMode: titleDisplayMode, localizer: localizer,
+                                metrics: metrics, selection: selection) { action(.book($0)) }
+            } else {
+                BookCardButton(book: book, titleDisplayMode: titleDisplayMode, localizer: localizer, metrics: metrics,
+                               showsUnobstructedCover: showsUnobstructedCover, selection: selection) { action(.book($0)) }
+            }
         case .collection(let collection):
             let card = Button { action(item) } label: {
-                CollectionCardView(item: collection, titleDisplayMode: titleDisplayMode, language: localizer.language, metrics: metrics,
-                                   showsUnobstructedCover: showsUnobstructedCover)
-                    .equatable()
+                if coversOnly {
+                    SearchSeriesCover(collection: collection, metrics: metrics)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(collection.collection.name)
+                } else {
+                    CollectionCardView(item: collection, titleDisplayMode: titleDisplayMode, language: localizer.language, metrics: metrics,
+                                       showsUnobstructedCover: showsUnobstructedCover)
+                        .equatable()
+                }
             }
             .buttonStyle(.plain)
-            Group {
+            .focused($seriesFocused)
+            .accessibilityIdentifier("search.collection." + collection.id)
+            let interactiveCard = Group {
                 if let selection {
                     card.searchBatchSelection(isSelected: selection.isSelected, localizer: localizer,
-                                              commandClickHeight: metrics.coverHeight + metrics.contentSpacing + metrics.regularTitleHeight,
+                                              commandClickHeight: coversOnly ? metrics.coverHeight : metrics.coverHeight + metrics.contentSpacing + metrics.regularTitleHeight,
                                               onToggle: selection.toggle)
                 } else {
                     card
@@ -959,7 +1001,11 @@ struct LibraryDisplayItemCardButton: View {
                     }
                 }
             }
-            .bookCardHoverSurface()
+            if coversOnly {
+                interactiveCard.help(collection.collection.name)
+            } else {
+                interactiveCard.bookCardHoverSurface()
+            }
         }
     }
 }

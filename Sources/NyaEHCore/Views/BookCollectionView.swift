@@ -296,19 +296,21 @@ struct BookCoverThumbnail: View {
     let cornerRadius: CGFloat
     let fitsEntireImage: Bool
     let showsFitBackground: Bool
+    var reservesCanvas: Bool = true
     let perspectivePreview: Bool
 
     @Environment(\.coverPrivacyRule) private var privacy
     @State private var loadedCover: LoadedCoverState?
 
     init(book: LibraryBook, width: CGFloat, height: CGFloat, cornerRadius: CGFloat, fitsEntireImage: Bool = false,
-         showsFitBackground: Bool = true, perspectivePreview: Bool = false) {
+         showsFitBackground: Bool = true, perspectivePreview: Bool = false, reservesCanvas: Bool = true) {
         self.book = book
         self.width = width
         self.height = height
         self.cornerRadius = cornerRadius
         self.fitsEntireImage = fitsEntireImage
         self.showsFitBackground = showsFitBackground
+        self.reservesCanvas = reservesCanvas
         self.perspectivePreview = perspectivePreview
 
         let pixelBucket = Self.targetPixelBucket(width: width, height: height)
@@ -371,7 +373,7 @@ struct BookCoverThumbnail: View {
                     .frame(width: width, height: height)
             }
         }
-        .frame(width: width, height: height, alignment: showsFitBackground ? .center : .leading)
+        .frame(width: reservesCanvas ? width : nil, height: reservesCanvas ? height : nil, alignment: showsFitBackground ? .center : .leading)
         .background {
             if showsFitBackground && (image == nil || mode == .fit) {
                 RoundedRectangle(cornerRadius: cornerRadius).fill(.quaternary)

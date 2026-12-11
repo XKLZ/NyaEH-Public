@@ -8,7 +8,7 @@ enum UnifiedTopicEntry: Hashable {
 /// One visit lives as long as its navigation entry, including while a book covers the page.
 @MainActor @Observable final class UnifiedTopicVisit {
     let entry: UnifiedTopicEntry
-    var layout = UnifiedTopicResultLayout.card
+    var layout = SearchResultLayout.card
     var location: UnifiedTopicLocation?
     var retainedWork: WorkDetail?
     var retainedCharacter: CharacterDetail?
