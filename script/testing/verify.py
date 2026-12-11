@@ -715,7 +715,7 @@ def main():
             expire()
         return owned_runs.scratch(BASE, ROOT, sys.argv[3:])
     parser = argparse.ArgumentParser(prog='verify.sh', description='Use run for the full suite, or select a QA host or named scenario.')
-    parser.add_argument('command', nargs='?', choices=['run', 'import-sandbox', 'import-review', 'search-filters', 'search-covers', 'category-toolbar', 'management-toolbar', 'root-transitions', 'toolbar-resize', 'character-hero', 'unified-topic', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
+    parser.add_argument('command', nargs='?', choices=['run', 'import-sandbox', 'import-review', 'search-filters', 'search-covers', 'category-toolbar', 'management-toolbar', 'root-transitions', 'toolbar-resize', 'character-hero', 'unified-topic', 'topic-creators', 'topic-scroll', 'dev', 'status', 'finish', 'restart', 'cleanup'])
     parser.add_argument('value', nargs='?')
     parser.add_argument('--ui', action='store_true'); parser.add_argument('--sandbox', action='store_true')
     parser.add_argument('--startup-only', action='store_true'); parser.add_argument('--expired', action='store_true')
@@ -724,7 +724,7 @@ def main():
     args = parser.parse_args()
     if args.command is None and not (args.ui or args.sandbox or args.startup_only):
         parser.error('No verification ran. Choose a command or a host option (--ui, --sandbox or --startup-only).')
-    topic_fixtures = {'character-hero': 37, 'unified-topic': 37, 'topic-scroll': 37}
+    topic_fixtures = {'character-hero': 37, 'unified-topic': 37, 'topic-creators': 37, 'topic-scroll': 37}
     if args.reference_products and args.command not in ('topic-scroll', 'toolbar-resize'):
         parser.error('--reference-products requires topic-scroll or toolbar-resize')
     is_topic_probe = args.command in topic_fixtures

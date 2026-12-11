@@ -14,16 +14,22 @@ enum HeroFixture {
     static let c: Int64 = 103
     static let longName = "北境观测站的海岸绘图师阿澪"
     static let atlasName = "北境群岛图志"
+    static let longGroupName = "aurora cartography and illustration society"
+    private static let atlasGroups = [
+        "beacon", "blue sail", "cairn", "cobalt", "driftwood", "fjord", "gannet",
+        "islet studio", "kite", "lantern", "north wind", "oar", "petrel", "spring tide"
+    ]
 
     @MainActor
-    static func make(runtime: TestRuntime, seed: Bool) throws -> (NyaEHAppModel, DatabaseQueue) {
+    static func make(runtime: TestRuntime, seed: Bool, denseCreatorGroups: Bool) throws -> (NyaEHAppModel, DatabaseQueue) {
         let db = try DatabaseQueue(path: runtime.dataRoot.appending(path: "NyaEH.sqlite").path)
         try DatabaseMigrator.nyaeh.migrate(db)
         let books = SQLiteLibraryBookRepository(dbQueue: db)
         let tagRepo = SQLiteTagRepository(dbQueue: db)
         let relations = SQLiteWorkCharacterRepository(dbQueue: db)
         if seed {
-            try populate(runtime: runtime, db: db, books: books, tagRepo: tagRepo, relations: relations)
+            try populate(runtime: runtime, db: db, books: books, tagRepo: tagRepo, relations: relations,
+                         denseCreatorGroups: denseCreatorGroups)
         }
         let versions = SQLiteVersionGroupRepository(dbQueue: db)
         let service = BookLibraryService(bookRepository: books, metadataRepository: SQLiteGalleryMetadataRepository(dbQueue: db),
@@ -38,7 +44,8 @@ enum HeroFixture {
 
     @MainActor
     private static func populate(runtime: TestRuntime, db: DatabaseQueue, books: SQLiteLibraryBookRepository,
-                                 tagRepo: SQLiteTagRepository, relations: SQLiteWorkCharacterRepository) throws {
+                                 tagRepo: SQLiteTagRepository, relations: SQLiteWorkCharacterRepository,
+                                 denseCreatorGroups: Bool) throws {
         let assets = runtime.dataRoot.appending(path: "TagAssets/CharacterHero")
         try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
         var tags: [(Int64, String, String, String)] = [
@@ -48,6 +55,7 @@ enum HeroFixture {
             (104, "character", "aki", "秋"), (105, "character", "guest", "旅人")
         ]
         tags.append((crew, "parody", "crew", "远洋船员录"))
+        if denseCreatorGroups { tags.append((521, "artist", "birch", "Birch · 白桦")) }
         for id in crewMembers {
             tags.append((id, "character", "sailor-\(id)", "船员\(id)"))
         }
@@ -81,6 +89,10 @@ enum HeroFixture {
             let character = names[member.0]!
             var tokens = ["character:" + character]
             if let work = member.1 { tokens.append("parody:" + names[work]!) }
+            if index == 0 { tokens += ["artist:alba", "group:atlas press"] }
+            if index == 14 { tokens += ["artist:birch", "group:atlas press"] }
+            // A creator search from Atlas must find this Harbor edition too.
+            if denseCreatorGroups && index == 13 { tokens += ["artist:birch", "group:" + longGroupName] }
             let tagJSON = String(decoding: try JSONEncoder().encode(tokens), as: UTF8.self)
             let source = runtime.sourceRoot.appending(path: "QA-\(index + 1).cbz")
             try TestRuntime.validateSourceFile(source)
@@ -92,7 +104,11 @@ enum HeroFixture {
         for number in 21...36 {
             let source = runtime.sourceRoot.appending(path: "QA-\(number).cbz")
             try TestRuntime.validateSourceFile(source)
-            let tags = number == 36 ? ["parody:atlas"] : ["parody:atlas", "character:marin", "character:rune"]
+            var tags = number == 36 ? ["parody:atlas"] : ["parody:atlas", "character:marin", "character:rune"]
+            if denseCreatorGroups && number < 35 {
+                tags += ["group:" + longGroupName, "group:" + atlasGroups[number - 21]]
+                if number < 31 { tags.append("group:atlas press") }
+            }
             let json = String(decoding: try JSONEncoder().encode(tags), as: UTF8.self)
             let book = try books.insert(LibraryBook(title: "Atlas \(number)", coverPath: covers[number % 4].path,
                 hash: String(format: "%040x", number), filepath: source.path, fileCount: 2,

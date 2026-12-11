@@ -120,8 +120,12 @@ enum L10nKey: String, CaseIterable, Sendable {
     case unifiedTopicPreview
     case unifiedTopicFromWork
     case unifiedTopicFromCharacter
+    case unifiedUntaggedArtist
+    case unifiedUntaggedGroup
     case unifiedTopicOverview
     case unifiedTopicSearch
+    case unifiedTopicGoToArtist
+    case unifiedTopicGoToGroup
     case unifiedTopicNoCharacters
     case unifiedTopicChooseWork
     case unifiedTopicWorkPicker

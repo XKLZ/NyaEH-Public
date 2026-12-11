@@ -1,8 +1,31 @@
 import SwiftUI
 
-/// A single glass shell stays anchored to the leading edge while its two destinations open.
+enum UnifiedTopicSubpage: String, CaseIterable {
+    case overview, character, artist, group
+
+    var titleKey: L10nKey {
+        switch self {
+        case .overview: .unifiedTopicOverview
+        case .character: .tagCategoryCharacter
+        case .artist: .tagNamespaceArtist
+        case .group: .tagNamespaceGroup
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .overview: "square.grid.2x2"
+        case .character: "person.2"
+        case .artist: "paintbrush.pointed"
+        case .group: "person.3"
+        }
+    }
+}
+
+/// Keep the glass shell and keyboard focus mounted as the destination buttons unfold.
 struct UnifiedSubpageNavigation: View {
-    let isCharacter: Bool
+    let current: UnifiedTopicSubpage
+    let expandedWidth: CGFloat
     let hasWork: Bool
     let hasPeers: Bool
     let open: Bool
@@ -11,12 +34,12 @@ struct UnifiedSubpageNavigation: View {
     let onOpen: () -> Void
     let onExit: () -> Void
     let onClose: () -> Void
-    let onPage: (Bool) -> Void
+    let onPage: (UnifiedTopicSubpage) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
-    @State private var hovered: Bool?
-    @State private var keyboardOption: Bool?
+    @State private var hovered: UnifiedTopicSubpage?
+    @State private var keyboardOption: UnifiedTopicSubpage?
     @State private var ignoreHoverUntilExit = false
     @State private var pointerInside = false
     @State private var pressedWhileFolded = false
@@ -25,15 +48,15 @@ struct UnifiedSubpageNavigation: View {
     private static let inset: CGFloat = 3
     static func expandedWidth(for localizer: AppLocalizer) -> CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        let longest = [localizer.string(.unifiedTopicOverview), localizer.string(.tagCategoryCharacter)].map {
-            ($0 as NSString).size(withAttributes: [.font: font]).width
+        let longest = UnifiedTopicSubpage.allCases.map {
+            (localizer.string($0.titleKey) as NSString).size(withAttributes: [.font: font]).width
         }.max() ?? 0
-        return 2 * max(76, ceil(longest) + 37) + 2 * inset
+        return CGFloat(UnifiedTopicSubpage.allCases.count) * max(76, ceil(longest) + 37) + 2 * inset
     }
 
-    private var optionWidth: CGFloat { (Self.expandedWidth(for: localizer) - 2 * Self.inset) / 2 }
-    private var target: Bool { keyboardOption ?? hovered ?? isCharacter }
-    private var width: CGFloat { open ? Self.expandedWidth(for: localizer) : Self.height }
+    private var optionWidth: CGFloat { (expandedWidth - 2 * Self.inset) / CGFloat(UnifiedTopicSubpage.allCases.count) }
+    private var target: UnifiedTopicSubpage { keyboardOption ?? hovered ?? current }
+    private var width: CGFloat { open ? expandedWidth : Self.height }
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -43,12 +66,11 @@ struct UnifiedSubpageNavigation: View {
                 .allowsHitTesting(false)
 
             // Hit targets and focus take their final geometry immediately. Only the
-            // artwork springs between widths, so a fading 158 pt shell can never
+            // artwork springs between widths, so a fading expanded shell can never
             // masquerade as the new 38 pt trigger in AppKit's accessibility tree.
             if open {
                 HStack(spacing: 0) {
-                    optionButton(false)
-                    optionButton(true)
+                    ForEach(UnifiedTopicSubpage.allCases, id: \.self) { optionButton($0) }
                 }
                 .padding(.horizontal, Self.inset)
             } else {
@@ -60,9 +82,9 @@ struct UnifiedSubpageNavigation: View {
                 }
                 .buttonStyle(.plain).focusable(false)
                 .frame(width: Self.height, height: Self.height)
-                .accessibilityLabel(title(isCharacter))
+                .accessibilityLabel(localizer.string(current.titleKey))
                 .accessibilityIdentifier("unified.nav")
-                .help(title(isCharacter))
+                .help(localizer.string(current.titleKey))
             }
         }
         .frame(width: width, height: Self.height, alignment: .leading)
@@ -86,7 +108,9 @@ struct UnifiedSubpageNavigation: View {
                 onPoint: { point in
                     guard visible else { return }
                     if !open && !ignoreHoverUntilExit { onOpen() }
-                    let value = point.x >= Self.inset + optionWidth
+                    let pages = UnifiedTopicSubpage.allCases
+                    let index = Int((point.x - Self.inset) / optionWidth)
+                    let value = pages[min(max(0, index), pages.count - 1)]
                     if open && keyboardOption == nil && hovered != value { hovered = value }
                 }, onInsideMouseDown: {
                     guard visible else { return }
@@ -125,7 +149,7 @@ struct UnifiedSubpageNavigation: View {
             if !value { hovered = nil; keyboardOption = nil }
         }
         // The containing shell owns keyboard focus in BOTH states. It survives
-        // replacing its current-icon button with the two clickable segments.
+        // replacing its current-icon button with the destination buttons.
         .transaction { $0.animation = nil }
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
@@ -137,13 +161,12 @@ struct UnifiedSubpageNavigation: View {
             if open {
                 highlight
                 HStack(spacing: 0) {
-                    optionLabel(false)
-                    optionLabel(true)
+                    ForEach(UnifiedTopicSubpage.allCases, id: \.self) { optionLabel($0) }
                 }
                 .padding(.horizontal, Self.inset)
                 .transition(.opacity)
             } else {
-                Image(systemName: symbol(isCharacter))
+                Image(systemName: current.symbol)
                     .frame(width: Self.height, height: Self.height)
                     .transition(.opacity)
             }
@@ -159,56 +182,62 @@ struct UnifiedSubpageNavigation: View {
     }
 
     private var highlight: some View {
-        let left: CGFloat = target ? optionWidth : 0
-        let right: CGFloat = target ? 0 : optionWidth
-        let reach: Animation? = reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.12)
-        let follow: Animation? = reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.18)
-        return HStack(spacing: 0) {
-            Color.clear.frame(width: left).animation(target ? follow : reach, value: target)
-            Capsule().fill(.primary.opacity(0.10))
-                .overlay { Capsule().strokeBorder(.primary.opacity(0.10), lineWidth: 0.65) }
-            Color.clear.frame(width: right).animation(target ? reach : follow, value: target)
-        }
-        .padding(Self.inset)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        let index = UnifiedTopicSubpage.allCases.firstIndex(of: target) ?? 0
+        return Capsule().fill(.primary.opacity(0.10))
+            .overlay { Capsule().strokeBorder(.primary.opacity(0.10), lineWidth: 0.65) }
+            .frame(width: optionWidth, height: Self.height - 2 * Self.inset)
+            .offset(x: Self.inset + CGFloat(index) * optionWidth)
+            .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.10), value: target)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
-    private func optionLabel(_ character: Bool) -> some View {
-        Label(title(character), systemImage: symbol(character))
+    private func optionLabel(_ page: UnifiedTopicSubpage) -> some View {
+        Group {
+            if expandedWidth < Self.expandedWidth(for: localizer) {
+                Image(systemName: page.symbol)
+            } else {
+                Label(localizer.string(page.titleKey), systemImage: page.symbol)
+            }
+        }
             .font(.system(size: NSFont.systemFontSize, weight: .medium))
             .lineLimit(1)
-            .foregroundStyle(available(character) ? .primary : .secondary)
+            .foregroundStyle(available(page) ? .primary : .secondary)
             .frame(width: optionWidth, height: Self.height - 2 * Self.inset)
     }
 
-    private func optionButton(_ character: Bool) -> some View {
-        let reason = localizer.string(character ? .unifiedTopicNoCharacters : .unifiedTopicChooseWork)
+    private func optionButton(_ page: UnifiedTopicSubpage) -> some View {
+        let hint: L10nKey = switch page {
+        case .overview: .unifiedTopicChooseWork
+        case .character: .unifiedTopicNoCharacters
+        case .artist, .group: .unifiedTopicWorkPicker
+        }
+        let description = localizer.string(available(page) ? page.titleKey : hint)
         return Button {
-            if pressedWhileFolded || character == isCharacter {
+            if pressedWhileFolded || page == current {
                 pressedWhileFolded = false
                 keyboardOpen()
-            } else { select(character) }
+            } else { select(page) }
         } label: {
             Color.clear.frame(width: optionWidth, height: Self.height - 2 * Self.inset)
                 .contentShape(.capsule)
         }
         .buttonStyle(.plain).focusable(false)
-        .disabled(!available(character))
-        .accessibilityLabel(title(character))
-        .accessibilityAddTraits(character == isCharacter ? .isSelected : [])
-        .accessibilityIdentifier(character ? "unified.nav.character" : "unified.nav.overview")
-        .accessibilityHint(available(character) ? title(character) : reason)
-        .help(available(character) ? title(character) : reason)
+        .disabled(!available(page))
+        .accessibilityLabel(localizer.string(page.titleKey))
+        .accessibilityAddTraits(page == current ? .isSelected : [])
+        .accessibilityIdentifier("unified.nav." + page.rawValue)
+        .accessibilityHint(description)
+        .help(description)
     }
 
-    private func select(_ character: Bool) {
-        guard available(character) else { return }
+    private func select(_ page: UnifiedTopicSubpage) {
+        guard available(page) else { return }
         ignoreHoverUntilExit = pointerInside
         keyboardOption = nil
         hovered = nil
         onClose()
-        if character != isCharacter { onPage(character) }
+        if page != current { onPage(page) }
     }
 
     private func handle(_ key: KeyEquivalent) -> Bool {
@@ -220,8 +249,11 @@ struct UnifiedSubpageNavigation: View {
             hovered = nil
             onClose()
         } else if key == .leftArrow || key == .rightArrow {
-            let next = key == .rightArrow
-            keyboardOption = available(next) ? next : isCharacter
+            let pages = UnifiedTopicSubpage.allCases.filter(available)
+            if let index = pages.firstIndex(of: keyboardOption ?? current) {
+                let next = min(max(0, index + (key == .rightArrow ? 1 : -1)), pages.count - 1)
+                keyboardOption = pages[next]
+            }
             onOpen()
         } else if key == .return || key == .space {
             if open { select(target) } else { keyboardOpen() }
@@ -229,18 +261,12 @@ struct UnifiedSubpageNavigation: View {
         return true
     }
 
-    private func available(_ character: Bool) -> Bool {
-        character == isCharacter || (character ? hasPeers : hasWork)
+    private func available(_ page: UnifiedTopicSubpage) -> Bool {
+        page == current || (page == .character ? hasPeers : hasWork)
     }
-
-    private func title(_ character: Bool) -> String {
-        localizer.string(character ? .tagCategoryCharacter : .unifiedTopicOverview)
-    }
-
-    private func symbol(_ character: Bool) -> String { character ? "person.2" : "square.grid.2x2" }
 
     private func keyboardOpen() {
-        keyboardOption = isCharacter
+        keyboardOption = current
         hovered = nil
         focused = true
         onOpen()

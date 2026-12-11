@@ -24,25 +24,23 @@ final class UnifiedTopicProbe {
     private let database: DatabaseQueue
     private let catalog: CatalogStore
     private let localizer: AppLocalizer
-    private let characterOnly: Bool
-    private let scrollSample: Bool
+    private let probe: String
     private var input: WindowInput!
     private var checks: [String] = []
     private var errors: [String] = []
     private var actions: [String] = []
     private var bookBackDiagnostic: [String: Any]?
 
-    init(runtime: TestRuntime, database: DatabaseQueue, catalog: CatalogStore, localizer: AppLocalizer, characterOnly: Bool, scrollSample: Bool) {
+    init(runtime: TestRuntime, database: DatabaseQueue, catalog: CatalogStore, localizer: AppLocalizer, probe: String) {
         self.runtime = runtime
         self.database = database
         self.catalog = catalog
         self.localizer = localizer
-        self.characterOnly = characterOnly
-        self.scrollSample = scrollSample
+        self.probe = probe
     }
 
     private var captures: URL {
-        runtime.dataRoot.appending(path: scrollSample ? "topic-scroll" : (characterOnly ? "character-hero" : "unified-topic"))
+        runtime.dataRoot.appending(path: probe)
     }
     private func pause(_ ms: Int = 300) async {
         try? await Task.sleep(for: .milliseconds(ms))
@@ -81,12 +79,14 @@ final class UnifiedTopicProbe {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             try runtime.writeReady()
-            if scrollSample {
+            if probe == "topic-creators" {
+                try await creatorSubpages()
+            } else if probe == "topic-scroll" {
                 await scenario("scroll-sample") { try await self.scrollComparison() }
             } else {
                 await scenario("formal-character") { try await self.formalCharacter() }
                 await scenario("single-character") { try await self.singleCharacter() }
-                if !characterOnly {
+                if probe == "unified-topic" {
                     await scenario("formal-work") { try await self.formalWork() }
                     await debugScenarios()
                 }
@@ -267,7 +267,7 @@ final class UnifiedTopicProbe {
         }
         if table.selectedRow == 3 { await clickSidebar(table, row: 0) }
         await clickSidebar(table, row: 3)
-        try await activate(localizer.string(tab.titleKey), role: "AXCheckBox")
+        try await activate("category-page-" + tab.rawValue)
         try await activate(name + ",", prefix: true, role: "AXButton")
         _ = try await control("unified.nav")
         _ = try await control("topic-layout-", prefix: true)
@@ -277,7 +277,7 @@ final class UnifiedTopicProbe {
 
     private func backToCategory(_ tab: TagCategoryTab) async throws {
         try await activate("unified.back")
-        _ = try await control(localizer.string(tab.titleKey), role: "AXCheckBox")
+        _ = try await control("category-page-" + tab.rawValue)
         try expect(find("unified.nav") == nil && find("topic-layout-", prefix: true) == nil,
                    "Formal topic returns to the source " + tab.namespace + " category")
     }
@@ -394,6 +394,277 @@ final class UnifiedTopicProbe {
             "metrics": "Window-only ScreenCaptureKit complete-frame PTS. Main Mach thread user+system CPU, including input delivery. One warmup excluded."]
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
             .write(to: captures.appending(path: "scroll-metrics.json"), options: .atomic)
+    }
+
+    private func creatorSubpages() async throws {
+        try await category(.parody, open: HeroFixture.atlasName)
+        try await selectLayout(.cover)
+        guard let first = catalog.books.first(where: { $0.title == "marin 01" }),
+              let second = catalog.books.first(where: { $0.title == "rune 15" }) else {
+            throw TestRuntime.failure("Missing creator fixture books")
+        }
+        let alba = "unified.cover." + first.id
+        let birch = "unified.cover." + second.id
+        func card(_ kind: String, _ name: String) async throws -> String {
+            let id = try await database.read { db in
+                try Int64.fetchOne(db, sql: "SELECT id FROM tags WHERE raw_value = ?", arguments: [kind + ":" + name])
+            }
+            guard let id else { throw TestRuntime.failure("Missing creator fixture " + name) }
+            return "unified." + kind + "." + String(id)
+        }
+        let albaCard = try await card("artist", "alba")
+        let birchCard = try await card("artist", "birch")
+
+        let original = input.window.frame
+        input.window.setContentSize(.init(width: 760, height: 690))
+        await pause()
+        try await clickClosedNavigation()
+        for key in ["overview", "character", "artist", "group"] {
+            let frame = try await rect("unified.nav." + key)
+            try expect(!frame.isEmpty && input.window.frame.contains(frame), "Narrow window contains " + key + " button")
+        }
+        input.key(124, characters: "\u{f703}")
+        input.key(124, characters: "\u{f703}")
+        input.key(36, characters: "\r")
+        _ = try await control(alba)
+        _ = try await control("unified.artist.untagged")
+        try expect(find(birch) == nil, "Keyboard opens the first artist and limits its books")
+        input.window.setFrame(original, display: true)
+        await pause(450)
+        let a = try await rect(albaCard), b = try await rect(birchCard)
+        let u = try await rect("unified.artist.untagged"), nav = try await rect("unified.nav")
+        actions.append("Resized artist frames: \(a), \(b), \(u)")
+        try expect(abs(a.midY - b.midY) < 1 && abs(b.midY - u.midY) < 1 && a.minX > nav.maxX
+                   && abs(a.midY - nav.midY) < 2 && a.width >= 112
+                   && abs(a.width - b.width) <= 1 && abs(u.width - b.width) <= 1,
+                   "Sparse artists share one equal-width row beside the compact navigation")
+        try await activate("unified.artist.untagged")
+        let selectedUntagged = try await rect("unified.artist.untagged")
+        try expect(abs(selectedUntagged.width - u.width) < 1 && abs(selectedUntagged.height - u.height) < 1,
+                   "The last artist retains the resized card dimensions on selection")
+        try await photo("artist-single-row")
+        try await creatorMenu("unified.artist.untagged", kind: "作者", searchable: false)
+        try await activate(albaCard)
+        input.key(124, characters: "\u{f703}")
+        input.key(36, characters: "\r")
+        _ = try await control(birch)
+        let selected = try await rect(birchCard)
+        try expect(abs(selected.width - b.width) < 0.5 && abs(selected.height - b.height) < 0.5,
+                   "Right arrow and Return switch artist without changing the card footprint")
+        try await openBookAndTraceBack(birch, returnTitle: HeroFixture.atlasName, restoredControl: birch)
+        try expect(find(alba) == nil, "Book return restores the selected artist")
+
+        try await switchTab("group")
+        _ = try await control(alba)
+        _ = try await control(birch)
+        let atlasCard = try await card("group", "atlas press")
+        let longCard = try await card("group", HeroFixture.longGroupName)
+        let shortCard = try await card("group", "beacon")
+        let otherShortCard = try await card("group", "blue sail")
+        try await creatorRailGeometry(first: atlasCard, long: longCard, short: shortCard, otherShort: otherShortCard, firstBook: alba)
+        // Scroll the real, window-local rail to the last card.
+        let rail = try await rect("unified.creatorSelector")
+        for _ in 0..<12 {
+            if let (owner, button) = find("unified.group.untagged"), rail.contains(owner.frame(button)) { break }
+            try input.wheel(at: .init(x: rail.midX, y: rail.midY + 8), horizontal: -210)
+            await pause(100)
+        }
+        let last = try await rect("unified.group.untagged")
+        try expect(rail.insetBy(dx: -1, dy: -1).contains(last), "Horizontal scrolling reveals the final group in the Hero")
+        try await photo("group-scroll-end")
+        try await activate("unified.group.untagged")
+        try expect(find(alba) == nil && find(birch) == nil, "Untagged group excludes credited books")
+        try await switchTab("artist")
+        _ = try await control(birch)
+        try expect(find(alba) == nil, "Artist selection survives switching dimensions")
+        try await switchTab("group")
+        try expect(find(alba) == nil && find(birch) == nil, "Untagged group selection is remembered")
+        let restoredRail = try await rect("unified.creatorSelector")
+        let restoredCard = try await rect("unified.group.untagged")
+        try expect(restoredRail.insetBy(dx: -1, dy: -1).contains(restoredCard), "Restoring a group scrolls its selected card into view")
+
+        input.window.setFrame(original, display: true)
+        try await backToCategory(.parody)
+        try await category(.character, open: HeroFixture.longName)
+        try await activate("unified.nav")
+        for key in ["artist", "group"] {
+            let (owner, control) = try await control("unified.nav." + key)
+            try expect(owner.isEnabled(control) == false, key + " requires a selected work")
+        }
+        input.key(53, characters: "\u{1b}")
+        try await activate("unified.scope.work." + String(HeroFixture.atlas))
+        try await selectLayout(.cover)
+        try await switchTab("artist")
+        try await activate(birchCard)
+        _ = try await control(birch)
+        try await switchTab("group")
+        _ = try await control(alba)
+        _ = try await control(birch)
+        checks.append("Both creator pages include editions outside the entry character in the selected work")
+
+        try await creatorMenu(longCard, kind: "社团", searchable: true, photoName: "group-context-menu")
+        try expect(find(alba) != nil, "Dismissing a secondary click on another group preserves the current books")
+        try await creatorMenu(longCard, kind: "社团", searchable: true, chooseSearch: true)
+        try await verifyCreatorSearch(kind: "group", name: HeroFixture.longGroupName, total: 15)
+        try await category(.parody, open: HeroFixture.atlasName)
+        try await switchTab("artist")
+        try await creatorMenu(birchCard, kind: "作者", searchable: true, chooseSearch: true)
+        try await verifyCreatorSearch(kind: "artist", name: "birch", total: 2)
+    }
+
+    private func creatorRailGeometry(first: String, long: String, short: String, otherShort: String, firstBook: String) async throws {
+        let compact = try await rect("unified.creatorSelector")
+        let a = try await rect(first), b = try await rect(long), c = try await rect(short), d = try await rect(otherShort)
+        let rowDistance = abs(a.midY - b.midY)
+        actions.append("Group frames: first=\(a), long=\(b), short=\(c), otherShort=\(d)")
+        try expect(abs(rowDistance - 36) <= 1 && abs(a.midY - c.midY) < 1 && abs(c.width - d.width) <= 1
+                   && abs(c.minX - a.maxX - 6) <= 1
+                   && b.width > a.width && abs(a.height - 30) <= 1 && abs(a.height - b.height) < 1,
+                   "Dense groups use two 30 pt rows with a 6 pt gap and only the long card widens")
+        let (owner, button) = try await control(first)
+        try expect(owner.strings(button).contains(localizer.workDetailBookCount(12)), "The count is independently accessible with two digits")
+        try await photo("group-double-row")
+        try await activate("unified.hero.identity")
+        _ = try await control("unified.search")
+        await pause(400)
+        let expanded = try await rect("unified.creatorSelector"), search = try await rect("unified.search")
+        let logo = try await rect("unified.hero.identity")
+        try expect(expanded.minX > search.maxX && expanded.midY < logo.minY && abs(expanded.midY - search.midY) < 50,
+                   "Expanded groups sit at the lower right beside the work introduction")
+        try await photo("group-double-row-expanded")
+        try await wheel(-110, in: "unified.hero.identity")
+        await pause(300)
+        let middle = try await rect("unified.creatorSelector")
+        let middleLogo = try await rect("unified.hero.identity")
+        let middleNav = try await rect("unified.nav")
+        try expect(middle != expanded && !middle.intersects(middleLogo) && !middle.intersects(middleNav),
+                   "During expansion the rail clears the work identity and navigation")
+        for (phase, rect) in [("compact", compact), ("intermediate", middle)] {
+            try expect(abs(rect.minX - expanded.minX) <= 1 && abs(rect.maxX - expanded.maxX) <= 1,
+                       "The " + phase + " selector matches both edges of the expanded selector")
+        }
+        try await wheel(-900, in: "unified.hero.identity")
+        await pause(250)
+        input.window.setContentSize(.init(width: 940, height: 690))
+        await pause(350)
+        let narrowCompact = try await rect("unified.creatorSelector")
+        try await activate("unified.hero.identity")
+        _ = try await control("unified.search")
+        await pause(250)
+        let narrowExpanded = try await rect("unified.creatorSelector")
+        try await clickClosedNavigation()
+        let visibleBesideNav = try await rect("unified.creatorSelector")
+        let openNav = try await rect("unified.nav.group")
+        try expect(visibleBesideNav == narrowExpanded && !openNav.intersects(visibleBesideNav),
+                   "The expanded Hero keeps its list visible when the open navigation fits")
+        input.key(53, characters: "\u{1b}")
+        _ = try await closedNavigationFrame()
+        try await wheel(-100, in: "unified.hero.identity")
+        await pause(250)
+        let narrowMiddle = try await rect("unified.creatorSelector")
+        try expect(narrowMiddle.midY != narrowCompact.midY && narrowMiddle.midY != narrowExpanded.midY
+                   && [narrowCompact, narrowMiddle].allSatisfy {
+                       abs($0.minX - narrowExpanded.minX) <= 1 && abs($0.maxX - narrowExpanded.maxX) <= 1
+                   }, "Both narrow-window rail edges stay fixed throughout expansion")
+        try await wheel(-900, in: "unified.hero.identity")
+        await pause(250)
+        try await activate(first)
+        input.key(125, characters: "\u{f701}")
+        input.key(49, characters: " ")
+        _ = try await wait("Space selects the long group") { self.find(firstBook) == nil ? true : nil }
+        let selected = try await rect(long), rail = try await rect("unified.creatorSelector")
+        let nav = try await rect("unified.nav")
+        actions.append("Narrow selection: card=\(selected), viewport=\(rail), nav=\(nav)")
+        try expect(rail.insetBy(dx: -1, dy: -1).contains(selected) && rail.minX > nav.maxX,
+                   "A narrow window keeps the selected long group fully visible beside the controls")
+        try await photo("group-narrow-long-name")
+        try input.wheel(at: .init(x: rail.midX, y: rail.midY + 8), horizontal: -120)
+        await pause(300)
+        let scrolled = try await rect(short)
+        try await photo("group-scroll-middle")
+        try await clickClosedNavigation()
+        let lastOption = try await rect("unified.nav.group")
+        try expect(lastOption.intersects(rail) && find("unified.creatorSelector") == nil,
+                   "The overlapping open navigation hides the list from accessibility and keeps its hit area")
+        input.key(53, characters: "\u{1b}")
+        _ = try await closedNavigationFrame()
+        let restored = try await rect(short)
+        try expect(abs(restored.minX - scrolled.minX) <= 1 && find(firstBook) == nil,
+                   "Closing the navigation restores the same scrolled list and group")
+    }
+
+    private func verifyCreatorSearch(kind: String, name: String, total: Int) async throws {
+        let constraint = SearchTagConstraint(namespace: kind, name: name, isExact: true)
+        _ = try await wait("exact global " + kind + " search for " + name) {
+            self.catalog.advancedSearchParsedQuery.requiredTags == [constraint]
+                && self.catalog.advancedSearchScope == .all && self.catalog.advancedSearchTotalCount == total
+                && self.find("unified.nav") == nil ? true : nil
+        }
+        try expect(catalog.advancedSearchResults.contains { $0.title == "marin 14" },
+                   "The " + kind + " menu searches outside the current work with the original tag")
+    }
+
+    private func creatorMenu(_ key: String, kind: String, searchable: Bool,
+                             chooseSearch: Bool = false, photoName: String? = nil) async throws {
+        let card = try await rect(key), window = input.window
+        let local = window.convertPoint(fromScreen: .init(x: card.midX, y: card.midY))
+        let searchTitle = localizer.string(.unifiedTopicSearch), destinationTitle = "跳转至" + kind
+        let tracking = MenuTracking()
+        var result: [String: Bool]?
+        var capture: Task<Void, Never>?
+        var captureError: String?
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+            object: nil, queue: .main) { note in MainActor.assumeIsolated {
+                if let menu = note.object as? NSMenu { tracking.menus.append(menu) }
+            } }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let deadline = ProcessInfo.processInfo.systemUptime + 6
+        // AppKit may enter a nested tracking loop. The timer runs in that loop too.
+        let timer = Timer(timeInterval: 0.12, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard let menu = tracking.menus.last, result == nil else { return }
+                if ProcessInfo.processInfo.systemUptime > deadline {
+                    menu.cancelTrackingWithoutAnimation()
+                    result = [:]
+                    return
+                }
+                guard let index = menu.items.firstIndex(where: { $0.title == searchTitle }),
+                      menu.item(withTitle: destinationTitle) != nil else { return }
+                if let photoName, capture == nil {
+                    let id = CGWindowID(window.windowNumber), size = window.frame.size
+                    let url = self.captures.appending(path: photoName + ".png")
+                    capture = Task.detached {
+                        do { try await WindowFrames.photographTrackingMenu(hostID: id, size: size, to: url) }
+                        catch {
+                            let message = error.localizedDescription
+                            RunLoop.main.perform(inModes: [.eventTracking, .common]) { captureError = message }
+                        }
+                    }
+                    return
+                }
+                if let photoName, captureError == nil,
+                   !FileManager.default.fileExists(atPath: self.captures.appending(path: photoName + ".png").path) { return }
+                result = [searchTitle: menu.items[index].isEnabled, destinationTitle: menu.item(withTitle: destinationTitle)!.isEnabled]
+                if chooseSearch && menu.items[index].isEnabled { menu.performActionForItem(at: index) }
+                menu.cancelTrackingWithoutAnimation()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .eventTracking)
+        defer { timer.invalidate(); capture?.cancel(); tracking.menus.forEach { $0.cancelTrackingWithoutAnimation() } }
+        for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: local, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .rightMouseDown ? 1 : 0)
+            else { throw TestRuntime.failure("Unable to click creator menu") }
+            NSApp.postEvent(event, atStart: false)
+        }
+        let flags = try await wait("native context menu " + key) { result }
+        if let captureError { throw TestRuntime.failure(captureError) }
+        actions.append("Right-click " + key + ": " + String(describing: flags))
+        try expect(flags[searchTitle] == searchable && flags[destinationTitle] == false,
+                   key + " offers the expected search and disabled future destination")
+        await pause(220)
     }
 
     private func formalWork() async throws {
@@ -526,16 +797,17 @@ final class UnifiedTopicProbe {
         try await backToCategory(.character)
     }
 
-    private func openBookAndTraceBack(_ bookID: String) async throws {
+    private func openBookAndTraceBack(_ bookID: String, returnTitle: String = "凛",
+                                      restoredControl: String = "unified.hero.portrait") async throws {
         let routes = BookBackRouteTrace()
         NotificationCenter.default.addObserver(routes, selector: #selector(BookBackRouteTrace.observe(_:)),
                                                name: .init("NyaEHQA.topicNavigation"), object: nil)
         defer { NotificationCenter.default.removeObserver(routes) }
         try await activate(bookID)
         _ = try await control(localizer.string(.fetchMetadata))
-        let back = try await wait("book toolbar returns to selected character") {
+        let back = try await wait("book toolbar returns to " + returnTitle) {
             self.input.elements(self.input.window).first {
-                self.input.isButton($0) && self.input.strings($0).contains("凛")
+                self.input.isButton($0) && self.input.strings($0).contains(returnTitle)
                     && self.input.frame($0).midY > self.input.window.frame.maxY - 56
             }
         }
@@ -558,8 +830,11 @@ final class UnifiedTopicProbe {
                 "portraitVisibleToAX": find("unified.hero.portrait") != nil
             ]
         }
-        input.click(at: input.window.convertPoint(fromScreen: point))
-        _ = try await control("unified.hero.portrait")
+        input.click(at: input.window.convertPoint(fromScreen: point), queued: true)
+        _ = try await wait("one return to the topic route") {
+            routes.latestStack == Array(before.dropLast()) ? true : nil
+        }
+        _ = try await control(restoredControl)
         await pause(550)
     }
 

@@ -1063,6 +1063,7 @@ final class CatalogStore: BookCardLibrary {
     ) {
         advancedSearchFilters = .init()
         advancedSearchText = SearchQueryTextEditor.settingTag(tag, to: .selected, in: "")
+        isAdvancedSearchRegexEnabled = false
         advancedSearchMode = .exact
         advancedSearchScope = .all
         advancedSearchPage = 1

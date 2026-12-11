@@ -5571,6 +5571,61 @@ struct SQLiteLibraryBookRepositoryTests {
     }
 
     @MainActor
+    @Test("creator shelves combine in-work edition credits independently of characters and the displayed primary")
+    func workTopicCreatorSections() throws {
+        let context = try makeContext()
+        func add(_ title: String, _ tags: [String]) throws -> LibraryBook {
+            let json = String(decoding: try JSONEncoder().encode(tags), as: UTF8.self)
+            return try insertBook(context, title: title, hash: title, filepath: "/tmp/\(title).cbz", tags: json)
+        }
+        let primary = try add("outside", ["parody:other", "artist:outsider", "group:elsewhere"])
+        let first = try add("first", ["parody:atlas", "artist:alpha", "artist:beta", "group:g", "group:h"])
+        let second = try add("second", ["parody:atlas", "artist:alpha"])
+        let third = try add("third", ["parody:atlas"])
+        let blank = try add("blank", ["parody:atlas", "character:x"])
+        _ = try add("foreign", ["parody:other", "artist:alpha"])
+        let service = BookLibraryService(bookRepository: context.books, metadataRepository: context.metadata,
+                                         versionGroupRepository: context.versionGroups)
+        _ = try service.createVersionGroup(with: [primary, first, second, third])
+        let tags = try context.tags.fetchAllTags()
+        let work = try #require(tags.first { $0.rawValue == "parody:atlas" }?.id)
+        let beta = try #require(tags.first { $0.rawValue == "artist:beta" }?.id)
+        try context.database.dbQueue.write { db in
+            try db.execute(sql: "INSERT INTO tag_translations(tag_id, language_code, translated_name) VALUES (?, 'zh-Hans', 'Aardvark')",
+                           arguments: [beta])
+        }
+
+        func read(_ language: String? = nil) throws -> WorkDetail {
+            try #require(try context.workDetails.fetchWorkDetail(parodyTagID: work, languageCode: language))
+        }
+        var detail = try read()
+        let artists = detail.creatorSections(for: .artist)
+        let groups = detail.creatorSections(for: .group)
+        #expect(artists.map { $0.tag?.name } == ["alpha", "beta", nil])
+        #expect(groups.map { $0.tag?.name } == ["g", "h", nil])
+        for sections in [artists, groups] {
+            #expect(sections.map { $0.slots.map(\.book.id) } == [[primary.id], [primary.id], [blank.id]])
+        }
+        let translated = try read("zh-Hans").creatorSections(for: .artist)
+        #expect(translated.map { $0.tag?.displayName } == ["Aardvark", "alpha", nil])
+        #expect(translated.first?.id == .tag(beta))
+        let searchTag = try #require(translated.first?.searchTag)
+        #expect(searchTag.id == beta && searchTag.name == "beta" && searchTag.rawValue == "artist:beta")
+        #expect(translated.last?.searchTag == nil)
+
+        var hiddenPrimary = try #require(artists.first?.slots.first?.book)
+        hiddenPrimary.isUserHidden = true
+        let updated = detail.updateVersions([primary.id: hiddenPrimary])
+        #expect(updated)
+        #expect(detail.creatorSections(for: .artist)[0].slots.first?.book.id == first.id)
+        try context.tags.rebuildTags(forBookID: try #require(first.databaseID), tagsJSON: #"["parody:atlas","artist:alpha"]"#)
+        detail = try read()
+        #expect(detail.creatorSections(for: .artist).map { $0.tag?.name } == ["alpha", nil])
+        #expect(detail.creatorSections(for: .group).map(\.id) == [.untagged])
+        #expect(detail.creatorSections(for: .group).first?.slots == detail.overviewSlots)
+    }
+
+    @MainActor
     @Test("work topic shelves fold matching editions after resolving each character and preserve individual pending books")
     func workTopicVersionSlots() throws {
         let context = try makeContext()

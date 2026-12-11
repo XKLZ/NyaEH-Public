@@ -6,19 +6,22 @@ struct WorkDetail: Equatable, Sendable {
     var work: TagDisplaySummary
     var hasCharacterIndexRelations: Bool
     private var primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook]
+    private let creatorTags: [LibraryBook.DatabaseID: [WorkCreatorTag]]
     private var overview: Overview
 
     var sections: [WorkCharacterBookSection] {
         get { overview.sections }
-        set { overview = Overview(sections: newValue, primaryVersions: primaryVersions) }
+        set { overview = Overview(sections: newValue, primaryVersions: primaryVersions, creatorTags: creatorTags) }
     }
 
     init(work: TagDisplaySummary, sections: [WorkCharacterBookSection], hasCharacterIndexRelations: Bool = true,
-         primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook] = [:]) {
+         primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook] = [:],
+         creatorTags: [LibraryBook.DatabaseID: [WorkCreatorTag]] = [:]) {
         self.work = work
         self.hasCharacterIndexRelations = hasCharacterIndexRelations
         self.primaryVersions = primaryVersions
-        overview = Overview(sections: sections, primaryVersions: primaryVersions)
+        self.creatorTags = creatorTags
+        overview = Overview(sections: sections, primaryVersions: primaryVersions, creatorTags: creatorTags)
     }
 
     var totalBookCount: Int { overview.totalBookCount }
@@ -30,6 +33,8 @@ struct WorkDetail: Equatable, Sendable {
     func section(for characterID: Tag.DatabaseID) -> WorkCharacterBookSection? {
         overview.characterIndices[characterID].map { overview.sections[$0] }
     }
+
+    func creatorSections(for kind: WorkCreatorKind) -> [WorkCreatorSection] { overview.creators[kind] ?? [] }
 
     /// Reproject only topics containing a changed edition or one of its version groups.
     mutating func updateVersions(_ changes: [LibraryBook.ID: LibraryBook]) -> Bool {
@@ -45,6 +50,7 @@ struct WorkDetail: Equatable, Sendable {
 
     private struct Overview: Equatable, Sendable {
         var sections: [WorkCharacterBookSection]
+        let creators: [WorkCreatorKind: [WorkCreatorSection]]
         let totalBookCount: Int
         let slots: [WorkTopicBookSlot]
         var bookIDs: Set<LibraryBook.ID>
@@ -53,7 +59,8 @@ struct WorkDetail: Equatable, Sendable {
         var characterIndices: [Tag.DatabaseID: Int] = [:]
         var unclassifiedIndex: Int?
 
-        init(sections: [WorkCharacterBookSection], primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook]) {
+        init(sections: [WorkCharacterBookSection], primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook],
+             creatorTags: [LibraryBook.DatabaseID: [WorkCreatorTag]]) {
             self.sections = sections
             bookIDs = Set(primaryVersions.values.map(\.id))
             var primaries = primaryVersions
@@ -73,6 +80,7 @@ struct WorkDetail: Equatable, Sendable {
             slots = WorkTopicBookSlot.fold(Array(editions.values), claims: [:], primaries: primaries,
                                            fallbackOrder: Self.precedes)
                 .sorted { Self.precedes($0.book, $1.book) }
+            creators = WorkCreatorSection.project(editions: editions.values, tags: creatorTags, slots: slots)
             var logicalIDs: Set<WorkTopicBookSlot.ID> = []
             for (i, section) in sections.enumerated() {
                 if let character = section.character {

@@ -803,6 +803,7 @@ struct AdvancedSearchTests {
         let store = CatalogStore(service: service)
         store.advancedSearchText = "old query"
         store.advancedSearchMode = .broad
+        store.isAdvancedSearchRegexEnabled = true
         store.advancedSearchSuggestions = [
             SearchTagSuggestion(
                 tag: TagDisplaySummary(
@@ -833,6 +834,7 @@ struct AdvancedSearchTests {
 
         #expect(store.advancedSearchText == #"f:"magical girl"$"#)
         #expect(store.advancedSearchMode == .exact)
+        #expect(!store.isAdvancedSearchRegexEnabled)
         #expect(store.advancedSearchActiveTokenRange == nil)
         #expect(store.advancedSearchSuggestions.isEmpty)
         #expect(store.advancedSearchResults.map(\.title) == ["Magical"])

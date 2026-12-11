@@ -6,16 +6,19 @@ struct UnifiedTopicHero: View {
     let work: WorkDetail?
     let character: CharacterDetail?
     let artwork: CharacterTopicArtwork?
-    let isCharacter: Bool
+    let location: UnifiedTopicLocation
+    private var subpage: UnifiedTopicSubpage { location.subpage }
+    private var isCharacter: Bool { subpage == .character }
     let expansion: CGFloat
     let localizer: AppLocalizer
     let assetURL: (String) -> URL?
-    let onPage: (Bool) -> Void
+    let onPage: (UnifiedTopicSubpage) -> Void
     let onPeer: (TagDisplaySummary) -> Void
+    let onCreator: (WorkDetail, WorkCreatorKind, WorkCreatorSection.ID) -> Void
     let onToggleExpansion: () -> Void
     let onUnclassified: () -> Void
     let onManage: () -> Void
-    let onSearch: () -> Void
+    let onSearch: (TagDisplaySummary) -> Void
     let onImport: (TagVisualDropImportKind, Data, TagVisualAssetTarget) -> Void
     let onDropError: (String) -> Void
     var choosingWork = false
@@ -40,7 +43,7 @@ struct UnifiedTopicHero: View {
             let current = character?.character
             let peers = isCharacter ? members.filter { $0.id != current?.id } : []
             let rail = HeroPeerFrames(hero: frames, count: peers.count, open: open.contains(.peers))
-            let navWidth = UnifiedSubpageNavigation.expandedWidth(for: localizer)
+            let navWidth = min(UnifiedSubpageNavigation.expandedWidth(for: localizer), max(38, frames.size.width - frames.navX - 4))
             let navRect = CGRect(x: frames.navX, y: frames.navY - 19,
                                  width: open.contains(.navigation) ? navWidth : 38, height: 38)
             let navObscured = open.contains(.peers) && (frames.p == 0 || rail.visible.intersects(navRect))
@@ -59,7 +62,20 @@ struct UnifiedTopicHero: View {
                 // Clip sliding foreground controls at the window edge. The glass surface
                 // below keeps its ambient shadow outside the rounded card on all sides.
                 ZStack(alignment: .topLeading) {
-                    if !isCharacter, frames.p == 0 { actions(frames).transition(exchange) }
+                    if subpage == .overview, frames.p == 0 { actions(frames).transition(exchange) }
+                    if case let .creator(_, kind, selected) = location, let work {
+                        let rect = frames.creatorViewport
+                        let navigation = open.contains(.navigation) ? navRect.offsetBy(dx: -rect.minX, dy: -rect.minY) : nil
+                        let sections = work.creatorSections(for: kind)
+                        if !sections.isEmpty && rect.width > 0 {
+                            UnifiedTopicCreatorSelector(sections: sections, kind: kind, selected: selected,
+                                                        width: rect.width, expansion: frames.p, navigation: navigation,
+                                                        localizer: localizer, onSearch: onSearch,
+                                                        onSelect: { onCreator(work, kind, $0) })
+                                .id(kind)
+                                .heroFrame(rect)
+                        }
+                    }
                     if isCharacter, let current {
                         if !peers.isEmpty || frames.compactInfo > 0 {
                             avatarBackplate
@@ -81,7 +97,7 @@ struct UnifiedTopicHero: View {
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                 .clipped()
                 .animation(animation, value: frames.p == 0)
-                navigation(frames, conflict: conflict, visible: !navObscured).zIndex(2)
+                navigation(frames, expandedWidth: navWidth, conflict: conflict, visible: !navObscured).zIndex(2)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             .animation(animation, value: isCharacter)
@@ -97,7 +113,7 @@ struct UnifiedTopicHero: View {
             guard !Task.isCancelled else { return }
             logo = image
         }
-        .onChange(of: isCharacter) { closeControls() }
+        .onChange(of: subpage) { closeControls() }
         .onChange(of: work?.work.id) { closeControls() }
         .onDisappear { closeControls() }
     }
@@ -193,7 +209,7 @@ struct UnifiedTopicHero: View {
             .id(tag?.id).transition(.opacity)
             TopicHeroSearchButton(presentation: WorkTopicHeaderMetrics(viewportHeight: frames.size.height, offset: 0),
                                  label: localizer.string(.unifiedTopicSearch), systemImage: "arrow.up.right",
-                                 placesIconAfterLabel: true, action: onSearch)
+                                 placesIconAfterLabel: true, action: { if let tag { onSearch(tag) } })
                 .help(localizer.string(isCharacter ? .characterDetailSearchCharacter : .workDetailSearchWork))
                 .accessibilityIdentifier("unified.search")
                 .heroFrame(frames.search)
@@ -282,8 +298,8 @@ struct UnifiedTopicHero: View {
         .position(x: frames.size.width - 46, y: frames.size.height / 2)
     }
 
-    private func navigation(_ frames: HeroFrames, conflict: Bool, visible: Bool) -> some View {
-        UnifiedSubpageNavigation(isCharacter: isCharacter, hasWork: work != nil,
+    private func navigation(_ frames: HeroFrames, expandedWidth: CGFloat, conflict: Bool, visible: Bool) -> some View {
+        UnifiedSubpageNavigation(current: subpage, expandedWidth: expandedWidth, hasWork: work != nil,
                                  hasPeers: !members.isEmpty, open: open.contains(.navigation),
                                  visible: visible, localizer: localizer, onOpen: { activate(.navigation, conflict: conflict) },
                                  onExit: { scheduleClose(.navigation) },
@@ -355,7 +371,7 @@ struct UnifiedTopicHero: View {
 private struct HeroFrames {
     let size: CGSize
     let p: CGFloat
-    let surface, logo, compactCounts, info, search, portrait: CGRect
+    let surface, logo, compactCounts, info, search, portrait, creatorViewport: CGRect
     let titleSize, compactInfo, expandedInfo, navX, navY, diameter, peerRight, peerWidth, peerY: CGFloat
 
     init(size: CGSize, progress: CGFloat, character: Bool) {
@@ -400,6 +416,12 @@ private struct HeroFrames {
         peerY = blend(compactRect.midY - peerDiameter / 2,
                       h - 12 - peerDiameter - CharacterPeerRailLayout.labelHeight)
         peerWidth = max(1, peerRight - blend(compactWidth + 8, w - artWidth - inset))
+
+        // Reserve the expanded text column and the compact navigation trigger for the entire visit.
+        let creatorLeft = max(info.maxX, compactWidth + 8 + 38) + 8
+        let creatorHeight = CreatorSelectorLayout.maximumHeight
+        creatorViewport = CGRect(x: creatorLeft, y: h - blend(5, 12) - creatorHeight,
+                                 width: max(0, w - 18 - creatorLeft), height: creatorHeight)
     }
 }
 

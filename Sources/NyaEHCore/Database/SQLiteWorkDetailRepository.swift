@@ -302,9 +302,34 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                 work: work,
                 sections: sections,
                 hasCharacterIndexRelations: try Self.characterIndexRelationCount(db: db, parodyTagID: parodyTagID) > 0,
-                primaryVersions: try Self.primaryVersions(db, tagID: parodyTagID, books: booksInOrder)
+                primaryVersions: try Self.primaryVersions(db, tagID: parodyTagID, books: booksInOrder),
+                creatorTags: try Self.creatorTags(db, workID: parodyTagID, languageCode: languageCode)
             )
         }
+    }
+
+    private static func creatorTags(_ db: Database, workID: Tag.DatabaseID, languageCode: String?) throws
+        -> [LibraryBook.DatabaseID: [WorkCreatorTag]] {
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT membership.book_id, t.id, t.namespace, t.name, t.raw_value,
+                   COALESCE(NULLIF(tr.translated_name, ''), t.name) AS display_name
+            FROM book_tags membership
+            JOIN book_tags credits ON credits.book_id = membership.book_id
+            JOIN tags t ON t.id = credits.tag_id AND t.namespace IN ('artist', 'group')
+            LEFT JOIN tag_translations tr ON tr.tag_id = t.id AND tr.language_code = ?
+            WHERE membership.tag_id = ?
+            """, arguments: [languageCode, workID])
+        var labels: [Tag.DatabaseID: WorkCreatorTag] = [:]
+        var result: [LibraryBook.DatabaseID: [WorkCreatorTag]] = [:]
+        while let row = try rows.next() {
+            let id: Tag.DatabaseID = row["id"]
+            if labels[id] == nil, let kind = WorkCreatorKind(rawValue: row["namespace"]) {
+                labels[id] = WorkCreatorTag(id: id, kind: kind, name: row["name"], rawValue: row["raw_value"],
+                                            displayName: TagDisplayName(markdown: row["display_name"]).text)
+            }
+            if let tag = labels[id] { result[row["book_id"], default: []].append(tag) }
+        }
+        return result
     }
 
     func fetchCharacterDetail(characterTagID: Tag.DatabaseID, languageCode: String?) throws -> CharacterDetail? {

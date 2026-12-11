@@ -30,7 +30,7 @@ struct UnifiedTopicTransitionShell: View {
     var body: some View {
         let location = location
         let work = location.scope.workID.flatMap(catalog.workDetail(tagID:)) ?? visit.retainedWork
-        let character = location.characterID.flatMap(catalog.characterDetail(tagID:)) ?? visit.retainedCharacter
+        let character = location.characterID.flatMap { catalog.characterDetail(tagID: $0) ?? visit.retainedCharacter }
         let visibleCount = location.slots(work: work, character: character).map { slots in
             Pagination.pageItems(slots, page: visit.pageByLocation[location] ?? 1, pageSize: visit.pageSize).count
         }
@@ -41,10 +41,11 @@ struct UnifiedTopicTransitionShell: View {
             let geometry = UnifiedTopicViewport(size: proxy.size)
             VStack(alignment: .leading, spacing: 16) {
                 UnifiedTopicHero(work: work, character: character, artwork: visit.artwork,
-                                 isCharacter: location.characterID != nil, expansion: visit.expansion,
+                                 location: location, expansion: visit.expansion,
                                  localizer: localizer, assetURL: catalog.tagVisualAssetURL(relativePath:),
-                                 onPage: { _ in }, onPeer: { _ in }, onToggleExpansion: {}, onUnclassified: {},
-                                 onManage: {}, onSearch: {}, onImport: { _, _, _ in }, onDropError: { _ in },
+                                 onPage: { _ in }, onPeer: { _ in }, onCreator: { _, _, _ in },
+                                 onToggleExpansion: {}, onUnclassified: {},
+                                 onManage: {}, onSearch: { _ in }, onImport: { _, _, _ in }, onDropError: { _ in },
                                  choosingWork: location.scope == .choose)
                     .redacted(reason: work == nil && character == nil ? .placeholder : [])
                     .frame(height: geometry.heroHeight(at: visit.expansion))

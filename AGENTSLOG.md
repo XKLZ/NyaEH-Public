@@ -37,3 +37,5 @@
 - Home and Search hand their shared glass backgrounds to the native toolbar during ordinary layout and resizing. Window measurements still serve route morphs, search docking, task popovers and overflow menus.
 - The window resolves its toolbar from the root and topmost detail. Native controls draw at rest and during resizing. During navigation their registered artwork follows the measured glass capsules. The same task-center responder survives pushes and pops.
 - The isolated search-covers window scenario exercises cover layout and member navigation with its own series, edition and cover-image fixtures.
+
+- Work topics group visible overview slots by the union of artist or group tags on their in-work editions. The navigation visit owns the per-work selections and restores each subgroup independently.

@@ -3,6 +3,84 @@ import SwiftUI
 @testable import NyaEHCore
 
 struct UnifiedTopicResultsTests {
+    @Test("Creator edge fades follow the remaining scroll distance on each side")
+    func creatorEdgeFades() {
+        func fades(_ x: CGFloat, _ content: CGFloat) -> CreatorSelectorFades {
+            CreatorSelectorFades(visibleRect: CGRect(x: x, y: 0, width: 300, height: 66), contentWidth: content)
+        }
+        #expect(fades(0, 250).leading == 0 && fades(0, 250).trailing == 0)
+        #expect(fades(0, 600).leading == 0 && fades(0, 600).trailing == 16)
+        #expect(fades(7, 600).leading == 7 && fades(7, 600).trailing == 16)
+        #expect(fades(294, 600).leading == 16 && fades(294, 600).trailing == 6)
+        #expect(fades(300, 600).leading == 16 && fades(300, 600).trailing == 0)
+    }
+
+    @Test("Creator rows follow the available width including long names and the gaps between cards")
+    func creatorRowCapacity() {
+        func layout(_ width: CGFloat, _ ideals: [CGFloat]) -> CreatorSelectorLayout {
+            CreatorSelectorLayout(width: width, count: ideals.count) { ideals[$0] }
+        }
+        let exactFit = layout(348, [60, 80, 65])
+        #expect(exactFit.rows == 1 && exactFit.baseWidth == 112 && exactFit.height == 30)
+        let belowThreshold = layout(347, [60, 80, 65])
+        #expect(belowThreshold.rows == 2 && belowThreshold.columns == 2 && belowThreshold.height == 66)
+        #expect(layout(418, [180, 61, 70]).baseWidth == 113)
+        #expect(layout(415, [180, 61, 70]).rows == 2)
+        let overflow = layout(80, [400, 60, 70])
+        #expect(overflow.rows == 2 && overflow.baseWidth == 112)
+        #expect(layout(80, [400]).rows == 1)
+    }
+
+    @MainActor
+    @Test("creator selections and reading positions follow the work, dimension and group through book navigation")
+    func creatorVisit() throws {
+        let books = (1...25).map { id in
+            LibraryBook(databaseID: Int64(id), title: String(format: "Edition %02d", id),
+                        hash: String(id), filepath: "/book-\(id)", date: 1)
+        }
+        let book = books[20]
+        func detail(_ id: Int64, names: [WorkCreatorTag]) -> WorkDetail {
+            let work = TagDisplaySummary(id: id, namespace: "parody", name: "Work", rawValue: "parody:work",
+                                         displayName: "Work", count: books.count)
+            let tags = Dictionary(uniqueKeysWithValues: books.compactMap(\.databaseID).map { ($0, names) })
+            return WorkDetail(work: work, sections: [.init(character: nil, books: books)], creatorTags: tags)
+        }
+        let a = WorkCreatorTag(id: 5, kind: .artist, name: "one name", rawValue: "artist:one name", displayName: "Same")
+        let b = WorkCreatorTag(id: 6, kind: .artist, name: "another", rawValue: "artist:another", displayName: "Same")
+        let work = detail(20, names: [b, a])
+        let routes = WorkDetailRouteScrollOffsetStore()
+        let route = LibraryRoute.workDetail(20)
+        let visit = try #require(routes.topicVisit(for: route))
+        visit.pageSize = 20
+        visit.layout = .cover
+        #expect(visit.creatorSelection(in: work, kind: .artist) == .tag(a.id))
+        let firstTag = try #require(work.creatorSections(for: .artist).first?.searchTag)
+        #expect(SearchQueryTextEditor.tokenText(for: firstTag, state: .selected) == #"a:"one name"$"#)
+        visit.selectCreator(in: work, kind: .artist, selection: .tag(b.id))
+        let location = try #require(visit.location)
+        let slots = try #require(location.slots(work: work, character: nil))
+        #expect(Pagination.pageItems(slots, page: 2, pageSize: visit.pageSize).first?.book.id == book.id)
+        visit.pageByLocation[location] = 2
+        visit.reading.positions[location] = .init(depth: 300, anchor: .book(book.id), layout: .cover,
+                                                  pageSize: visit.pageSize, page: 2, width: 720)
+        visit.selectCreator(in: work, kind: .group, selection: .untagged)
+        #expect(visit.pageByLocation[try #require(visit.location)] == nil)
+        #expect(visit.creatorSelection(in: detail(21, names: [a, b]), kind: .artist) == .tag(a.id))
+        visit.selectCreator(in: work, kind: .artist, selection: visit.creatorSelection(in: work, kind: .artist))
+        let path = [route, LibraryRoute.bookDetail(book.id)]
+        routes.pruneAfterPathChange(oldPath: [route], newPath: path)
+        routes.pruneAfterPathChange(oldPath: path, newPath: [route])
+        let restored = try #require(routes.topicVisit(for: route))
+        #expect(restored.location == location)
+        #expect(restored.pageByLocation[location] == 2)
+        #expect(restored.reading.positions[location]?.anchor == .book(book.id))
+        #expect(restored.creatorSelection(in: detail(20, names: [a]), kind: .artist) == .tag(a.id))
+        #expect(restored.creatorSelection(in: detail(20, names: []), kind: .artist) == .untagged)
+        var empty = work
+        empty.sections = []
+        #expect(restored.creatorSelection(in: empty, kind: .artist) == nil)
+    }
+
     @Test("The expanded Hero occupies five eighths of the viewport and grows in tall windows")
     func heroHeight() {
         for (height, expanded): (CGFloat, CGFloat) in [(320, 225), (560, 350), (738, 461.25), (960, 600), (1440, 900)] {

@@ -194,12 +194,16 @@ final class WindowFrames: NSObject, SCStreamOutput {
 
     @MainActor
     static func source(for window: NSWindow) async throws -> (SCContentFilter, SCStreamConfiguration) {
+        try await source(for: CGWindowID(window.windowNumber), size: window.frame.size)
+    }
+
+    private static func source(for id: CGWindowID, size: CGSize) async throws -> (SCContentFilter, SCStreamConfiguration) {
         let own = try await SCShareableContent.currentProcess
-        guard let match = own.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
+        guard let match = own.windows.first(where: { $0.windowID == id })
         else { throw CocoaError(.fileReadNoSuchFile) }
         let config = SCStreamConfiguration()
-        config.width = Int(window.frame.width)
-        config.height = Int(window.frame.height)
+        config.width = Int(size.width)
+        config.height = Int(size.height)
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
         config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
@@ -216,6 +220,16 @@ final class WindowFrames: NSObject, SCStreamOutput {
     static func photograph(_ window: NSWindow, to url: URL) async throws {
         let image = try await image(window)
         try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!.write(to: url)
+    }
+
+    /// The menu runs a nested AppKit event loop. Capture its host with its child windows on an independent task.
+    static func photographTrackingMenu(hostID: CGWindowID, size: CGSize, to url: URL) async throws {
+        let (filter, config) = try await source(for: hostID, size: size)
+        config.includeChildWindows = true
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+        try Task.checkCancellation()
+        try data.write(to: url, options: .atomic)
     }
 
     /// The synthetic current portrait wears a turquoise coat. Waiting for its
