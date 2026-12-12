@@ -53,7 +53,7 @@ struct TopicHeroCoverWallTests {
         let tag = TagDisplaySummary(id: 1, namespace: "artist", name: "Artist", rawValue: "artist:one",
                                     displayName: "Artist", count: 1)
         func detail(_ path: String) -> CreatorTopicDetail {
-            CreatorTopicDetail(subject: tag, overview: [slot(1, path)], works: [], characters: [], groups: [], artists: [])
+            CreatorTopicDetail(subject: tag, overview: [slot(1, path)], works: [], characters: [], counterparts: [])
         }
         let routes = WorkDetailRouteScrollOffsetStore()
         let route = LibraryRoute.creatorDetail(.artist, tag.id)

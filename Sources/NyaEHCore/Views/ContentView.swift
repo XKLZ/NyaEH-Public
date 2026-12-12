@@ -1235,8 +1235,14 @@ private struct LibraryContentView: View {
         case .workDetail:
             openWork(tag)
         case .creatorDetail(let kind):
+            let target = LibraryRoute.creatorDetail(kind, tag.id)
+            // Following a reciprocal link opens the subject's home. Back still restores the saved subpage.
+            if case .creatorDetail = detailPath.last, detailPath.contains(target),
+               let visit = routeScrollOffsetStore.topicVisit(for: target), let detail = visit.creatorDetail {
+                visit.selectProfilePage(.overview, in: detail)
+            }
             withAnimation(.snappy(duration: 0.35)) {
-                updateDetailPath(LibraryNavigationPathReducer.pathAfterOpeningTopic(.creatorDetail(kind, tag.id), currentPath: detailPath))
+                updateDetailPath(LibraryNavigationPathReducer.pathAfterOpeningTopic(target, currentPath: detailPath))
             }
         case .characterDetail:
             openCharacter(tag)

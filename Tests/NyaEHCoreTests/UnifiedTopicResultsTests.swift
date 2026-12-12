@@ -149,8 +149,28 @@ struct UnifiedTopicResultsTests {
         #expect(fresh.location == nil && fresh.expansion == 0 && fresh.reading.positions.isEmpty)
     }
 
+    @Test("Each topic's first item names its subject and shares its symbol with the corresponding filter")
+    func topicNavigationLabels() {
+        let work = UnifiedTopicEntry.work(1)
+        let artist = UnifiedTopicEntry.creator(.artist, 2)
+        let group = UnifiedTopicEntry.creator(.group, 3)
+        let character = UnifiedTopicEntry.character(4)
+        let localizer = AppLocalizer(language: .zhHans)
+        func titles(_ entry: UnifiedTopicEntry) -> [String] {
+            entry.pages.map { localizer.string(entry.navigationItem(for: $0).title) }
+        }
+        #expect(titles(work) == ["作品", "角色", "作者", "社团"])
+        #expect(titles(character) == titles(work))
+        #expect(titles(artist) == ["作者", "作品", "角色"])
+        #expect(titles(group) == ["社团", "作品", "角色"])
+        #expect(artist.navigationItem(for: .overview).symbol == work.navigationItem(for: .artist).symbol)
+        #expect(group.navigationItem(for: .overview).symbol == work.navigationItem(for: .group).symbol)
+        #expect(work.navigationItem(for: .overview).symbol == group.navigationItem(for: .work).symbol)
+        #expect(artist.pages.first == .overview && group.pages.first == .overview && work.pages.first == .overview)
+    }
+
     @MainActor
-    @Test("Creator visits restore the signed or associated shelf, layout, page and anchor after nested navigation")
+    @Test("Creator links push a complete topic and preserve the source visit through a book and reciprocal links")
     func creatorTopicReturn() throws {
         let routes = WorkDetailRouteScrollOffsetStore()
         let route = LibraryRoute.creatorDetail(.artist, 5)
@@ -159,65 +179,82 @@ struct UnifiedTopicResultsTests {
         let artist = TagDisplaySummary(id: 5, namespace: "artist", name: "pen", rawValue: "artist:pen",
                                       displayName: "Pen", count: 1)
         let group = TagDisplaySummary(id: 6, namespace: "group", name: "ink", rawValue: "group:ink",
-                                     displayName: "Ink", count: 1)
+                                     displayName: "Ink", count: 2)
         let book = LibraryBook(databaseID: 80, title: "Unsigned", hash: "ink", filepath: "/fixture/ink")
         let slot = WorkTopicBookSlot(id: .init(book), book: book, claim: nil)
-        let section = CreatorTopicSection(tag: group, signed: [], associated: [slot], inferred: true)
-        let artistDetail = CreatorTopicDetail(subject: artist, overview: [], works: [], characters: [],
-                                              groups: [section], artists: [])
+        let evidence = CreatorRelation.Evidence(inferred: true, editions: [81])
+        let work = CreatorTopicSection(tag: nil, slots: [])
+        let artistDetail = CreatorTopicDetail(subject: artist, overview: [], works: [work], characters: [],
+                                              counterparts: [.init(tag: group, evidence: evidence)])
         visit.applyCreator(artistDetail)
-        let filter = CreatorTopicFilter(page: .group, selection: .tag(group.id), associated: true)
-        visit.selectFilter(filter, in: artistDetail)
+        visit.selectProfilePage(.work, in: artistDetail)
         let location = try #require(visit.location)
-        #expect(location.slots(work: nil, character: nil, creator: artistDetail) == [slot])
+        #expect(location == .profile(artist.id, .init(page: .work, selection: .untagged)))
         visit.layout = .cover
         visit.expansion = 0.75
         visit.pageByLocation[location] = 2
-        visit.reading.positions[location] = .init(depth: 120, anchor: slot.id, layout: .cover,
+        visit.reading.positions[location] = .init(depth: 120, anchor: .book("signed"), layout: .cover,
                                                    pageSize: 20, page: 2, width: 800)
         let path = LibraryNavigationPathReducer.pathAfterOpeningTopic(route, currentPath: [source])
-        let covering = LibraryNavigationPathReducer.pathAfterOpeningBook(book.id, source: visit.bookOpenSource, currentPath: path)
-        #expect(covering == [source, route, .bookDetail(book.id)])
-        routes.pruneAfterPathChange(oldPath: covering, newPath: path)
+        let target = LibraryRoute.creatorDetail(.group, group.id)
+        let linked = LibraryNavigationPathReducer.pathAfterOpeningTopic(target, currentPath: path)
+        #expect(linked == [source, route, target])
+        #expect(LibraryNavigationPathReducer.pathAfterOpeningTopic(route, currentPath: linked) == path)
+        let groupVisit = try #require(routes.topicVisit(for: target))
+        let groupDetail = CreatorTopicDetail(subject: group, overview: [slot], works: [], characters: [],
+                                             counterparts: [.init(tag: artist, evidence: evidence)])
+        groupVisit.applyCreator(groupDetail)
+        #expect(groupVisit.location == .profile(group.id, .init()))
+        #expect(groupVisit.location?.slots(work: nil, character: nil, creator: groupDetail) == [slot])
+        let covering = LibraryNavigationPathReducer.pathAfterOpeningBook(book.id, source: groupVisit.bookOpenSource,
+                                                                         currentPath: linked)
+        #expect(covering == linked + [.bookDetail(book.id)])
+        routes.pruneAfterPathChange(oldPath: covering, newPath: linked)
+        #expect(routes.topicVisit(for: target) === groupVisit)
+        routes.pruneAfterPathChange(oldPath: linked, newPath: path)
         let restored = try #require(routes.topicVisit(for: route))
         restored.applyCreator(artistDetail)
         #expect(restored.location == location && restored.layout == .cover && restored.expansion == 0.75)
-        #expect(restored.pageByLocation[location] == 2 && restored.reading.positions[location]?.anchor == slot.id)
+        #expect(restored.pageByLocation[location] == 2 && restored.reading.positions[location]?.anchor == .book("signed"))
+        restored.selectProfilePage(.overview, in: artistDetail)
         restored.selectProfilePage(.work, in: artistDetail)
-        restored.selectProfilePage(.group, in: artistDetail)
         #expect(restored.location == location)
-        #expect(LibraryNavigationPathReducer.pathAfterOpeningTopic(route, currentPath: covering) == path)
     }
 
     @MainActor
-    @Test("Group subpages select local counterparts and keep their own subject through evidence changes")
-    func groupFiltersKeepEntry() {
+    @Test("Only multiple counterparts have a home row and evidence changes never filter the subject")
+    func creatorLinksFollowEvidence() throws {
         func tag(_ id: Int64, _ namespace: String) -> TagDisplaySummary {
             .init(id: id, namespace: namespace, name: "t", rawValue: "\(namespace):t", displayName: "T", count: 1)
         }
-        let group = tag(1, "group")
-        let artist = tag(2, "artist")
-        let book = LibraryBook(databaseID: 7, title: "Group book", hash: "g", filepath: "/fixture/group")
+        let book = LibraryBook(databaseID: 7, title: "Book", hash: "g", filepath: "/fixture/group")
         let slot = WorkTopicBookSlot(id: .init(book), book: book, claim: nil)
-        let pair = CreatorTopicSection(tag: artist, signed: [], associated: [slot], inferred: true)
-        func groupDetail(_ artists: [CreatorTopicSection]) -> CreatorTopicDetail {
-            .init(subject: group, overview: [slot], works: [], characters: [], groups: [], artists: artists)
+        for kind in WorkCreatorKind.allCases {
+            let subject = tag(1, kind.rawValue)
+            let opposite: WorkCreatorKind = kind == .artist ? .group : .artist
+            let visit = UnifiedTopicVisit(entry: .creator(kind, subject.id))
+            for count in [0, 1, 2, 4, 1, 0] {
+                let peers = (0..<count).map { index in
+                    CreatorCounterpart(tag: tag(Int64(index + 2), opposite.rawValue),
+                                       evidence: .init(inferred: false, editions: [7]))
+                }
+                let detail = CreatorTopicDetail(subject: subject, overview: [slot], works: [], characters: [],
+                                                counterparts: peers)
+                visit.applyCreator(detail)
+                let home = try #require(visit.location)
+                #expect(home == .profile(subject.id, .init()))
+                #expect(detail.counterpartKind == opposite)
+                #expect(detail.showsCounterpartRow(at: home) == (count > 1))
+                #expect(home.slots(work: nil, character: nil, creator: detail) == [slot])
+                for page in [UnifiedTopicSubpage.work, .character] {
+                    #expect(!detail.showsCounterpartRow(at: .profile(subject.id, .init(page: page))))
+                }
+                visit.selectProfilePage(kind == .artist ? .group : .artist, in: detail)
+                #expect(visit.location == home)
+                if count == 4 { visit.leadingCounterpartID = peers.last?.id }
+                if count < 2 { #expect(visit.leadingCounterpartID == nil) }
+            }
         }
-
-        let visit = UnifiedTopicVisit(entry: .creator(.group, group.id))
-        let detail = groupDetail([pair])
-        visit.applyCreator(detail)
-        #expect(visit.location == .profile(group.id, CreatorTopicFilter()))
-        visit.selectProfilePage(.artist, in: detail)
-        #expect(visit.location == .profile(group.id, .init(page: .artist, selection: .tag(artist.id))))
-        visit.selectFilter(.init(page: .artist, selection: .tag(artist.id), associated: true), in: detail)
-        #expect(visit.location?.slots(work: nil, character: nil, creator: detail) == [slot])
-        let other = CreatorTopicSection(tag: tag(3, "artist"), signed: [slot], associated: [slot], inferred: false)
-        visit.applyCreator(groupDetail([other]))
-        #expect(visit.location == .profile(group.id, .init(page: .artist, selection: other.id)))
-        visit.applyCreator(groupDetail([]))
-        #expect(visit.location == .profile(group.id, .init(page: .artist)))
-        #expect(visit.creatorDetail?.overview == [slot])
     }
 
     @Test("Direct character entry distinguishes unspecified, one known work, and unmatched editions")

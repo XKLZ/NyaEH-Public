@@ -15,6 +15,7 @@ enum UnifiedTopicEntry: Hashable {
     var coverArtwork: TopicHeroCoverArtwork?
     var failedWorkBackground: String?
     var savedFilters: [UnifiedTopicSubpage: CreatorTopicFilter] = [:]
+    var leadingCounterpartID: Tag.DatabaseID?
     var retainedWork: WorkDetail?
     var retainedCharacter: CharacterDetail?
     var artwork: CharacterTopicArtwork?
@@ -292,7 +293,7 @@ struct UnifiedTopicPage: View {
                 results(location).opacity(resultsOpacity)
             } hero: {
                 UnifiedTopicHero(work: work, character: character, artwork: portrait,
-                                 location: location, expansion: visit.expansion, expandedHeight: geometry.expanded,
+                                 entry: visit.entry, location: location, expansion: visit.expansion, expandedHeight: geometry.expanded,
                                  localizer: localizer, assetURL: store.catalog.tagVisualAssetURL(relativePath:),
                                  onPage: selectPage, onPeer: { request(.character($0.id), scope: location.scope) },
                                  onCreator: { work, kind, selection in
@@ -331,14 +332,11 @@ struct UnifiedTopicPage: View {
         if isCharacter, case .character = visit.entry, let character, character.sections.count > 1 {
             workChoices(character, selection: location.scope)
         }
-        if case let .profile(_, filter) = location, let detail = visit.creatorDetail,
-           filter.page == detail.counterpartPage, detail.knownCounterparts.isEmpty {
-            ContentUnavailableView(localizer.string(detail.isGroup ? .creatorNoKnownArtists : .creatorNoKnownGroups),
-                                   systemImage: detail.counterpartPage.symbol)
-        } else if location.scope != .choose {
-            if case let .profile(_, filter) = location, let detail = visit.creatorDetail,
-               filter.page == detail.counterpartPage, let section = detail.section(for: filter) {
-                attribution(section, filter: filter, detail: detail)
+        if location.scope != .choose {
+            if let detail = visit.creatorDetail, detail.showsCounterpartRow(at: location) {
+                CreatorCounterpartRow(peers: detail.counterparts, kind: detail.counterpartKind,
+                                      localizer: localizer, onDestination: onDestination, onSearch: onSearch,
+                                      leadingID: $visit.leadingCounterpartID)
             }
             UnifiedTopicResults(slots: slots(for: location), layout: visit.layout, page: visit.pageByLocation[location] ?? 1,
                                 pageSize: visit.pageSize, catalog: store.catalog, titleDisplayMode: titleMode,
@@ -456,27 +454,6 @@ struct UnifiedTopicPage: View {
     private func selectProfileChoice(_ choice: WorkCreatorSection.ID) {
         guard let detail = visit.creatorDetail, case let .profile(_, filter) = visit.location else { return }
         visit.selectFilter(CreatorTopicFilter(page: filter.page, selection: choice), in: detail)
-    }
-
-    @ViewBuilder private func attribution(_ section: CreatorTopicSection, filter: CreatorTopicFilter,
-                                          detail: CreatorTopicDetail) -> some View {
-        if !section.associated.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                let label = filter.associated ? localizer.string(.creatorReturnToSigned)
-                    : "\(localizer.string(.creatorAssociatedBooks)) (\(section.associated.count))"
-                Button {
-                    var choice = filter
-                    choice.associated.toggle()
-                    visit.selectFilter(choice, in: detail)
-                } label: {
-                    Label(label, systemImage: filter.associated ? "arrow.uturn.backward" : "books.vertical")
-                }
-                .accessibilityIdentifier("creator.toggleAssociated")
-                if filter.associated {
-                    Text(localizer.string(.creatorAssociationBasis)).font(.callout).foregroundStyle(.secondary)
-                }
-            }
-        }
     }
 
     private func selectPage(_ subpage: UnifiedTopicSubpage) {

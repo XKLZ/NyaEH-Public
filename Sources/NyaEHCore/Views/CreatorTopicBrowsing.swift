@@ -3,25 +3,22 @@ import Foundation
 struct CreatorTopicFilter: Hashable {
     var page: UnifiedTopicSubpage = .overview
     var selection: WorkCreatorSection.ID?
-    var associated = false
 }
 
 extension CreatorTopicDetail {
     var isGroup: Bool { subject.namespace == WorkCreatorKind.group.rawValue }
 
-    var profilePages: [UnifiedTopicSubpage] { isGroup ? UnifiedTopicSubpage.groupPages : UnifiedTopicSubpage.artistPages }
-    var counterpartPage: UnifiedTopicSubpage { isGroup ? .artist : .group }
-    var knownCounterparts: [CreatorTopicSection] { (isGroup ? artists : groups).filter { $0.tag != nil } }
+    var counterpartKind: WorkCreatorKind { isGroup ? .artist : .group }
+
+    func showsCounterpartRow(at location: UnifiedTopicLocation) -> Bool {
+        location == .profile(subject.id, CreatorTopicFilter()) && counterparts.count > 1
+    }
 
     func sections(on page: UnifiedTopicSubpage) -> [CreatorTopicSection] {
         switch page {
-        case .overview: []
         case .work: works
         case .character: characters
-        case .group, .artist:
-            if page != counterpartPage { [] }
-            else if knownCounterparts.count <= 1 { knownCounterparts }
-            else { isGroup ? artists : groups }
+        case .overview, .group, .artist: []
         }
     }
 
@@ -31,17 +28,15 @@ extension CreatorTopicDetail {
     }
 
     func resolved(_ requested: CreatorTopicFilter) -> CreatorTopicFilter {
-        guard profilePages.contains(requested.page), requested.page != .overview else { return CreatorTopicFilter() }
+        guard UnifiedTopicSubpage.creatorPages.contains(requested.page), requested.page != .overview else { return CreatorTopicFilter() }
         let match = section(for: requested)
         let selection = match?.id ?? sections(on: requested.page).first?.id
-        return CreatorTopicFilter(page: requested.page, selection: selection,
-                                  associated: requested.associated && match?.associated.isEmpty == false)
+        return CreatorTopicFilter(page: requested.page, selection: selection)
     }
 
     func slots(for filter: CreatorTopicFilter) -> [WorkTopicBookSlot] {
         if filter.page == .overview { return overview }
-        guard let section = section(for: filter) else { return [] }
-        return filter.associated ? section.associated : section.signed
+        return section(for: filter)?.slots ?? []
     }
 }
 
@@ -56,6 +51,9 @@ extension UnifiedTopicVisit {
         if case let .profile(id, current) = location, id == detail.subject.id { filter = current }
         else { filter = CreatorTopicFilter() }
         creatorDetail = detail
+        if let leadingCounterpartID, !detail.counterparts.contains(where: { $0.id == leadingCounterpartID }) {
+            self.leadingCounterpartID = nil
+        }
         selectFilter(filter, in: detail)
     }
 

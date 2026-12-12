@@ -9,37 +9,17 @@ extension SQLiteWorkDetailRepository {
             let credits = try Self.editionCredits(db)
             let relations = CreatorRelation.resolve(credits)
             var peers: [Tag.DatabaseID: CreatorRelation.Evidence] = [:]
-            var artistCount: [Tag.DatabaseID: Int] = [:]
             for (pair, evidence) in relations {
-                artistCount[pair.group, default: 0] += 1
                 if kind == .artist && pair.artist == tagID { peers[pair.group] = evidence }
                 if kind == .group && pair.group == tagID { peers[pair.artist] = evidence }
             }
 
-            var owned: [LibraryBook.DatabaseID] = []
-            var signed: [Tag.DatabaseID: [LibraryBook.DatabaseID]] = [:]
-            var associated: [Tag.DatabaseID: [LibraryBook.DatabaseID]] = [:]
-            var withGroup: Set<LibraryBook.DatabaseID> = []
-            for (id, edition) in credits {
-                let hasSubject = kind == .artist ? edition.artists.contains(tagID) : edition.groups.contains(tagID)
-                if hasSubject {
-                    owned.append(id)
-                    if !edition.groups.isEmpty { withGroup.insert(id) }
-                    let counterparts = kind == .artist ? edition.groups : edition.artists
-                    for peer in counterparts where peers[peer] != nil { signed[peer, default: []].append(id) }
-                }
-                // An unsigned book belongs only to an association, never the artist overview.
-                if edition.artists.isEmpty {
-                    for group in edition.groups where artistCount[group] == 1 {
-                        if kind == .artist, peers[group] != nil { associated[group, default: []].append(id) }
-                        if kind == .group, group == tagID, let artist = peers.keys.first {
-                            associated[artist, default: []].append(id)
-                        }
-                    }
-                }
+            // Only editions carrying this subject contribute to any of its shelves.
+            let owned = credits.compactMap { id, edition in
+                let labels = kind == .artist ? edition.artists : edition.groups
+                return labels.contains(tagID) ? id : nil
             }
-            let scope = Set(owned).union(associated.values.joined())
-            let books = try Self.creatorTopicBooks(db, ids: scope)
+            let books = try Self.creatorTopicBooks(db, ids: Set(owned))
             let topics = try Self.editionTopics(db, subject: tagID)
             let labels = try Self.creatorTopicTags(db, ids: Set(peers.keys).union(topics.map(\.tag)), language: languageCode)
             let overview = books.slots(owned)
@@ -54,41 +34,28 @@ extension SQLiteWorkDetailRepository {
                 }
                 var result = members.compactMap { tagID, ids -> CreatorTopicSection? in
                     guard let tag = labels[tagID] else { return nil }
-                    return CreatorTopicSection(tag: tag, signed: books.slots(ids), associated: [], inferred: false)
-                }.sorted(by: Self.creatorSectionOrder)
+                    return CreatorTopicSection(tag: tag, slots: books.slots(ids))
+                }.sorted { Self.creatorTagOrder($0.tag, $1.tag) }
                 let untagged = overview.filter { !tagged.contains($0.id) }
                 if !untagged.isEmpty {
-                    result.append(CreatorTopicSection(tag: nil, signed: untagged, associated: [], inferred: false))
+                    result.append(CreatorTopicSection(tag: nil, slots: untagged))
                 }
                 return result
             }
 
-            var counterparts = peers.compactMap { peer, evidence -> CreatorTopicSection? in
-                guard let tag = labels[peer] else { return nil }
-                let signedSlots = books.slots(signed[peer, default: []])
-                let signedIDs = Set(signedSlots.map(\.id))
-                let associatedSlots = books.slots(associated[peer, default: []]).filter { !signedIDs.contains($0.id) }
-                return CreatorTopicSection(tag: tag, signed: signedSlots, associated: associatedSlots,
-                                           inferred: evidence.inferred, supportingEditionIDs: evidence.editions)
-            }.sorted(by: Self.creatorSectionOrder)
-            if kind == .artist {
-                let tagged = Set(withGroup.compactMap(books.slotID))
-                let untagged = overview.filter { !tagged.contains($0.id) }
-                if !untagged.isEmpty {
-                    counterparts.append(CreatorTopicSection(tag: nil, signed: untagged, associated: [], inferred: false))
-                }
-            }
+            let counterparts = peers.compactMap { peer, evidence in
+                labels[peer].map { CreatorCounterpart(tag: $0, evidence: evidence) }
+            }.sorted { Self.creatorTagOrder($0.tag, $1.tag) }
             return CreatorTopicDetail(subject: subject, overview: overview,
                                       works: sections(for: "parody"),
                                       characters: sections(for: "character"),
-                                      groups: kind == .artist ? counterparts : [],
-                                      artists: kind == .group ? counterparts : [])
+                                      counterparts: counterparts)
         }
     }
 
-    private static func creatorSectionOrder(_ lhs: CreatorTopicSection, _ rhs: CreatorTopicSection) -> Bool {
-        guard let left = lhs.tag else { return false }
-        guard let right = rhs.tag else { return true }
+    private static func creatorTagOrder(_ lhs: TagDisplaySummary?, _ rhs: TagDisplaySummary?) -> Bool {
+        guard let left = lhs else { return false }
+        guard let right = rhs else { return true }
         let order = left.displayText.localizedCaseInsensitiveCompare(right.displayText)
         return order == .orderedSame ? left.id < right.id : order == .orderedAscending
     }

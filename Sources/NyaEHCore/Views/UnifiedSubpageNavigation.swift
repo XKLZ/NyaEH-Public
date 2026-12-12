@@ -3,34 +3,40 @@ import SwiftUI
 enum UnifiedTopicSubpage: String, Hashable {
     case overview, work, character, artist, group
     static let workPages: [Self] = [.overview, .character, .artist, .group]
-    static let artistPages: [Self] = [.overview, .work, .character, .group]
+    static let creatorPages: [Self] = [.overview, .work, .character]
+}
 
-    static let groupPages: [Self] = [.overview, .work, .character, .artist]
-
-    func titleKey(in pages: [Self]) -> L10nKey {
+extension WorkCreatorKind {
+    var navigationItem: (title: L10nKey, symbol: String) {
         switch self {
-        case .work: .tagCategoryParody
-        case .overview: pages == Self.workPages ? .unifiedTopicOverview : .creatorOverview
-        case .character: .tagCategoryCharacter
-        case .artist: .tagNamespaceArtist
-        case .group: .tagNamespaceGroup
+        case .artist: (.tagNamespaceArtist, "paintbrush.pointed")
+        case .group: (.tagNamespaceGroup, "person.3")
         }
     }
+}
 
-    var symbol: String {
-        switch self {
-        case .work: "rectangle.stack"
-        case .overview: "square.grid.2x2"
-        case .character: "person.2"
-        case .artist: "paintbrush.pointed"
-        case .group: "person.3"
+extension UnifiedTopicEntry {
+    var pages: [UnifiedTopicSubpage] {
+        if case .creator = self { return UnifiedTopicSubpage.creatorPages }
+        return UnifiedTopicSubpage.workPages
+    }
+
+    // The overview keeps its route identity even when it shares a label with another topic's filter.
+    func navigationItem(for page: UnifiedTopicSubpage) -> (title: L10nKey, symbol: String) {
+        switch (page, self) {
+        case let (.overview, .creator(kind, _)): kind.navigationItem
+        case (.overview, _), (.work, _): (.tagCategoryParody, "rectangle.stack")
+        case (.character, _): (.tagCategoryCharacter, "person.2")
+        case (.artist, _): WorkCreatorKind.artist.navigationItem
+        case (.group, _): WorkCreatorKind.group.navigationItem
         }
     }
 }
 
 /// Keep the glass shell and keyboard focus mounted as the destination buttons unfold.
 struct UnifiedSubpageNavigation: View {
-    var pages = UnifiedTopicSubpage.workPages
+    let entry: UnifiedTopicEntry
+    private var pages: [UnifiedTopicSubpage] { entry.pages }
     let current: UnifiedTopicSubpage
     let expandedWidth: CGFloat
     let hasWork: Bool
@@ -53,12 +59,12 @@ struct UnifiedSubpageNavigation: View {
 
     private static let height: CGFloat = 38
     private static let inset: CGFloat = 3
-    static func expandedWidth(for localizer: AppLocalizer, pages: [UnifiedTopicSubpage] = UnifiedTopicSubpage.workPages) -> CGFloat {
+    static func expandedWidth(for localizer: AppLocalizer, entry: UnifiedTopicEntry) -> CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        let longest = pages.map {
-            (localizer.string($0.titleKey(in: pages)) as NSString).size(withAttributes: [.font: font]).width
+        let longest = entry.pages.map {
+            (localizer.string(entry.navigationItem(for: $0).title) as NSString).size(withAttributes: [.font: font]).width
         }.max() ?? 0
-        return CGFloat(pages.count) * max(76, ceil(longest) + 37) + 2 * inset
+        return CGFloat(entry.pages.count) * max(76, ceil(longest) + 37) + 2 * inset
     }
 
     private var optionWidth: CGFloat { (expandedWidth - 2 * Self.inset) / CGFloat(pages.count) }
@@ -89,9 +95,9 @@ struct UnifiedSubpageNavigation: View {
                 }
                 .buttonStyle(.plain).focusable(false)
                 .frame(width: Self.height, height: Self.height)
-                .accessibilityLabel(localizer.string(current.titleKey(in: pages)))
+                .accessibilityLabel(localizer.string(entry.navigationItem(for: current).title))
                 .accessibilityIdentifier("unified.nav")
-                .help(localizer.string(current.titleKey(in: pages)))
+                .help(localizer.string(entry.navigationItem(for: current).title))
             }
         }
         .frame(width: width, height: Self.height, alignment: .leading)
@@ -172,7 +178,7 @@ struct UnifiedSubpageNavigation: View {
                 .padding(.horizontal, Self.inset)
                 .transition(.opacity)
             } else {
-                Image(systemName: current.symbol)
+                Image(systemName: entry.navigationItem(for: current).symbol)
                     .frame(width: Self.height, height: Self.height)
                     .transition(.opacity)
             }
@@ -199,11 +205,12 @@ struct UnifiedSubpageNavigation: View {
     }
 
     private func optionLabel(_ page: UnifiedTopicSubpage) -> some View {
-        Group {
-            if expandedWidth < Self.expandedWidth(for: localizer, pages: pages) {
-                Image(systemName: page.symbol)
+        let item = entry.navigationItem(for: page)
+        return Group {
+            if expandedWidth < Self.expandedWidth(for: localizer, entry: entry) {
+                Image(systemName: item.symbol)
             } else {
-                Label(localizer.string(page.titleKey(in: pages)), systemImage: page.symbol)
+                Label(localizer.string(item.title), systemImage: item.symbol)
             }
         }
             .font(.system(size: NSFont.systemFontSize, weight: .medium))
@@ -218,7 +225,7 @@ struct UnifiedSubpageNavigation: View {
         case .character: .unifiedTopicNoCharacters
         case .work, .artist, .group: .unifiedTopicWorkPicker
         }
-        let description = localizer.string(available(page) ? page.titleKey(in: pages) : hint)
+        let description = localizer.string(available(page) ? entry.navigationItem(for: page).title : hint)
         return Button {
             if pressedWhileFolded || page == current {
                 pressedWhileFolded = false
@@ -230,7 +237,7 @@ struct UnifiedSubpageNavigation: View {
         }
         .buttonStyle(.plain).focusable(false)
         .disabled(!available(page))
-        .accessibilityLabel(localizer.string(page.titleKey(in: pages)))
+        .accessibilityLabel(localizer.string(entry.navigationItem(for: page).title))
         .accessibilityAddTraits(page == current ? .isSelected : [])
         .accessibilityIdentifier("unified.nav." + page.rawValue)
         .accessibilityHint(description)

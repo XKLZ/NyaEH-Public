@@ -40,3 +40,4 @@
 
 - Work topics group visible overview slots by the union of artist or group tags on their in-work editions. The navigation visit owns the per-work selections and restores each subgroup independently.
 - Author and group routes share the topic browser. Their read-time relationship projection uses one global inference pass over edition-level direct pairs. Explicit artist totals and group-based associated books remain separate, and every group retains its complete shelf. Author and group entries each keep their own identity while filtering by work, character or counterpart.
+- Creator relationships now supply navigation links only. Each topic projects its home, work and character shelves from the entry tag. Group-only books stay on the group route, reachable through the artist’s group links.

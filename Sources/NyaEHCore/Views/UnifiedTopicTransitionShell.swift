@@ -43,7 +43,7 @@ struct UnifiedTopicTransitionShell: View {
             let geometry = UnifiedTopicViewport(size: proxy.size)
             VStack(alignment: .leading, spacing: 16) {
                 UnifiedTopicHero(work: work, character: character, artwork: visit.artwork,
-                                 location: location, expansion: visit.expansion, expandedHeight: geometry.expanded,
+                                 entry: visit.entry, location: location, expansion: visit.expansion, expandedHeight: geometry.expanded,
                                  localizer: localizer, assetURL: catalog.tagVisualAssetURL(relativePath:),
                                  onPage: { _ in }, onPeer: { _ in }, onCreator: { _, _, _ in },
                                  onToggleExpansion: {}, onUnclassified: {},
@@ -52,6 +52,12 @@ struct UnifiedTopicTransitionShell: View {
                                  covers: covers?.covers ?? [])
                     .redacted(reason: work == nil && character == nil && visit.creatorDetail == nil ? .placeholder : [])
                     .frame(height: geometry.heroHeight(at: visit.expansion))
+                if let detail = visit.creatorDetail, detail.showsCounterpartRow(at: location),
+                   (visit.reading.positions[location]?.depth ?? 0) < 1 {
+                    CreatorCounterpartRow(peers: detail.counterparts, kind: detail.counterpartKind, localizer: localizer,
+                                          onDestination: { _ in }, onSearch: { _ in },
+                                          leadingID: .constant(visit.leadingCounterpartID))
+                }
                 placeholders(count: visibleCount ?? 12)
             }
             .padding(.horizontal, geometry.margin)

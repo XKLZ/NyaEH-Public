@@ -6,6 +6,7 @@ struct UnifiedTopicHero: View {
     let work: WorkDetail?
     let character: CharacterDetail?
     let artwork: CharacterTopicArtwork?
+    let entry: UnifiedTopicEntry
     let location: UnifiedTopicLocation
     private var subpage: UnifiedTopicSubpage { location.subpage }
     private var isCharacter: Bool { location.characterID != nil }
@@ -30,9 +31,6 @@ struct UnifiedTopicHero: View {
     var onOpenWorkList: () -> Void = {}
     var onProfileChoice: (WorkCreatorSection.ID) -> Void = { _ in }
     var onDestination: (TagDisplaySummary) -> Void = { _ in }
-    private var pages: [UnifiedTopicSubpage] {
-        creatorDetail?.profilePages ?? UnifiedTopicSubpage.workPages
-    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -68,7 +66,7 @@ struct UnifiedTopicHero: View {
             let current = currentCharacter
             let peers = characterPeers(excluding: current)
             let rail = HeroPeerFrames(hero: frames, count: peers.count, open: open.contains(.peers))
-            let navWidth = min(UnifiedSubpageNavigation.expandedWidth(for: localizer, pages: pages), max(38, frames.size.width - frames.navX - 4))
+            let navWidth = min(UnifiedSubpageNavigation.expandedWidth(for: localizer, entry: entry), max(38, frames.size.width - frames.navX - 4))
             let navRect = CGRect(x: frames.navX, y: frames.navY - 19,
                                  width: open.contains(.navigation) ? navWidth : 38, height: 38)
             let navObscured = open.contains(.peers) && (frames.p == 0 || rail.visible.intersects(navRect))
@@ -81,6 +79,7 @@ struct UnifiedTopicHero: View {
                     counts(compact: true)
                         .opacity(frames.compactInfo)
                         .heroFrame(frames.compactCounts)
+                        .allowsHitTesting(frames.compactInfo >= 0.5)
                         .accessibilityHidden(frames.compactInfo < 0.5)
                 }
                 if frames.expandedInfo > 0 { introduction(frames) }
@@ -147,31 +146,16 @@ struct UnifiedTopicHero: View {
     }
 
     @ViewBuilder private func nameRail(in rect: CGRect, progress: CGFloat, navigation: CGRect?) -> some View {
-        switch location {
-        case let .creator(_, kind, selected):
-            if let work {
-                selector(work.creatorSections(for: kind), dimension: subpage, selected: selected,
-                         rect: rect, progress: progress, navigation: navigation) { onCreator(work, kind, $0) }
+        if case let .creator(_, kind, selected) = location, let work {
+            let choices = work.creatorSections(for: kind)
+            if !choices.isEmpty {
+                UnifiedTopicCreatorSelector(sections: choices, kind: kind, selected: selected,
+                                            width: rect.width, expansion: progress, navigation: navigation, localizer: localizer,
+                                            onSearch: onSearch, onDestination: onDestination,
+                                            onSelect: { onCreator(work, kind, $0) })
+                    .id(kind)
+                    .heroFrame(rect)
             }
-        case let .profile(_, filter):
-            if let creatorDetail, filter.page == creatorDetail.counterpartPage, creatorDetail.knownCounterparts.count > 1 {
-                selector(creatorDetail.sections(on: filter.page), dimension: filter.page,
-                         selected: filter.selection, rect: rect, progress: progress, navigation: navigation, onSelect: onProfileChoice)
-            }
-        default:
-            EmptyView()
-        }
-    }
-
-    @ViewBuilder private func selector<Choice: TopicNameChoice>(_ choices: [Choice], dimension: UnifiedTopicSubpage,
-            selected: WorkCreatorSection.ID?, rect: CGRect, progress: CGFloat, navigation: CGRect?,
-            onSelect: @escaping (WorkCreatorSection.ID) -> Void) -> some View {
-        if !choices.isEmpty {
-            UnifiedTopicCreatorSelector(sections: choices, dimension: dimension, selected: selected,
-                                        width: rect.width, expansion: progress, navigation: navigation, localizer: localizer,
-                                        onSearch: onSearch, onDestination: onDestination, onSelect: onSelect)
-                .id(dimension)
-                .heroFrame(rect)
         }
     }
 
@@ -245,24 +229,28 @@ struct UnifiedTopicHero: View {
         let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 14))
         return layout {
             if let creatorDetail {
-                let peers = creatorDetail.knownCounterparts
-                if let tag = peers.first?.tag {
-                    let name = peers.count == 1 ? tag.displayText : String(format: localizer.string(
-                        creatorDetail.isGroup ? .creatorArtistCount : .creatorGroupCount), peers.count)
-                    Label(name, systemImage: creatorDetail.counterpartPage.symbol)
-                        .lineLimit(2).minimumScaleFactor(0.85)
-                        .help(peers.count == 1 && peers[0].inferred ? name + " · " + localizer.string(.creatorInferredRelation) : name)
+                let peers = creatorDetail.counterparts
+                let kind = creatorDetail.counterpartKind
+                if peers.count == 1, let peer = peers.first {
+                    CreatorCounterpartButton(peer: peer, kind: kind, inHero: true, localizer: localizer,
+                                             onDestination: onDestination, onSearch: onSearch)
+                } else if peers.count > 1 {
+                    let name = String(format: localizer.string(creatorDetail.isGroup ? .creatorArtistCount : .creatorGroupCount),
+                                      peers.count)
+                    Label(name, systemImage: kind.navigationItem.symbol)
+                        .foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.85).help(name)
                 }
                 Label(localizer.workDetailBookCount(creatorDetail.overview.count), systemImage: "books.vertical")
+                    .foregroundStyle(.secondary)
             } else {
                 Label(first, systemImage: readsCharacter ? "rectangle.stack" : "person.2")
-                Label(books, systemImage: "books.vertical")
+                    .foregroundStyle(.secondary)
+                Label(books, systemImage: "books.vertical").foregroundStyle(.secondary)
             }
         }
         .font(.caption.weight(.semibold))
         .lineLimit(1)
-        .foregroundStyle(.secondary)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: creatorDetail?.counterparts.count == 1 ? .contain : .combine)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -389,7 +377,7 @@ struct UnifiedTopicHero: View {
     }
 
     private func navigation(_ frames: HeroFrames, expandedWidth: CGFloat, conflict: Bool, visible: Bool) -> some View {
-        UnifiedSubpageNavigation(pages: pages, current: subpage, expandedWidth: expandedWidth, hasWork: work != nil || creatorDetail != nil,
+        UnifiedSubpageNavigation(entry: entry, current: subpage, expandedWidth: expandedWidth, hasWork: work != nil || creatorDetail != nil,
                                  hasPeers: creatorDetail != nil || !members.isEmpty, open: open.contains(.navigation),
                                  visible: visible, localizer: localizer, onOpen: { activate(.navigation, conflict: conflict) },
                                  onExit: { scheduleClose(.navigation) },

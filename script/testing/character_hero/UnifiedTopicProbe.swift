@@ -407,12 +407,27 @@ final class UnifiedTopicProbe {
             bookBackDiagnostic = ["events": routes.events]
             NotificationCenter.default.removeObserver(routes)
         }
-        func groupCard(_ name: String) async throws -> String {
+        func groupID(_ name: String) async throws -> String {
             let id = try await database.read { db in
                 try Int64.fetchOne(db, sql: "SELECT id FROM tags WHERE raw_value = ?", arguments: ["group:" + name])
             }
             guard let id else { throw TestRuntime.failure(name) }
-            return "unified.group." + String(id)
+            return String(id)
+        }
+        func followLink(_ id: String, to name: String) async throws {
+            let frame = try await rect(id)
+            input.click(at: input.window.convertPoint(fromScreen: .init(x: frame.midX, y: frame.midY)))
+            try await expectCreatorSubject(name)
+            await pause(440)
+        }
+        func checkHome(_ label: String) async throws {
+            try await clickClosedNavigation()
+            let (owner, home) = try await control("unified.nav.overview")
+            try expect(owner.strings(home).contains(label) && find("unified.nav.work") != nil
+                       && find("unified.nav.character") != nil && find("unified.nav.artist") == nil
+                       && find("unified.nav.group") == nil, label + " has only its home, work and character items")
+            input.key(53, characters: "\u{1b}")
+            _ = try await closedNavigationFrame()
         }
         func chooseCharacter(_ id: Int64, title: String) async throws {
             let (owner, current) = try await control("unified.hero.portrait")
@@ -427,7 +442,10 @@ final class UnifiedTopicProbe {
         let birch = "Birch · 白桦"
         let artistCard = "unified.artist.521"
         let signed = try creatorFixtureCover("rune 15"), outside = try creatorFixtureCover("marin 14"), unsigned = try creatorFixtureCover("Atlas 21")
-        let longGroup = try await groupCard(HeroFixture.longGroupName)
+        let longGroupID = try await groupID(HeroFixture.longGroupName)
+        let longGroup = "unified.group." + longGroupID
+        let birchLink = "creator.link.artist.521"
+        let longLink = "creator.link.group." + longGroupID
         try await category(.parody, open: HeroFixture.atlasName)
         try await selectLayout(.cover)
         try await switchTab("artist")
@@ -439,7 +457,10 @@ final class UnifiedTopicProbe {
         _ = try await control(signed)
         try expect(find(unsigned) == nil, "Author overview contains signed books across works and excludes group-only books")
         try await expectCreatorSubject(birch)
+        try await checkHome("作者")
+        _ = try await control(longLink)
         try await chooseProfilePage("work")
+        try expect(find("creator.links") == nil, "The counterpart row is limited to the home page")
         let originalSize = input.window.frame
         input.window.setContentSize(.init(width: 805, height: 640))
         await pause(380)
@@ -493,25 +514,32 @@ final class UnifiedTopicProbe {
         _ = try await control(signed)
         try expect(find(outside) == nil, "The portrait rail filters the author's signed editions")
         try await expectCreatorSubject(birch)
-        try await chooseProfilePage("group")
-        try await activate(longGroup)
+        try await chooseProfilePage("overview")
+        _ = try await control("creator.links")
+        try await followLink(longLink, to: HeroFixture.longGroupName)
+        try await checkHome("社团")
+        try await selectLayout(.cover)
         _ = try await control(outside)
-        try await activate("creator.toggleAssociated")
         _ = try await control(unsigned)
-        try expect(find(outside) == nil, "Associated books are distinct from explicitly signed books")
+        try expect(find("creator.links") == nil && find(birchLink) != nil,
+                   "A group with one artist keeps its complete shelf and links from the compact Hero")
         try await activate(unsigned)
         _ = try await control(localizer.string(.fetchMetadata))
         let (owner, back) = try await control("detail.back")
-        try expect(owner.strings(back).contains(birch), "Book back button names the source artist")
+        try expect(owner.strings(back).contains(HeroFixture.longGroupName), "Book back button names the source group")
         let bookStack = routes.latestStack
-        // Send exactly one action to the book's visible toolbar button.
         _ = owner.press(back)
-        _ = try await wait("book returns one layer to the author") {
+        _ = try await wait("book returns one layer to the group") {
             routes.latestStack == Array(bookStack.dropLast()) ? true : nil
         }
         _ = try await control(unsigned)
-        try expect(find(outside) == nil, "Returning restores the group selection, associated shelf and cover layout")
-        try await photo("artist-associated-books")
+        try await expectCreatorSubject(HeroFixture.longGroupName)
+        try await activate("unified.back")
+        try await expectCreatorSubject(birch)
+        _ = try await control(longLink)
+        _ = try await control(signed)
+        _ = try await control(outside)
+        try expect(find(unsigned) == nil, "Returning to the author restores credited books and the links row")
         try await activate("unified.back")
         _ = try await control(signed)
         try expect(find(outside) == nil, "Returning to the source work restores its selected artist")
@@ -521,32 +549,25 @@ final class UnifiedTopicProbe {
         try await expectCreatorSubject(HeroFixture.longGroupName)
         try await selectLayout(.cover)
         _ = try await control(unsigned)
-        _ = try await control(outside)
-        try await chooseProfilePage("artist")
-        _ = try await control(outside)
-        try expect(find("unified.creatorSelector") == nil && find(unsigned) == nil,
-                   "One known artist is implicit, even when that artist has multiple groups")
-        try await activate("creator.toggleAssociated")
+        try await followLink(birchLink, to: birch)
+        try await followLink(longLink, to: HeroFixture.longGroupName)
         _ = try await control(unsigned)
-        try await expectCreatorSubject(HeroFixture.longGroupName)
-        try await activate("creator.toggleAssociated")
-        _ = try await control(outside)
-        try expect(find(unsigned) == nil, "The attribution button returns to the same signed shelf")
+        try expect(find("unified.search") == nil, "Reciprocal links reuse the compact group visit without expanding it")
+        try await activate("unified.back")
+        try await expectCreatorSubject(HeroFixture.atlasName)
+
         try await category(.group, open: "atlas press")
-        try await chooseProfilePage("artist")
-        _ = try await control(artistCard)
-        try await activate(artistCard)
+        _ = try await control("creator.links")
+        try await followLink(birchLink, to: birch)
         try await selectLayout(.cover)
         _ = try await control(signed)
-        try expect(find(outside) == nil && find("creator.toggleAssociated") == nil,
-                   "Choosing an artist in a multi-artist group scopes their shelf to this group")
-        try await expectCreatorSubject("atlas press")
+        _ = try await control(outside)
+        try expect(find(unsigned) == nil, "A multi-artist group links to all of the author's works")
         try await category(.group, open: "beacon")
         try await selectLayout(.cover)
         _ = try await control(unsigned)
-        try await chooseProfilePage("artist")
-        _ = try await control(localizer.string(.creatorNoKnownArtists))
-        try expect(find("unified.creatorSelector") == nil, "A group without any known artist shows an empty author page")
+        try expect(find("creator.links") == nil && find("creator.link.", prefix: true) == nil,
+                   "A group with no known artist has no counterpart link")
         try await chooseProfilePage("work")
         _ = try await control(unsigned)
         let single = try await rect("creator.workSelector")
@@ -559,50 +580,50 @@ final class UnifiedTopicProbe {
         _ = try await control(unsigned)
         try await expectCreatorSubject("beacon")
         try await activate(unsigned)
-        let groupID = longGroup.dropFirst("unified.group.".count)
-        try await activate("book.tag." + groupID)
+        try await activate("book.tag." + longGroupID)
         try await expectCreatorSubject(HeroFixture.longGroupName)
         checks.append("Group tags on book detail open the group overview")
 
-        let soloSigned = try creatorFixtureCover("guest 20"), soloAssociated = try creatorFixtureCover("Atlas 36")
+        let soloSigned = try creatorFixtureCover("guest 20"), soloUnsigned = try creatorFixtureCover("Atlas 36")
         try await category(.artist, open: "lone pen")
         try await expectCreatorSubject("lone pen")
-        try await chooseProfilePage("group")
         try await selectLayout(.cover)
         _ = try await control(soloSigned)
-        try expect(find("unified.creatorSelector") == nil && find(soloAssociated) == nil,
-                   "A one-to-one artist opens credited books directly")
-        try await activate("creator.toggleAssociated")
-        _ = try await control(soloAssociated)
-        try await category(.group, open: "lone press")
-        try await expectCreatorSubject("lone press")
+        try expect(find("creator.links") == nil && find(soloUnsigned) == nil,
+                   "A one-to-one artist shows credited books without a row")
+        let lonePressID = try await groupID("lone press")
+        try await activate("unified.hero.identity")
+        _ = try await control("unified.search")
+        try await followLink("creator.link.group." + lonePressID, to: "lone press")
         try await selectLayout(.cover)
         _ = try await control(soloSigned)
-        _ = try await control(soloAssociated)
-        try await chooseProfilePage("artist")
-        _ = try await control(soloSigned)
-        try expect(find("unified.creatorSelector") == nil && find(soloAssociated) == nil,
-                   "The reciprocal group opens its own overview, then its implicit artist")
+        _ = try await control(soloUnsigned)
+        try expect(find("creator.links") == nil, "The group includes its unsigned edition without another shelf")
+        try await activate("unified.back")
+        try await expectCreatorSubject("lone pen")
+        _ = try await control("unified.search")
+        try await followLink("creator.link.group." + lonePressID, to: "lone press")
+        try await selectLayout(.cover)
         try await chooseProfilePage("character")
         try await chooseCharacter(105, title: "旅人")
         _ = try await control(soloSigned)
         try await activate("unified.peers")
         try await activate("unified.peer.untagged")
-        _ = try await control(soloAssociated)
+        _ = try await control(soloUnsigned)
         try expect(find(soloSigned) == nil, "A portrait placeholder and the untagged character select distinct group shelves")
         try await chooseProfilePage("work")
-        _ = try await control(soloAssociated)
+        _ = try await control(soloUnsigned)
         try await activate("creator.work.open." + String(HeroFixture.atlas))
         try await activate("creator.work.option.untagged")
         _ = try await control(soloSigned)
-        try expect(find(soloAssociated) == nil, "Untagged work is a selectable work plaque")
+        try expect(find(soloUnsigned) == nil, "Untagged work is a selectable work plaque")
 
         let endpoint = try await rect("creator.workSelector")
         try await activate("creator.work.open.untagged")
         let lastRow = try await rect("creator.work.option.untagged")
         try expect(abs(lastRow.midY - endpoint.midY) < 2, "The last work stays anchored near the window edge")
         try await activate("creator.work.option." + String(HeroFixture.atlas))
-        _ = try await control(soloAssociated)
+        _ = try await control(soloUnsigned)
 
     }
 

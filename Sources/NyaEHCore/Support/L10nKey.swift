@@ -122,19 +122,12 @@ enum L10nKey: String, CaseIterable, Sendable {
     case unifiedTopicFromCharacter
     case unifiedUntaggedArtist
     case unifiedUntaggedGroup
-    case unifiedTopicOverview
     case unifiedTopicSearch
-    case creatorOverview
     case creatorUntaggedWork
     case creatorUntaggedCharacter
     case creatorUnavailable
-    case creatorNoKnownArtists
-    case creatorNoKnownGroups
     case creatorArtistCount
     case creatorGroupCount
-    case creatorReturnToSigned
-    case creatorAssociatedBooks
-    case creatorAssociationBasis
     case creatorInferredRelation
     case unifiedTopicGoToArtist
     case unifiedTopicGoToGroup

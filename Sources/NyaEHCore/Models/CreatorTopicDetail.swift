@@ -1,11 +1,16 @@
 import Foundation
 
-struct CreatorTopicSection: Equatable, Sendable {
+struct CreatorTopicSection: Identifiable, Equatable, Sendable {
     let tag: TagDisplaySummary?
-    let signed: [WorkTopicBookSlot]
-    let associated: [WorkTopicBookSlot]
-    let inferred: Bool
-    var supportingEditionIDs: Set<LibraryBook.DatabaseID> = []
+    let slots: [WorkTopicBookSlot]
+    var id: WorkCreatorSection.ID { tag.map { .tag($0.id) } ?? .untagged }
+    var title: String? { tag?.displayText }
+}
+
+struct CreatorCounterpart: Identifiable, Equatable, Sendable {
+    let tag: TagDisplaySummary
+    let evidence: CreatorRelation.Evidence
+    var id: Tag.DatabaseID { tag.id }
 }
 
 struct CreatorTopicDetail: Equatable, Sendable {
@@ -13,8 +18,7 @@ struct CreatorTopicDetail: Equatable, Sendable {
     let overview: [WorkTopicBookSlot]
     let works: [CreatorTopicSection]
     let characters: [CreatorTopicSection]
-    let groups: [CreatorTopicSection]
-    let artists: [CreatorTopicSection]
+    let counterparts: [CreatorCounterpart]
 }
 
 /// Credits from one physical edition. A version group's union is never evidence of a relationship.
@@ -27,7 +31,7 @@ struct CreatorRelation: Hashable {
     let artist: Tag.DatabaseID
     let group: Tag.DatabaseID
 
-    struct Evidence {
+    struct Evidence: Equatable, Sendable {
         let inferred: Bool
         var editions: Set<LibraryBook.DatabaseID>
     }
