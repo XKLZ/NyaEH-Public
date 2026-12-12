@@ -10,6 +10,7 @@ struct UnifiedTopicHero: View {
     private var subpage: UnifiedTopicSubpage { location.subpage }
     private var isCharacter: Bool { location.characterID != nil }
     let expansion: CGFloat
+    let expandedHeight: CGFloat
     let localizer: AppLocalizer
     let assetURL: (String) -> URL?
     let onPage: (UnifiedTopicSubpage) -> Void
@@ -23,6 +24,8 @@ struct UnifiedTopicHero: View {
     let onDropError: (String) -> Void
     var choosingWork = false
     var creatorDetail: CreatorTopicDetail?
+    var covers: [LoadedCoverState] = []
+    var onWorkBackground: (String?) -> Void = { _ in }
     var workListOpen = false
     var onOpenWorkList: () -> Void = {}
     var onProfileChoice: (WorkCreatorSection.ID) -> Void = { _ in }
@@ -180,8 +183,15 @@ struct UnifiedTopicHero: View {
         ZStack {
             Color.clear
             if let work {
-                WorkHeroBackground(work: work.work, assetURL: assetURL)
+                WorkHeroBackground(work: work.work, assetURL: assetURL, onFailureChange: onWorkBackground)
                     .opacity(isCharacter ? 0 : frames.p)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if frames.p > 0 {
+                TopicHeroCoverWall(covers: covers,
+                                   expandedSize: CGSize(width: frames.size.width, height: expandedHeight),
+                                   expansion: frames.p, isOverview: subpage == .overview)
             }
         }
         .clipShape(glassCardShape)

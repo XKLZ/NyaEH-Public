@@ -463,9 +463,45 @@ struct TagVisualAssetService {
         return TagVisualBackgroundPalette(sourceHexColors: colors.map(\.nyaehHexString))
     }
 
+    /// Sample the same decoded covers as the Hero. Give each cover equal area in the
+    /// histogram and prefer recurring colors over small, highly saturated labels.
+    static func coverPalette(from covers: [LoadedCoverState]) -> TagVisualBackgroundPalette? {
+        var buckets: [PaletteBucketKey: PaletteBucket] = [:]
+        for cover in covers {
+            guard !Task.isCancelled else { return nil }
+            guard let bitmap = resizedBitmap(from: cover.image, maximumSize: NSSize(width: 32, height: 32))
+            else { continue }
+            let weight = 1 / CGFloat(bitmap.pixelsWide * bitmap.pixelsHigh)
+            addSamples(from: bitmap, to: &buckets, weight: weight)
+        }
+        let candidates = buckets.values
+            .filter { $0.weight > 0 && $0.averageColor.saturationComponent >= 0.10 }
+            .sorted {
+                if $0.weight != $1.weight { return $0.weight > $1.weight }
+                return $0.averageColor.nyaehHexString < $1.averageColor.nyaehHexString
+            }
+            .map(\.averageColor)
+        let colors = distinctPaletteColors(candidates)
+        guard !colors.isEmpty else { return nil }
+        return TagVisualBackgroundPalette(sourceHexColors: colors.map(\.nyaehHexString))
+    }
+
     private static func dominantPaletteColors(from bitmap: NSBitmapImageRep) -> [NSColor] {
         var buckets: [PaletteBucketKey: PaletteBucket] = [:]
+        addSamples(from: bitmap, to: &buckets, weight: 1)
+        let candidates = buckets.values
+            .filter { $0.weight > 0 }
+            .map { $0.averageColor }
+            .sorted { lhs, rhs in
+                let lhsScore = lhs.saturationComponent * 0.55 + lhs.brightnessComponent * 0.35
+                let rhsScore = rhs.saturationComponent * 0.55 + rhs.brightnessComponent * 0.35
+                return lhsScore > rhsScore
+            }
+        return distinctPaletteColors(candidates)
+    }
 
+    private static func addSamples(from bitmap: NSBitmapImageRep, to buckets: inout [PaletteBucketKey: PaletteBucket],
+                                   weight sampleWeight: CGFloat) {
         for y in 0..<bitmap.pixelsHigh {
             for x in 0..<bitmap.pixelsWide {
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
@@ -485,19 +521,12 @@ struct TagVisualAssetService {
                     brightness: Int((brightness * 4).rounded(.down))
                 )
                 let weight = max(0.1, saturation) * max(0.18, brightness)
-                buckets[key, default: PaletteBucket()].add(color: color, weight: weight)
+                buckets[key, default: PaletteBucket()].add(color: color, weight: weight * sampleWeight)
             }
         }
+    }
 
-        let candidates = buckets.values
-            .filter { $0.weight > 0 }
-            .map { $0.averageColor }
-            .sorted { lhs, rhs in
-                let lhsScore = lhs.saturationComponent * 0.55 + lhs.brightnessComponent * 0.35
-                let rhsScore = rhs.saturationComponent * 0.55 + rhs.brightnessComponent * 0.35
-                return lhsScore > rhsScore
-            }
-
+    private static func distinctPaletteColors(_ candidates: [NSColor]) -> [NSColor] {
         var selected: [NSColor] = []
         for candidate in candidates {
             guard selected.allSatisfy({ paletteDistance($0, candidate) >= 0.18 }) else {

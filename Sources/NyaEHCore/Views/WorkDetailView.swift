@@ -566,6 +566,11 @@ extension TagDisplaySummary {
     var foregroundIdentity: String {
         "\(id)-\(visualProfile?.foregroundAssetPath ?? "")-\(visualProfile?.updatedAt ?? 0)"
     }
+
+    var backgroundIdentity: String? {
+        guard let profile = visualProfile, let path = profile.backgroundAssetPath, !path.isEmpty else { return nil }
+        return "\(id)-\(path)-\(profile.updatedAt)"
+    }
 }
 
 struct WorkHeroDropCaptureOverlay: View {
@@ -1039,6 +1044,7 @@ enum WorkDetailSurfaceRole: Equatable {
 struct WorkHeroBackground: View {
     let work: TagDisplaySummary
     let assetURL: (String) -> URL?
+    var onFailureChange: (String?) -> Void = { _ in }
     @State private var image: NSImage?
 
     var body: some View {
@@ -1072,12 +1078,17 @@ struct WorkHeroBackground: View {
             }
         }
         .allowsHitTesting(false)
-        .task(id: "\(work.id)-\(work.visualProfile?.backgroundAssetPath ?? "")-\(work.visualProfile?.updatedAt ?? 0)") {
+        .task(id: work.backgroundIdentity) {
             image = nil
-            guard let path = work.visualProfile?.backgroundAssetPath, let url = assetURL(path) else { return }
+            guard let key = work.backgroundIdentity, let path = work.visualProfile?.backgroundAssetPath,
+                  let url = assetURL(path) else {
+                onFailureChange(work.backgroundIdentity)
+                return
+            }
             let loaded = await TagVisualImageCache.shared.image(for: url)
             guard !Task.isCancelled else { return }
             image = loaded
+            onFailureChange(loaded == nil ? key : nil)
         }
     }
 }

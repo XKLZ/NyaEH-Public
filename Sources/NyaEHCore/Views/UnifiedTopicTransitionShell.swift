@@ -18,6 +18,7 @@ struct UnifiedTopicTransitionShell: View {
     let catalog: CatalogStore
     let localizer: AppLocalizer
     @Environment(\.bookCardFields) private var fields
+    @Environment(\.coverPrivacyRule) private var coverPrivacy
 
     private var location: UnifiedTopicLocation {
         if let location = visit.location { return location }
@@ -36,19 +37,19 @@ struct UnifiedTopicTransitionShell: View {
         let visibleCount = location.slots(work: work, character: character, creator: visit.creatorDetail).map { slots in
             Pagination.pageItems(slots, page: visit.pageByLocation[location] ?? 1, pageSize: visit.pageSize).count
         }
-        let palette = TagVisualAssetService.backgroundMeshPalette(
-            palette: character == nil ? nil : visit.artwork?.palette,
-            fallbackHex: character == nil ? work?.work.visualProfile?.backgroundColorHex : nil)
+        let request = visit.coverRequest(for: location, work: work, privacy: coverPrivacy.mode)
+        let covers = visit.coverArtwork(for: request)
         GeometryReader { proxy in
             let geometry = UnifiedTopicViewport(size: proxy.size)
             VStack(alignment: .leading, spacing: 16) {
                 UnifiedTopicHero(work: work, character: character, artwork: visit.artwork,
-                                 location: location, expansion: visit.expansion,
+                                 location: location, expansion: visit.expansion, expandedHeight: geometry.expanded,
                                  localizer: localizer, assetURL: catalog.tagVisualAssetURL(relativePath:),
                                  onPage: { _ in }, onPeer: { _ in }, onCreator: { _, _, _ in },
                                  onToggleExpansion: {}, onUnclassified: {},
                                  onManage: {}, onSearch: { _ in }, onImport: { _, _, _ in }, onDropError: { _ in },
-                                 choosingWork: location.scope == .choose, creatorDetail: visit.creatorDetail)
+                                 choosingWork: location.scope == .choose, creatorDetail: visit.creatorDetail,
+                                 covers: covers?.covers ?? [])
                     .redacted(reason: work == nil && character == nil && visit.creatorDetail == nil ? .placeholder : [])
                     .frame(height: geometry.heroHeight(at: visit.expansion))
                 placeholders(count: visibleCount ?? 12)
@@ -57,7 +58,10 @@ struct UnifiedTopicTransitionShell: View {
             .frame(maxHeight: .infinity, alignment: .top)
             .clipped()
         }
-        .background { WorkDetailMeshBackground(palette: palette).ignoresSafeArea() }
+        .background {
+            TopicBackground(page: location.subpage, profile: work?.work.visualProfile ?? visit.creatorDetail?.subject.visualProfile,
+                            portrait: visit.artwork?.palette, covers: covers?.palette)
+        }
         .environment(\.tagVisualDropTargetsEnabled, false)
         .allowsHitTesting(false)
         .environment(\.characterTopicRouteIsActive, false)

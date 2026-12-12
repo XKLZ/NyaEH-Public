@@ -12,6 +12,8 @@ enum UnifiedTopicEntry: Hashable {
     var layout = SearchResultLayout.card
     var location: UnifiedTopicLocation?
     var creatorDetail: CreatorTopicDetail?
+    var coverArtwork: TopicHeroCoverArtwork?
+    var failedWorkBackground: String?
     var savedFilters: [UnifiedTopicSubpage: CreatorTopicFilter] = [:]
     var retainedWork: WorkDetail?
     var retainedCharacter: CharacterDetail?
@@ -126,6 +128,7 @@ struct UnifiedTopicPage: View {
     let onDestination: (TagDisplaySummary) -> Void
 
     @Environment(\.displayScale) private var scale
+    @Environment(\.coverPrivacyRule) private var coverPrivacy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pending: UnifiedTopicRequest?
     @State private var failure: UnifiedTopicRequest?
@@ -276,7 +279,10 @@ struct UnifiedTopicPage: View {
     }
 
     private func topic(_ location: UnifiedTopicLocation) -> some View {
-        GeometryReader { viewport in
+        let coverSource = visit.coverRequest(for: location, work: work, privacy: coverPrivacy.mode)
+        let covers = visit.coverArtwork(for: coverSource)
+        let portrait = visit.preparedArt == displayedArtworkRequest ? visit.artwork : nil
+        return GeometryReader { viewport in
             let geometry = UnifiedTopicViewport(size: viewport.size)
             UnifiedTopicScrollPane(location: location, compact: geometry.compact, expanded: geometry.expanded,
                                    margin: geometry.margin, expansion: $visit.expansion, toggleID: toggleID,
@@ -285,9 +291,8 @@ struct UnifiedTopicPage: View {
                                    canSettle: pending == nil && sheet == nil && !workListOpen) {
                 results(location).opacity(resultsOpacity)
             } hero: {
-                UnifiedTopicHero(work: work, character: character,
-                                 artwork: visit.preparedArt == displayedArtworkRequest ? visit.artwork : nil,
-                                 location: location, expansion: visit.expansion,
+                UnifiedTopicHero(work: work, character: character, artwork: portrait,
+                                 location: location, expansion: visit.expansion, expandedHeight: geometry.expanded,
                                  localizer: localizer, assetURL: store.catalog.tagVisualAssetURL(relativePath:),
                                  onPage: selectPage, onPeer: { request(.character($0.id), scope: location.scope) },
                                  onCreator: { work, kind, selection in
@@ -297,7 +302,8 @@ struct UnifiedTopicPage: View {
                                  onManage: { sheet = .management }, onSearch: onSearch, onImport: { kind, data, target in
                                      store.catalog.importDroppedTagImage(kind: kind, imageData: data, tag: target)
                                  }, onDropError: { store.catalog.loadError = $0 }, choosingWork: location.scope == .choose,
-                                 creatorDetail: visit.creatorDetail,
+                                 creatorDetail: visit.creatorDetail, covers: covers?.covers ?? [],
+                                 onWorkBackground: { visit.failedWorkBackground = $0 },
                                  workListOpen: workListOpen, onOpenWorkList: { workListOpen = true },
                                  onProfileChoice: selectProfileChoice,
                                  onDestination: onDestination)
@@ -305,21 +311,19 @@ struct UnifiedTopicPage: View {
                     .frame(height: geometry.heroHeight(at: visit.expansion))
             }
         }
-        .background { topicBackground }
-    }
-
-    @ViewBuilder private var topicBackground: some View {
-        let palette = TagVisualAssetService.backgroundMeshPalette(
-            palette: character == nil ? nil : visit.artwork?.palette,
-            fallbackHex: character == nil ? work?.work.visualProfile?.backgroundColorHex : nil)
-        let colors = character == nil ? [work?.work.visualProfile?.backgroundColorHex ?? ""] : visit.artwork?.palette?.sourceHexColors ?? []
-        ZStack {
-            WorkDetailMeshBackground(palette: palette)
-                .id(colors)
-                .transition(.opacity)
+        .background {
+            TopicBackground(page: location.subpage, profile: work?.work.visualProfile ?? visit.creatorDetail?.subject.visualProfile,
+                            portrait: portrait?.palette, covers: covers?.palette)
         }
-            .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.28), value: colors)
-            .ignoresSafeArea()
+        .task(id: isActive ? coverSource : nil) {
+            guard isActive else { return }
+            guard let coverSource else { visit.coverArtwork = nil; return }
+            guard visit.coverArtwork(for: coverSource) == nil else { return }
+            let loaded = await coverSource.load()
+            guard !Task.isCancelled, let current = visit.location,
+                  coverSource == visit.coverRequest(for: current, work: work, privacy: coverPrivacy.mode) else { return }
+            visit.coverArtwork = loaded
+        }
     }
 
     @ViewBuilder private func results(_ location: UnifiedTopicLocation) -> some View {
