@@ -483,14 +483,14 @@ final class AppPreferences {
     @ObservationIgnored private let credentialStore: any CredentialStore
     @ObservationIgnored private let languagePreferenceStore: AppLanguagePreferenceStore
     @ObservationIgnored private var metadataBatchIntervalStrategyStorage: MetadataBatchIntervalStrategy
-    @ObservationIgnored private var metadataBatchMinDelaySecondsStorage: Int
-    @ObservationIgnored private var metadataBatchMaxDelaySecondsStorage: Int
-    @ObservationIgnored private var metadataBatchRetryCountStorage: Int
-    @ObservationIgnored private var metadataBatchLimitStorage: Int
-    @ObservationIgnored private var readerInitialLoadLimitStorage: Int
-    @ObservationIgnored private var readerHoverPreviewDelayMillisecondsStorage: Int
-    @ObservationIgnored private var proxyPortStorage: Int
-    @ObservationIgnored private var localHighlightServerPortStorage: Int
+    private var metadataBatchMinDelaySecondsStorage: Int
+    private var metadataBatchMaxDelaySecondsStorage: Int
+    private var metadataBatchRetryCountStorage: Int
+    private var metadataBatchLimitStorage: Int
+    private var readerInitialLoadLimitStorage: Int
+    private var readerHoverPreviewDelayMillisecondsStorage: Int
+    private var proxyPortStorage: Int
+    private var localHighlightServerPortStorage: Int
     @ObservationIgnored private var advancedSearchPageSizeStorage: Int
     @ObservationIgnored private var libraryCollectionPageSizeStorage: Int
     // The computed preferences read these observed values so a size change redraws page one too.

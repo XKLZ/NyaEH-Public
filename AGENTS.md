@@ -118,6 +118,7 @@ Prefer existing patterns over new framework layers. Add abstractions only when t
 
 ## macOS UI Rules
 
+- Settings uses its own scene and session-scoped navigation. Keep page membership, search labels and matching view anchors in sync. Index only static localized settings and shortcut definitions. Exclude credentials, paths and library values. Show diagnostics and their search results only for development hosts. Expose software updates only when the host provides an update manager.
 - Distinguish view-owned state, injected observable state, and bindings. Do not seed one-time `State` from inputs that must continue tracking a parent; document intentional one-time seeds and their view identity assumptions.
 - Keep frequently changing dependencies close to the smallest subtree that reads them. The domain handles currently forward to a shared `CatalogStore`; do not assume they provide independent state or observation isolation. Prefer narrow domain dependencies without mandating an unrelated architecture rewrite.
 - Preserve stable list and navigation identity. Review task ownership and stale-result handling when views disappear, the selected book changes, or a reader window closes.

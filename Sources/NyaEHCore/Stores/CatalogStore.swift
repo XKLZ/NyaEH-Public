@@ -78,6 +78,7 @@ final class CatalogStore: BookCardLibrary {
     var coverVectorProgress = CoverVectorIndexProgress.idle
     var coverVectorStats: CoverVectorIndexStats = .empty
     var semanticTitleVectorStats: SemanticTitleVectorIndexStats = .empty
+    private(set) var isInspectingSemanticTitles = false
     var semanticTitleVectorProgress = SemanticTitleVectorIndexProgress.idle
     var importSummary: String?
     var importBackupPath: String?
@@ -2819,8 +2820,11 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func refreshSemanticTitleVectorStats() {
+        guard !isInspectingSemanticTitles, !isUpdatingSemanticTitleVectors, !isDownloadingSemanticTitleAssets else { return }
+        isInspectingSemanticTitles = true
         let service = service
         Task { @MainActor in
+            defer { isInspectingSemanticTitles = false }
             do {
                 semanticTitleVectorStats = try await service.semanticTitleVectorStats()
                 semanticTitleVectorMessage = nil
@@ -2831,7 +2835,7 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func requestSemanticTitleAssets(localizer: AppLocalizer) {
-        guard !isDownloadingSemanticTitleAssets else {
+        guard !isInspectingSemanticTitles, !isUpdatingSemanticTitleVectors, !isDownloadingSemanticTitleAssets else {
             return
         }
         isDownloadingSemanticTitleAssets = true
@@ -2880,7 +2884,7 @@ final class CatalogStore: BookCardLibrary {
         ) async throws -> SemanticTitleVectorIndexStats
     ) {
         guard !isDeletingBook else { return }
-        guard !isUpdatingSemanticTitleVectors else {
+        guard !isInspectingSemanticTitles, !isDownloadingSemanticTitleAssets, !isUpdatingSemanticTitleVectors else {
             return
         }
         isUpdatingSemanticTitleVectors = true

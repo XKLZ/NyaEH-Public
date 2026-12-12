@@ -45,6 +45,29 @@ private final class ObservationChangeFlag: @unchecked Sendable {
 
 @Suite("App preferences and localization")
 struct AppPreferencesTests {
+    @Test @MainActor func settingsNumericControlsObserveChanges() throws {
+        let domain = TestRunResources.newDefaultsDomain()
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let prefs = AppPreferences(userDefaults: defaults, credentialStore: InMemoryCredentialStore(),
+                                   applicationLanguageDefaults: defaults, applicationLanguageDomain: domain)
+        let values: [(ReferenceWritableKeyPath<AppPreferences, Int>, Int)] = [
+            (\.readerInitialLoadLimit, 50), (\.readerHoverPreviewDelayMilliseconds, 200),
+            (\.metadataBatchMinDelaySeconds, 12), (\.metadataBatchMaxDelaySeconds, 60),
+            (\.metadataBatchRetryCount, 5), (\.metadataBatchLimit, 100),
+            (\.proxyPort, 3456), (\.localHighlightServerPort, 12345)
+        ]
+        for (key, value) in values {
+            let flag = ObservationChangeFlag()
+            _ = withObservationTracking { prefs[keyPath: key] } onChange: { flag.markChanged() }
+            prefs[keyPath: key] = value
+            #expect(flag.value)
+            #expect(prefs[keyPath: key] == value)
+        }
+        prefs.metadataBatchMinDelaySeconds = 120
+        #expect(prefs.metadataBatchMaxDelaySeconds == 120)
+    }
+
     @Test("theme modes map to color schemes")
     func themeModesMapToColorSchemes() {
         #expect(ThemeMode.system.colorScheme == nil)

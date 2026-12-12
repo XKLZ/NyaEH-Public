@@ -5,6 +5,32 @@ import Testing
 
 @Suite("Library backup service")
 struct LibraryBackupServiceTests {
+    @Test("Settings keeps backup selections until the inventory changes")
+    @MainActor func settingsRetainsBackupSelection() async throws {
+        let context = try makeContext()
+        let state = BackupSettingsState()
+        state.inventoryChanged()
+        #expect(state.revision == 0)
+        _ = try context.books.insert(book(title: "Sample", filepath: "/fixture/sample.cbz"))
+        try context.backups.reconcile()
+        state.visit()
+        await state.reload(from: context.backups)
+        let entry = try #require(state.listing.entries.first)
+        state.selected.insert(entry.id)
+        state.includeImages = true
+        state.visit()
+        #expect(state.revision == 1)
+        #expect(state.selected == [entry.id])
+        #expect(state.includeImages)
+
+        try context.backups.delete([entry.id])
+        state.inventoryChanged()
+        await state.reload(from: context.backups)
+        #expect(state.selected.isEmpty && state.listing.entries.isEmpty)
+        #expect(state.readError == nil)
+        #expect(!BackupSettingsState().includeImages)
+    }
+
     @Test("export validates and restore replaces database safely")
     func exportValidateAndRestore() throws {
         let context = try makeContext()

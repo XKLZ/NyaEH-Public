@@ -7,6 +7,7 @@ private final class NyaEHSceneDependencies {
     let appModel = NyaEHAppModel()
     let preferences: AppPreferences
     let localHighlightServer = LocalHighlightServerController()
+    let settingsNavigation = SettingsNavigation()
     private var volumeWatcher: AnyCancellable?
     let updateManager: UpdateManager?
 
@@ -66,13 +67,17 @@ public struct NyaEHScene: Scene {
         }
         Settings {
             if let dependencies {
-                SettingsView(preferences: dependencies.preferences, store: dependencies.appModel.maintenance, localHighlightServer: dependencies.localHighlightServer, updateManager: dependencies.updateManager)
+                SettingsView(preferences: dependencies.preferences, store: dependencies.appModel.maintenance,
+                             localHighlightServer: dependencies.localHighlightServer, updateManager: dependencies.updateManager,
+                             navigation: dependencies.settingsNavigation, development: developmentConfiguration != nil)
                     .managedFocusAppearance()
                     .preferredColorScheme(dependencies.preferences.themeMode.colorScheme)
                     .tint(dependencies.preferences.resolvedAccentColor)
                     .environment(\.nyaehAccentColor, dependencies.preferences.effectiveAccentColor)
             }
         }
+        .defaultSize(width: 860, height: 640)
+        .windowResizability(.contentMinSize)
     }
 
     private func mainContent(_ dependencies: NyaEHSceneDependencies) -> some View {
