@@ -6,6 +6,28 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/XKLZ/NyaEH-Public/releases</link>
     <description>Signed updates for the public edition of NyaEH.</description>
     <item>
+      <title>NyaEH 1.6.6</title>
+      <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.6</link>
+      <description>&lt;p&gt;现在可以在 NyaEH 里按文件夹浏览漫画、整理原件，也能直接搜索设置和快捷键。&lt;/p&gt;
+&lt;h3&gt;新增&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;库&lt;/strong&gt;：从「管理 → 库」打开书库目录，按文件名搜索、预览漫画，或在 Finder 中定位原件。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;文件整理&lt;/strong&gt;：新建文件夹、复制、移动和改名会直接修改磁盘。移动和改名可在本次运行中撤销，移到废纸篓前会要求确认。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;设置搜索&lt;/strong&gt;：在新侧栏搜索设置项或快捷键，点选结果即可跳到对应位置。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;改进&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;离线书库&lt;/strong&gt;：硬盘断开后仍可查看本地记录和缓存封面，接回原设备后可恢复浏览。扫描中断时不会把未读到的书误判为缺失。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;专题浏览&lt;/strong&gt;：作者与社团可直接互相跳转，仅标注社团的书保留在社团页。作者、社团和没有背景图的作品会从封面取色，展开介绍卡还可查看封面墙。&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <pubDate>Sat, 12 Dec 2026 15:38:04 +0000</pubDate>
+      <sparkle:version>166</sparkle:version>
+      <sparkle:shortVersionString>1.6.6</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/XKLZ/NyaEH-Public/releases/download/1.6.6/NyaEH-Public-1.6.6-166.app.zip" length="11100835" type="application/octet-stream" sparkle:edSignature="A1uNlSNKb2Lgb6vYYvLQPA73tbTAoncpwhOfsQkWis3clzMv730H3GLxJAz/ls+5d8ACGu929u6b6jPJSqp0BQ=="></enclosure>
+    </item>
+    <item>
       <title>NyaEH 1.6.5</title>
       <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.5</link>
       <description>&lt;p&gt;本次更新围绕作者、社团与封面浏览，完善专题与工具栏体验。&lt;/p&gt;
@@ -119,6 +141,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: ocUn4z0vVnm0RZdzyPkeOpHePo3uUotix4lq7veZIaH2z+fsyhm0/hPhu0PX3J3oqr0ahvPrzH62sLnU28kCAA==
-length: 9763
+edSignature: bBAJ2kIZPfUdW7Okjs2f7UatTkVszZ80WdsP7lKz/8wfs3h6J/6nJS2R0R0Okfobq53VIl8MhAtvSuoyvyfeDw==
+length: 11754
 -->
