@@ -21,20 +21,28 @@ final class BookReaderLauncher {
         onReaderWindowFrameChange: @escaping (CGRect) -> Void,
         onFailure: ((String) -> Void)? = nil
     ) {
+        guard !catalog.isEditingLibraryFiles else {
+            onFailure?(localizer.string(.filesBusy))
+            return
+        }
         readerLaunchTask?.cancel()
         let expectedBookID = book.id
         let launchID = UUID()
         let archiveURL = URL(fileURLWithPath: book.filepath)
         launchingReaderBookID = expectedBookID
         readerLaunchID = launchID
-        readerLaunchTask = Task { @MainActor [self] in
+        readerLaunchTask = Task { @MainActor [self, catalog] in
+            var transferred = false
             defer {
+                if !transferred { catalog.openReaderPaths[launchID] = nil }
                 if readerLaunchID == launchID {
                     launchingReaderBookID = nil
                     readerLaunchID = nil
                     readerLaunchTask = nil
                 }
             }
+            guard !Task.isCancelled, !catalog.isEditingLibraryFiles else { return }
+            catalog.openReaderPaths[launchID] = book.filepath
             do {
                 guard let libraryRootURL = try resolveLibraryRootURL() else {
                     throw NyaEHError.libraryFolderPermissionRequired
@@ -52,6 +60,7 @@ final class BookReaderLauncher {
                 guard !Task.isCancelled, readerLaunchID == launchID else { return }
                 let resolvedPageID = min(max(initialPageID, 0), max(totalPages - 1, 0))
                 catalog.recordRead(for: book)
+                transferred = true
                 readerWindowPresenter.show(
                     title: title,
                     pages: seedPages,
@@ -73,6 +82,9 @@ final class BookReaderLauncher {
                     },
                     onFlushProgress: {
                         catalog.flushReadingProgress(for: book)
+                    },
+                    releaseFile: { [weak catalog] in
+                        catalog?.openReaderPaths[launchID] = nil
                     }
                 )
                 catalog.loadError = nil

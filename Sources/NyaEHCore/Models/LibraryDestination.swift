@@ -11,6 +11,7 @@ enum LibraryDestination: Hashable, Identifiable, Sendable {
     case library
     case tagCategory(TagCategory)
     case collection(LibraryFilter)
+    case fileManagement
     case favoriteManagement
     case collectionManagement
     case versionManagement
@@ -29,6 +30,8 @@ enum LibraryDestination: Hashable, Identifiable, Sendable {
             return "tagCategory.\(category.id)"
         case .collection(let filter):
             return "collection.\(filter.id)"
+        case .fileManagement:
+            return "fileManagement"
         case .favoriteManagement:
             return "favoriteManagement"
         case .collectionManagement:

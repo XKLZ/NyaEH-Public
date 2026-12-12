@@ -8,6 +8,7 @@ struct SettingsView: View {
     let updateManager: UpdateManager?
     @Bindable var navigation: SettingsNavigation
     let development: Bool
+    var files: LibraryFileStore?
     @State private var connections = SettingsConnectionTests()
     @State private var backupState = BackupSettingsState()
     @State private var inspectedRecommendations = false
@@ -172,7 +173,7 @@ struct SettingsView: View {
         case .shortcuts:
             ShortcutSettingsPane(navigation: navigation, localizer: localizer)
         case .location:
-            LibrarySettingsPane(preferences: preferences, store: store, localizer: localizer)
+            LibrarySettingsPane(preferences: preferences, store: store, localizer: localizer, files: files)
         case .metadata:
             MetadataSettingsPane(preferences: preferences, store: store, localizer: localizer)
         case .recommendations:

@@ -5,6 +5,7 @@ struct LibrarySettingsPane: View {
     @Bindable var preferences: AppPreferences
     @Bindable var store: MaintenanceStore
     let localizer: AppLocalizer
+    var files: LibraryFileStore?
 
     var body: some View {
         Section(localizer.string(.libraryLocation)) {
@@ -15,6 +16,15 @@ struct LibrarySettingsPane: View {
                     .textSelection(.enabled)
             }
             .setting(.libraryLocation)
+            if let files {
+                Button {
+                    files.requestOpen = UUID()
+                    files.mainWindow?.makeKeyAndOrderFront(nil)
+                } label: {
+                    Label(localizer.string(.filesManager), systemImage: "folder")
+                }
+                .setting(.filesManager)
+            }
             LabeledContent(localizer.string(.lastLibraryScan), value: lastScan).setting(.lastLibraryScan)
 
             HStack {
@@ -22,7 +32,7 @@ struct LibrarySettingsPane: View {
                     Label(localizer.string(preferences.libraryRootPath == nil ? .selectLibrary : .settingsChangeFolder), systemImage: "folder")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(store.isScanning)
+                .disabled(!store.catalog.canChooseLibraryRoot)
                 if preferences.libraryRootPath != nil {
                     Button(action: scanLibrary) {
                         Label(localizer.string(.scanLibrary), systemImage: "arrow.triangle.2.circlepath")
@@ -102,17 +112,12 @@ struct LibrarySettingsPane: View {
     }
 
     private func scanLibrary() {
-        do {
-            guard let rootURL = try preferences.resolvedLibraryRootURL() else {
-                store.catalog.loadError = localizer.string(.libraryNotSelected)
-                return
-            }
-
-            store.catalog.scanLibrary(rootURL: rootURL, localizer: localizer) { _ in
-                preferences.lastLibraryScanCompletedAt = Timestamp.nowMilliseconds()
-            }
-        } catch {
-            store.catalog.loadError = error.localizedDescription
+        guard let rootURL = preferences.libraryRootURL else {
+            store.catalog.loadError = localizer.string(.libraryNotSelected)
+            return
+        }
+        store.catalog.scanLibrary(rootURL: rootURL, localizer: localizer) { _ in
+            preferences.lastLibraryScanCompletedAt = Timestamp.nowMilliseconds()
         }
     }
 

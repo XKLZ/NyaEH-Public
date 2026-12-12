@@ -61,7 +61,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .privacy:
             labels = [.coverPrivacyMode, .coverPrivacyStrength, .coverPrivacyReveal, .coverPrivacyPreview, .settingsPageOverrides]
         case .shortcuts: return SettingsShortcut.all.map { SettingsItem(page: self, key: $0.title, shortcut: $0) }
-        case .location: labels = [.libraryLocation, .scanLibrary, .lastLibraryScan, .settingsMigrate]
+        case .location: labels = [.libraryLocation, .filesManager, .scanLibrary, .lastLibraryScan, .settingsMigrate]
         case .metadata:
             labels = [.gallerySearchSite, .settingsAccount, .igneous, .ipbPassHash, .ipbMemberID, .star,
                       .tagTranslationsEnabled, .tagTranslationsUpdate, .metadataBatchIntervalRange,
@@ -133,6 +133,7 @@ struct SettingsItem: Identifiable {
 
     private var aliases: String {
         switch key {
+        case .filesManager: "Finder ZIP CBZ 目录 文件夹 书库管理 書庫管理 Library management"
         case .settingsAccount: "Cookie Cookies ExHentai E-Hentai 账户 帳戶"
         case .readerCustomZoom: "缩放比例 縮放比例 Zoom"
         case .settingsBuild: "NyaEH Version 版本号 版本號 バージョン 버전"

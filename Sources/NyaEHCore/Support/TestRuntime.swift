@@ -112,6 +112,27 @@ struct TestRuntime: Sendable {
         }
     }
 
+    /// Only in-library moves may follow an already moved fixture. Trash and external
+    /// access continue to require the original registered path.
+    func validateFixtureMove(_ url: URL) throws {
+        guard profile == "qa", FilePath.inside(url.path, sourceRoot.path),
+              url.standardizedFileURL.path == url.path, url.resolvingSymlinksInPath().path == url.path
+        else { throw Self.failure("验收只能移动本会话合成图库内的文件。") }
+        let marker = try JSONDecoder().decode(Ownership.self, from: Data(contentsOf: dataRoot.appendingPathComponent("ownership.json")))
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard marker.session == session,
+              attrs[.type] as? FileAttributeType == .typeRegular,
+              (attrs[.referenceCount] as? NSNumber)?.intValue == 1,
+              let owned = marker.files.first(where: {
+                  FilePath.parent($0.path) == sourceRoot.path &&
+                  (attrs[.systemNumber] as? NSNumber)?.uint64Value == $0.device &&
+                  (attrs[.systemFileNumber] as? NSNumber)?.uint64Value == $0.inode
+              }),
+              (attrs[.size] as? NSNumber)?.uint64Value == owned.size,
+              SHA256.hash(data: try Data(contentsOf: url)).map({ String(format: "%02x", $0) }).joined() == owned.sha256
+        else { throw Self.failure("测试文件身份已变化，操作已停止。") }
+    }
+
     func writeReady() throws {
         var record: [String: Any] = ["session": session, "pid": ProcessInfo.processInfo.processIdentifier,
                                     "host": host, "dataRoot": dataRoot.path, "bundleID": bundleID,

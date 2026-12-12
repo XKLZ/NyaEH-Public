@@ -288,6 +288,19 @@ final class AppPreferences {
         }
     }
 
+    var libraryFileTreeWidth: CGFloat {
+        didSet { userDefaults.set(Double(libraryFileTreeWidth), forKey: Keys.libraryFileTreeWidth) }
+    }
+    var libraryFileInspectorWidth: CGFloat {
+        didSet { userDefaults.set(Double(libraryFileInspectorWidth), forKey: Keys.libraryFileInspectorWidth) }
+    }
+    var libraryFileGrid: Bool {
+        didSet { userDefaults.set(libraryFileGrid, forKey: Keys.libraryFileGrid) }
+    }
+    var libraryFileInspectorVisible: Bool {
+        didSet { userDefaults.set(libraryFileInspectorVisible, forKey: Keys.libraryFileInspectorVisible) }
+    }
+
     var isCollectionCandidateAreaVisible: Bool {
         didSet {
             userDefaults.set(isCollectionCandidateAreaVisible, forKey: Keys.collectionCandidateAreaVisible)
@@ -584,6 +597,10 @@ final class AppPreferences {
         isLocalHighlightServerEnabled = userDefaults.bool(forKey: Keys.localHighlightServerEnabled)
         isTagTranslationEnabled = userDefaults.bool(forKey: Keys.isTagTranslationEnabled)
         isAdvancedSearchFacetPanelExpanded = userDefaults.object(forKey: Keys.advancedSearchFacetPanelExpanded) as? Bool ?? true
+        libraryFileTreeWidth = LibraryFilePane.tree.normalized(userDefaults.object(forKey: Keys.libraryFileTreeWidth) as? Double ?? 0)
+        libraryFileInspectorWidth = LibraryFilePane.inspector.normalized(userDefaults.object(forKey: Keys.libraryFileInspectorWidth) as? Double ?? 0)
+        libraryFileGrid = userDefaults.object(forKey: Keys.libraryFileGrid) as? Bool ?? false
+        libraryFileInspectorVisible = userDefaults.object(forKey: Keys.libraryFileInspectorVisible) as? Bool ?? true
         isCollectionCandidateAreaVisible = userDefaults.object(forKey: Keys.collectionCandidateAreaVisible) as? Bool ?? true
         isVersionCandidateAreaVisible = userDefaults.object(forKey: Keys.versionCandidateAreaVisible) as? Bool ?? true
         isAdvancedSearchHeaderPinned = userDefaults.object(forKey: Keys.advancedSearchHeaderPinned) as? Bool ?? true
@@ -671,34 +688,47 @@ final class AppPreferences {
         )
     }
 
+    var libraryAccess: LibraryRootAccess {
+        let device = userDefaults.data(forKey: Keys.libraryDevice).flatMap {
+            try? JSONDecoder().decode(LibraryDeviceIdentity.self, from: $0)
+        }
+        return .init(path: libraryRootPath, bookmark: libraryRootBookmarkData, mode: libraryBookmarks, device: device)
+    }
+
     func setLibraryRoot(url: URL) throws {
         let bookmark = try libraryBookmarks.bookmarkData(for: url)
+        let identity = try LibraryFileDisk.scoped(url) { try LibraryDeviceIdentity.read(url) }
+        let data = try JSONEncoder().encode(identity)
         if let storage = userDefaults as? ProjectPreferences {
-            try storage.store([Keys.libraryRootPath: url.path, Keys.libraryRootBookmarkData: bookmark])
+            try storage.store([Keys.libraryRootPath: url.path, Keys.libraryRootBookmarkData: bookmark, Keys.libraryDevice: data])
         }
+        userDefaults.set(data, forKey: Keys.libraryDevice)
         libraryRootPath = url.path
         libraryRootBookmarkData = bookmark
     }
 
-    func resolvedLibraryRootURL() throws -> URL? {
-        guard let bookmarkData = libraryRootBookmarkData else {
-            if let libraryRootURL { try TestRuntime.validateSourceRoot(libraryRootURL) }
-            return libraryRootURL
+    func remember(_ connection: LibraryRootAccess.Connection, from access: LibraryRootAccess) {
+        guard libraryAccess == access else { return }
+        if access.device == nil, let data = try? JSONEncoder().encode(connection.device) {
+            userDefaults.set(data, forKey: Keys.libraryDevice)
         }
+        if let renewed = connection.renewed { libraryRootBookmarkData = renewed }
+        if libraryRootPath == nil { libraryRootPath = connection.url.path }
+    }
 
-        let resolved = try libraryBookmarks.resolveBookmark(bookmarkData)
-        if resolved.isStale {
-            try setLibraryRoot(url: resolved.url)
-        } else if libraryRootPath != resolved.url.path {
-            libraryRootPath = resolved.url.path
-        }
-        return resolved.url
+    func resolvedLibraryRootURL() throws -> URL? {
+        let access = libraryAccess
+        guard access.path != nil || access.bookmark != nil else { return nil }
+        let connection = try access.resolve()
+        remember(connection, from: access)
+        return connection.url
     }
 
     private enum Keys {
         static let themeMode = "NyaEH.themeMode"
         static let accentColorMode = "NyaEH.accentColor.mode"
         static let customAccentColorHex = "NyaEH.accentColor.customHex"
+        static let libraryDevice = "NyaEH.libraryDevice"
         static let libraryRootPath = "NyaEH.libraryRootPath"
         static let libraryRootBookmarkData = "NyaEH.libraryRootBookmarkData"
         static let lastLibraryScanCompletedAt = "NyaEH.library.lastScanCompletedAt"
@@ -724,6 +754,10 @@ final class AppPreferences {
         static let metadataBatchLimit = "NyaEH.metadataBatch.limit"
         static let advancedSearchPageSize = "NyaEH.pagination.advancedSearch.pageSize"
         static let advancedSearchFacetPanelExpanded = "NyaEH.advancedSearch.facetPanelExpanded"
+        static let libraryFileTreeWidth = "NyaEH.management.files.treeWidth"
+        static let libraryFileInspectorWidth = "NyaEH.management.files.inspectorWidth"
+        static let libraryFileGrid = "NyaEH.management.files.grid"
+        static let libraryFileInspectorVisible = "NyaEH.management.files.inspector"
         static let collectionCandidateAreaVisible = "NyaEH.management.collection.candidateAreaVisible"
         static let versionCandidateAreaVisible = "NyaEH.management.version.candidateAreaVisible"
         static let advancedSearchHeaderPinned = "NyaEH.advancedSearch.headerPinned"

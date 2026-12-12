@@ -574,6 +574,10 @@ struct ImportLibraryView: View {
     }
 
     private func chooseLibraryRoot() {
+        guard store.catalog.canChooseLibraryRoot else {
+            libraryRootError = .filesBusy
+            return
+        }
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -596,10 +600,10 @@ struct ImportLibraryView: View {
     }
 
     private func scanLibrary() {
-        withRoot { rootURL in
-            store.catalog.scanLibrary(rootURL: rootURL, localizer: localizer) { _ in
-                preferences.lastLibraryScanCompletedAt = Timestamp.nowMilliseconds()
-            }
+        guard let rootURL = preferences.libraryRootURL else { libraryRootError = .libraryNotSelected; return }
+        libraryRootError = nil
+        store.catalog.scanLibrary(rootURL: rootURL, localizer: localizer) { _ in
+            preferences.lastLibraryScanCompletedAt = Timestamp.nowMilliseconds()
         }
     }
 }

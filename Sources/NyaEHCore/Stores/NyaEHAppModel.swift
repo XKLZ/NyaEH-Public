@@ -49,12 +49,14 @@ final class NyaEHAppModel {
     let organization: OrganizationStore
     let tagDiscovery: TagDiscoveryStore
     let taskCenter: TaskCenterStore
+    let files: LibraryFileStore
     let maintenance: MaintenanceStore
 
     init(changeBus: LibraryChangeBus = LibraryChangeBus(), catalog: CatalogStore? = nil) {
         self.changeBus = changeBus
         let catalog = catalog ?? CatalogStore.bootstrap(changeBus: changeBus)
         self.catalog = catalog
+        files = LibraryFileStore(catalog: catalog)
         search = SearchStore(catalog: catalog)
         home = HomeStore(catalog: catalog)
         reading = ReadingStore(catalog: catalog)

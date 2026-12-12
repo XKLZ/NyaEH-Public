@@ -29,12 +29,18 @@ enum MainWindowGeometry {
 struct MainWindowSizeObserver: NSViewRepresentable {
     let preferences: AppPreferences
 
-    func makeNSView(context: Context) -> ObserverView { ObserverView(preferences: preferences) }
+    var files: LibraryFileStore?
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView(preferences: preferences)
+        view.files = files
+        return view
+    }
     func updateNSView(_ view: ObserverView, context: Context) {}
     static func dismantleNSView(_ view: ObserverView, coordinator: ()) { view.observeWindow(nil) }
 
     final class ObserverView: NSView {
         private let preferences: AppPreferences
+        weak var files: LibraryFileStore?
         private weak var observedWindow: NSWindow?
         private var pendingSave: Task<Void, Never>?
         private var isEnteringFullScreen = false
@@ -58,6 +64,7 @@ struct MainWindowSizeObserver: NSViewRepresentable {
             pendingSave = nil
             isEnteringFullScreen = false
             observedWindow = window
+            if let window { files?.mainWindow = window }
             guard let window else { return }
 
             let center = NotificationCenter.default

@@ -5,6 +5,7 @@ import SwiftUI
 struct NyaEHCommands: Commands {
     let preferences: AppPreferences
     let updateManager: UpdateManager?
+    var files: LibraryFileStore?
 
     @FocusedValue(\.nyaehAppCommands) private var appCommands
     @FocusedValue(\.nyaehBookCommands) private var bookCommands
@@ -16,6 +17,13 @@ struct NyaEHCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(replacing: .appTermination) {
+            Button(localizer.string(.filesQuit)) {
+                NSApplication.shared.terminate(nil)
+            }
+            .disabled(files?.working == true)
+            .keyboardShortcut("q")
+        }
         CommandGroup(after: .appInfo) {
             if let updateManager {
                 Button(localizer.string(.checkForUpdates)) { updateManager.checkForUpdates() }

@@ -49,7 +49,41 @@ final class CatalogStore: BookCardLibrary {
     var scanProgress = LibraryScanProgress(phase: "", completed: 0, total: 1)
     var isScanning = false
     var isFetchingMetadata = false
-    var isDeletingBook = false
+    private var deletingSource = false
+    private(set) var isEditingLibraryFiles = false
+    @ObservationIgnored weak var libraryPreferences: AppPreferences?
+    var needsFileRecovery = false
+    var isReviewingFiles = false
+    var filePreparationBusy = false
+    var canChooseLibraryRoot: Bool {
+        !isReviewingFiles && !filePreparationBusy && !isEditingLibraryFiles && !isScanning && !isImporting && !isRescanningCover
+    }
+    @ObservationIgnored var openReaderPaths: [UUID: String] = [:]
+    var isDeletingBook: Bool {
+        get { deletingSource || isEditingLibraryFiles || needsFileRecovery }
+        set { deletingSource = newValue }
+    }
+
+    var fileService: LibraryFileService { .init(library: service) }
+
+    func beginFileChanges(recovering: Bool = false) async throws {
+        guard !deletingSource, !isEditingLibraryFiles, recovering || !needsFileRecovery,
+              !isScanning, !isImporting, !isFetchingMetadata, !isRescanningCover,
+              !isManagingBackup, !isRunningDataHealthCheck, !isUpdatingWorkCharacterIndex,
+              !isUpdatingCoverVectors, !isUpdatingSemanticTitleVectors, !isGeneratingCoverDistanceReport,
+              !isRefreshingVersionRecommendations, !isRefreshingCollectionRecommendations,
+              !isAcceptingVersionRecommendation, !isAcceptingCollectionRecommendation,
+              !isRepairingVersionGroupMarkedState, !isProcessingImportPipeline,
+              !metadataBatchProgress.isActive, retiredMutationTasks.isEmpty else { throw LibraryFileIssue.busy }
+        flushAllCollectionOrders()
+        isEditingLibraryFiles = true
+        await organizationTail?.value
+    }
+
+    func endFileChanges() {
+        isEditingLibraryFiles = false
+        refresh()
+    }
     var deletionCleanupWarning: String?
     private(set) var deletingBookIDs: Set<LibraryBook.DatabaseID> = []
     var isRescanningCover = false
@@ -1807,7 +1841,7 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func manageBackup(_ command: BackupCommand, localizer: AppLocalizer) {
-        guard let backups, !isManagingBackup else { return }
+        guard let backups, !isManagingBackup, !isDeletingBook else { return }
         isManagingBackup = true
         backupMessage = nil
         Task { [weak self] in
@@ -2122,7 +2156,8 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func rescanBooks(_ books: [LibraryBook], localizer: AppLocalizer) {
-        guard !isRescanningCover else { return }
+        guard !isRescanningCover, !isDeletingBook, !isScanning else { return }
+        let access = libraryPreferences?.libraryAccess
         isRescanningCover = true
         let service = service
         Task { @MainActor [weak self] in
@@ -2132,11 +2167,12 @@ final class CatalogStore: BookCardLibrary {
             for book in books {
                 do {
                     _ = try await Task.detached(priority: .utility) {
-                        try service.rescanCover(for: book)
+                        try service.rescanCover(for: book, access: access)
                     }.cancellableValue
                     succeeded += 1
                 } catch {
-                    failures.append("\(book.title): \(error.localizedDescription)")
+                    failures.append("\(book.title): \(LibraryFileIssue.message(error, localizer))")
+                    if LibraryConnectionError.storageFailure(error) { break }
                 }
             }
             self?.refresh()
@@ -3496,10 +3532,8 @@ final class CatalogStore: BookCardLibrary {
     ) {
         guard !isDeletingBook else { return }
         // 扫描读取原始 archive，耗时和 IO 都不可预期；完成后统一刷新标签、作品索引和封面向量缓存。
-        guard !isScanning else {
-            return
-        }
-
+        guard !isScanning, !isRescanningCover else { return }
+        let access = libraryPreferences?.libraryAccess
         isScanning = true
         let run = taskHistory.begin(.scan) { [weak self] strings in
             self?.scanLibrary(rootURL: rootURL, localizer: strings, onCompletion: onCompletion)
@@ -3525,8 +3559,10 @@ final class CatalogStore: BookCardLibrary {
 
             do {
                 let result = try await Task.detached(priority: .utility) {
-                    try service.scanLibrary(
-                        rootURL: rootURL,
+                    let connection = try access?.resolve()
+                    guard connection == nil || connection?.url.path == rootURL.path else { throw LibraryConnectionError.identity }
+                    return try service.scanLibrary(
+                        rootURL: connection?.url ?? rootURL, expected: connection?.device,
                         progress: progressHandler,
                         isCancelled: { Task.isCancelled }
                     )
@@ -3546,8 +3582,9 @@ final class CatalogStore: BookCardLibrary {
                 guard !Task.isCancelled else {
                     return
                 }
-                loadError = error.localizedDescription
-                taskHistory.transition(.scan, id: run, to: .failed, detail: error.localizedDescription)
+                scanSummary = nil
+                loadError = localizer.string(.filesIncompleteScan) + " " + LibraryFileIssue.message(error, localizer)
+                taskHistory.transition(.scan, id: run, to: .failed, detail: loadError)
             }
         }
     }
@@ -3802,34 +3839,34 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func rescanCover(for book: LibraryBook, localizer: AppLocalizer) {
-        guard !isRescanningCover else {
-            return
-        }
-
+        guard !isRescanningCover, !isDeletingBook, !isScanning else { return }
         isRescanningCover = true
         coverRescanMessage = localizer.string(.rescanningCover)
-        defer {
-            isRescanningCover = false
-        }
-
-        do {
-            let oldCoverPath = book.coverPath
-            let updatedBook = try service.rescanCover(for: book)
-            if let oldCoverPath {
-                CoverImageCache.shared.removeImage(for: oldCoverPath)
+        let access = libraryPreferences?.libraryAccess
+        let service = service
+        Task { @MainActor [self] in
+            defer { isRescanningCover = false }
+            do {
+                let oldCoverPath = book.coverPath
+                let updatedBook = try await Task.detached(priority: .utility) {
+                    try service.rescanCover(for: book, access: access)
+                }.cancellableValue
+                if let oldCoverPath {
+                    CoverImageCache.shared.removeImage(for: oldCoverPath)
+                }
+                if let updatedCoverPath = updatedBook.coverPath {
+                    CoverImageCache.shared.removeImage(for: updatedCoverPath)
+                }
+                refresh()
+                selectedBookID = updatedBook.id
+                coverRescanMessage = localizer.string(.coverRescanSucceeded)
+                updateMissingCoverVectors(localizer: localizer)
+                loadError = nil
+            } catch {
+                refresh()
+                coverRescanMessage = localizer.string(.coverRescanFailed)
+                loadError = LibraryFileIssue.message(error, localizer)
             }
-            if let updatedCoverPath = updatedBook.coverPath {
-                CoverImageCache.shared.removeImage(for: updatedCoverPath)
-            }
-            refresh()
-            selectedBookID = updatedBook.id
-            coverRescanMessage = localizer.string(.coverRescanSucceeded)
-            updateMissingCoverVectors(localizer: localizer)
-            loadError = nil
-        } catch {
-            refresh()
-            coverRescanMessage = localizer.string(.coverRescanFailed)
-            loadError = error.localizedDescription
         }
     }
 

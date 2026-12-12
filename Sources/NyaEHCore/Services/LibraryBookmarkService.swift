@@ -2,7 +2,7 @@
 
 import Foundation
 
-enum LibraryBookmarkService {
+enum LibraryBookmarkService: Sendable {
     case ordinary, securityScoped
 
     func bookmarkData(for url: URL) throws -> Data {
@@ -15,7 +15,7 @@ enum LibraryBookmarkService {
         var isStale = false
         let url = try URL(
             resolvingBookmarkData: data,
-            options: self == .ordinary ? [.withoutUI, .withoutMounting] : [.withSecurityScope],
+            options: self == .ordinary ? [.withoutUI, .withoutMounting] : [.withSecurityScope, .withoutUI, .withoutMounting],
             relativeTo: nil,
             bookmarkDataIsStale: &isStale
         )

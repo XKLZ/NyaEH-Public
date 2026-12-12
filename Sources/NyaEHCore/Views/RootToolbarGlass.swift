@@ -41,7 +41,7 @@ struct RootToolbarMorph {
             result[id] = rect
         }
         func branches(_ full: Frames, progress: CGFloat) {
-            for (id, frame) in full where id.region == .center && !retained.contains(id) {
+            for (id, frame) in full where (id.region == .center || id.region == .leading) && !retained.contains(id) {
                 let seed = CGRect(x: frame.midX, y: frame.midY, width: 0, height: 0)
                 result[id] = seed.toward(frame, by: eased(progress))
             }

@@ -8,14 +8,29 @@ private final class NyaEHSceneDependencies {
     let preferences: AppPreferences
     let localHighlightServer = LocalHighlightServerController()
     let settingsNavigation = SettingsNavigation()
-    private var volumeWatcher: AnyCancellable?
+    private var volumeObservers = Set<AnyCancellable>()
     let updateManager: UpdateManager?
 
     init(runtime: TestRuntime?, preferences: AppPreferences) {
         self.preferences = preferences
-        volumeWatcher = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)
-            .receive(on: RunLoop.main)
-            .sink { [weak appModel] _ in appModel?.catalog.reconcileBackups() }
+        appModel.catalog.libraryPreferences = preferences
+        let notifications = NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.didMountNotification, NSWorkspace.willUnmountNotification, NSWorkspace.didUnmountNotification] {
+            notifications.publisher(for: event)
+                .receive(on: RunLoop.main)
+                .sink { [weak appModel] note in
+                    guard let appModel else { return }
+                    let path = (note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL)?.path
+                    if event == NSWorkspace.didMountNotification {
+                        appModel.catalog.reconcileBackups()
+                        if let path { appModel.files.mounted(path) }
+                    } else if let path {
+                        appModel.files.disconnected(path)
+                        if appModel.catalog.isScanning, let root = preferences.libraryAccess.path,
+                           root == path || FilePath.inside(root, path) { appModel.catalog.cancelLibraryScan() }
+                    }
+                }.store(in: &volumeObservers)
+        }
         appModel.catalog.advancedSearchShowsIndividualBooks = preferences.isAdvancedSearchCollectionMembersExpanded
         let publicKey = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
         updateManager = runtime == nil && Bundle.main.bundleIdentifier == "com.gazelee.NyaEH" && !publicKey.isEmpty
@@ -63,13 +78,13 @@ public struct NyaEHScene: Scene {
             ))
         }
         .commands {
-            if let dependencies { NyaEHCommands(preferences: dependencies.preferences, updateManager: dependencies.updateManager) }
+            if let dependencies { NyaEHCommands(preferences: dependencies.preferences, updateManager: dependencies.updateManager, files: dependencies.appModel.files) }
         }
         Settings {
             if let dependencies {
                 SettingsView(preferences: dependencies.preferences, store: dependencies.appModel.maintenance,
                              localHighlightServer: dependencies.localHighlightServer, updateManager: dependencies.updateManager,
-                             navigation: dependencies.settingsNavigation, development: developmentConfiguration != nil)
+                             navigation: dependencies.settingsNavigation, development: developmentConfiguration != nil, files: dependencies.appModel.files)
                     .managedFocusAppearance()
                     .preferredColorScheme(dependencies.preferences.themeMode.colorScheme)
                     .tint(dependencies.preferences.resolvedAccentColor)
@@ -99,12 +114,13 @@ public struct NyaEHScene: Scene {
                     minWidth: MainWindowGeometry.minimumContentSize.width,
                     minHeight: MainWindowGeometry.minimumContentSize.height
                 )
-                .background { MainWindowSizeObserver(preferences: preferences).allowsHitTesting(false) }
+                .background { MainWindowSizeObserver(preferences: preferences, files: appModel.files).allowsHitTesting(false) }
                 .preferredColorScheme(preferences.themeMode.colorScheme)
                 .tint(preferences.resolvedAccentColor)
                 .environment(\.nyaehAccentColor, preferences.effectiveAccentColor)
                 .task {
                     dependencies.updateManager?.start()
+                    if !appModel.catalog.isEditingLibraryFiles { await appModel.files.checkRecovery() }
                     appModel.catalog.refresh()
                     if appModel.catalog.loadError == nil {
                         do { try TestRuntime.current.get()?.writeReady() }

@@ -1,6 +1,7 @@
 import CryptoKit
 import AppKit
 import Foundation
+import Synchronization
 import Testing
 import ZIPFoundation
 @testable import NyaEHCore
@@ -531,7 +532,7 @@ struct LibraryScannerServiceTests {
 
     @MainActor
     @Test("store rescan refreshes selected book")
-    func storeRescanRefreshesSelectedBook() throws {
+    func storeRescanRefreshesSelectedBook() async throws {
         let coverCache = SequencedCoverCache(covers: [
             CachedCover(path: "/tmp/nyaeh-old-cover.jpg", hash: "old-cover"),
             CachedCover(path: "/tmp/nyaeh-new-cover.jpg", hash: "new-cover")
@@ -553,6 +554,7 @@ struct LibraryScannerServiceTests {
         store.selectedBookID = book.id
 
         store.rescanCover(for: book, localizer: AppLocalizer(language: .en))
+        while store.isRescanningCover { try await Task.sleep(for: .milliseconds(5)) }
 
         #expect(store.selectedBookID == book.id)
         #expect(store.book(id: book.id)?.hash == sha1Hex(Data("new".utf8)))
@@ -815,6 +817,69 @@ struct LibraryScannerServiceTests {
         #expect(reader.maximumActiveCount > 1)
         #expect(reader.maximumActiveCount <= 3)
         #expect(committedTitles == ["01", "02", "03", "04", "05", "06"])
+    }
+
+    @Test func disconnectedOrReplacedRootNeverMarksBooksMissing() throws {
+        let context = try makeContext()
+        let root = context.root.appendingPathComponent("External", isDirectory: true)
+        let parked = context.root.appendingPathComponent("Disconnected")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try makeArchive(at: root.appendingPathComponent("book.zip"), entries: ["1.jpg": Data([1])])
+        _ = try context.scanner.scan(rootURL: root)
+        let device = try LibraryDeviceIdentity.read(root)
+        let saved = try #require(try context.repository.fetchAll().first)
+        try FileManager.default.moveItem(at: root, to: parked)
+        #expect(throws: (any Error).self) { try context.scanner.scan(rootURL: root, expected: device) }
+        #expect(throws: (any Error).self) { try context.scanner.rescanBook(saved, device: device) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        #expect(throws: LibraryConnectionError.identity) { try context.scanner.scan(rootURL: root, expected: device) }
+        #expect(try context.repository.fetchAll() == [saved])
+    }
+
+    @Test func interruptedAfterEnumerationDoesNotCommit() throws {
+        let context = try makeContext()
+        let root = context.root.appendingPathComponent("External", isDirectory: true)
+        let parked = context.root.appendingPathComponent("Offline")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try makeArchive(at: root.appendingPathComponent("book.zip"), entries: ["1.jpg": Data([1])])
+        #expect(throws: (any Error).self) {
+            try context.scanner.scan(rootURL: root, progress: { progress in
+                if progress.phase == "Saving scan changes" {
+                    try? FileManager.default.moveItem(at: root, to: parked)
+                }
+            })
+        }
+        #expect(FileManager.default.fileExists(atPath: parked.path))
+        #expect(try context.repository.fetchAll().isEmpty)
+    }
+
+    @Test func losingOneBranchIsNotAnEmptyScan() throws {
+        let context = try makeContext()
+        let root = context.root.appendingPathComponent("Library", isDirectory: true)
+        let sub = root.appendingPathComponent("Shelf")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try makeArchive(at: sub.appendingPathComponent("book.zip"), entries: ["1.jpg": Data([1])])
+        _ = try context.scanner.scan(rootURL: root)
+        let calls = Mutex(0)
+        let parked = context.root.appendingPathComponent("Offline")
+        #expect(throws: (any Error).self) {
+            try context.scanner.scan(rootURL: root, isCancelled: {
+                let step = calls.withLock { $0 += 1; return $0 }
+                if step == 3 { try? FileManager.default.moveItem(at: sub, to: parked) }
+                return false
+            })
+        }
+        #expect(try context.repository.fetchAll().first?.exist == true)
+    }
+
+    @Test func archiveIOFailureIsNotCorruption() throws {
+        struct Dropped: ArchiveReading {
+            func inspectArchive(at archiveURL: URL) throws -> ArchiveInspection { throw POSIXError(.EIO) }
+        }
+        let context = try makeContext(archiveReader: Dropped())
+        try makeArchive(at: context.root.appendingPathComponent("book.zip"), entries: ["1.jpg": Data([1])])
+        #expect(throws: POSIXError.self) { try context.scanner.scan(rootURL: context.root) }
+        #expect(try context.repository.fetchAll().isEmpty)
     }
 
     private func makeContext(

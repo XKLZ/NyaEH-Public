@@ -4,12 +4,16 @@ import SwiftUI
 /// stay with the real toolbar items throughout the transition.
 enum RootToolbarMark: Equatable, View {
     case symbol(String)
+    case path([String], width: CGFloat)
     case choice(String, abbreviation: String? = nil)
     case direction(ascending: Bool)
     case category([CategoryToolbarSegment], namespace: String?)
 
     var body: some View {
         switch self {
+        case let .path(labels, width):
+            Text(verbatim: labels.joined(separator: "  ›  ")).font(.system(size: 13))
+                .lineLimit(1).truncationMode(.middle).frame(width: max(0, width - 16))
         case .symbol(let name):
             Image(systemName: name)
         case let .choice(name, abbreviation):
@@ -64,6 +68,7 @@ struct RootToolbarArtwork: Equatable, View {
     var body: some View {
         Group {
             if case .category = mark { mark }
+            else if case .path = mark { mark }
             else { mark.modifier(ToolbarButtonFace(geometry: geometry, selected: selected)) }
         }
         .opacity(enabled ? 1 : 0.4)

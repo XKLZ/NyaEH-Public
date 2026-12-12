@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum ShortcutScope: String, CaseIterable {
-    case main, cards, reader
+    case main, cards, files, reader
 
     var title: L10nKey {
         switch self {
         case .main: .settingsMainWindow
         case .cards: .settingsBookKeys
+        case .files: .filesManager
         case .reader: .settingsReader
         }
     }
@@ -51,6 +52,14 @@ struct SettingsShortcut: Identifiable {
             result.append(Self(command.menu == .file ? .cards : .main, group, command.titleKey, [caps]))
         }
         result += [
+            Self(.files, .filesManager, .filesUp, [["⌘", "↑"]]),
+            Self(.files, .filesManager, .filesOpen, [["⌘", "↓"]]),
+            Self(.files, .filesManager, .filesInspector, [["Space"]]),
+            Self(.files, .filesManager, .filesNew, [["⇧", "⌘", "N"]]),
+            Self(.files, .filesManager, .filesRename, [["↩"]]),
+            Self(.files, .filesManager, .moveToTrash, [["⌘", "⌫"]]),
+            Self(.files, .filesManager, .filesUndo, [["⌘", "Z"]]),
+            Self(.files, .filesManager, .filesRedo, [["⇧", "⌘", "Z"]]),
             Self(.cards, .cardDisplay, .settingsFlip, [["Space"]], hint: .settingsCoverGrid),
             Self(.cards, .cardDisplay, .advancedSearchPreview, [["Space"]], hint: .settingsCompactRow),
             Self(.cards, .cardDisplay, .cardViewDetails, [["↩"]], hint: .settingsCoverAndList),
@@ -101,7 +110,8 @@ struct SettingsShortcut: Identifiable {
         for (name, symbol) in [("command","⌘"), ("cmd","⌘"), ("shift","⇧"), ("option","⌥"), ("alt","⌥"),
                                ("control","⌃"), ("ctrl","⌃"), ("return","↩"), ("enter","↩"), ("−","-"),
                                ("空格键","space"), (localizer.string(.settingsSpace).lowercased(),"space"),
-                               (localizer.string(.settingsReturn).lowercased(),"↩"), ("left","←"), ("right","→")] {
+                               (localizer.string(.settingsReturn).lowercased(),"↩"), ("left","←"), ("right","→"),
+                               ("up","↑"), ("down","↓"), ("delete","⌫"), ("backspace","⌫")] {
             value = value.replacingOccurrences(of: name, with: symbol)
         }
         var modifiers = Set<Character>()
@@ -161,7 +171,7 @@ struct ShortcutSettingsPane: View {
         .labelsHidden()
         .pickerStyle(.segmented)
 
-        ForEach([L10nKey.settingsNavigation, .settingsPaging, .settingsBookDetail, .cardDisplay], id: \.self) { group in
+        ForEach([L10nKey.settingsNavigation, .settingsPaging, .settingsBookDetail, .cardDisplay, .filesManager], id: \.self) { group in
             let members = rows.filter { $0.group == group }
             if !members.isEmpty {
                 Section(localizer.string(group)) {

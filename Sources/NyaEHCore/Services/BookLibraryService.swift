@@ -43,6 +43,19 @@ struct BookLibraryService: @unchecked Sendable {
     private let sourceTrash: any LibrarySourceTrashing
     private let fileManager: FileManager
 
+    var fileRepository: SQLiteLibraryBookRepository {
+        get throws {
+            guard let repository = bookRepository as? SQLiteLibraryBookRepository else {
+                throw NyaEHError.databaseMaintenanceUnavailable
+            }
+            return repository
+        }
+    }
+
+    func trashLibraryItem(_ url: URL) throws { try sourceTrash.trash(url) }
+    func inspectCopiedArchive(_ url: URL) throws -> LibraryBook { try scannerService.inspectCopy(url) }
+    func libraryFileCover(_ url: URL) throws -> Data? { try scannerService.previewCover(url) }
+
     init(
         bookRepository: LibraryBookRepository,
         metadataRepository: GalleryMetadataRepository,
@@ -1272,23 +1285,32 @@ struct BookLibraryService: @unchecked Sendable {
 
     func scanLibrary(
         rootURL: URL,
+        expected: LibraryDeviceIdentity? = nil,
         progress: @escaping @Sendable (LibraryScanProgress) -> Void = { _ in },
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) throws -> LibraryScanResult {
         try TestRuntime.validateSourceRoot(rootURL)
-        let result = try scannerService.scan(rootURL: rootURL, progress: progress, isCancelled: isCancelled)
+        let result = try scannerService.scan(rootURL: rootURL, expected: expected, progress: progress, isCancelled: isCancelled)
         try? backupService?.reconcile()
         return result
     }
 
-    func rescanCover(for book: LibraryBook) throws -> LibraryBook {
+    func rescanCover(for book: LibraryBook, access: LibraryRootAccess? = nil) throws -> LibraryBook {
         // 重扫封面可能替换缓存文件；旧封面只有在没有其他书共用时才会清理。
         guard let bookID = book.databaseID else {
             throw NyaEHError.bookHasNoID
         }
 
         let oldCoverPath = book.coverPath
-        let updatedBook = try scannerService.rescanBook(book)
+        let updatedBook: LibraryBook
+        if let access {
+            let connection = try access.resolve()
+            updatedBook = try LibraryFileDisk.scoped(connection.url) {
+                try scannerService.rescanBook(book, device: connection.device)
+            }
+        } else {
+            updatedBook = try scannerService.rescanBook(book)
+        }
 
         if let oldCoverPath,
            oldCoverPath != updatedBook.coverPath,

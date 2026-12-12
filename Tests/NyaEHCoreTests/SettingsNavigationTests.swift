@@ -131,8 +131,9 @@ struct SettingsNavigationTests {
         #expect(results("Cmd++").map(\.title) == [.increaseCardSize])
         #expect(results("Option+Cmd+S").map(\.title) == [.readerThumbnails])
         #expect(results("Shift+Space").map(\.title) == [.previousPage])
-        #expect(Set(results("空格").map(\.title)) == [.settingsFlip, .advancedSearchPreview, .previousPage, .nextPage])
-        #expect(Set(results("回车").map(\.title)) == [.cardViewDetails])
+        #expect(Set(results("空格").map(\.title)) == [.settingsFlip, .advancedSearchPreview, .previousPage, .nextPage, .filesInspector])
+        #expect(Set(results("回车").map(\.title)) == [.cardViewDetails, .filesRename])
+        #expect(results("Cmd+Shift+N").map(\.title) == [.filesNew])
         for preset in AppShortcutPreset.builtIn where preset.key != nil {
             #expect(SettingsShortcut.all.contains { $0.scope != .reader && $0.title == preset.titleKey })
         }

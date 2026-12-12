@@ -211,9 +211,23 @@ struct SearchToolbarOverflowMenus {
     let localizer: AppLocalizer
     let glass: RootToolbarGlass
     let topicVisit: UnifiedTopicVisit?
+    var files: LibraryFileStore?
+    var preferences: AppPreferences?
 
     func install(on item: NSToolbarItem) {
         switch item.itemIdentifier.rawValue {
+        case "file-sort":
+            if let files {
+                repair(item, title: .filesSort, choices: LibraryFileStore.Sort.allCases,
+                       selection: Bindable(files).sort, label: \.title, symbol: \.symbol)
+            }
+        case "file-view-menu":
+            if let preferences {
+                repair(item, title: .filesView, choices: [false, true],
+                       selection: Bindable(preferences).libraryFileGrid, label: \.fileViewTitle)
+            }
+        case "file-more":
+            if let files { repairFileActions(item, files: files) }
         case ResultLayoutToolbarScope.search.menuID:
             repair(item, title: .advancedSearchLayout, choices: SearchResultLayout.allCases,
                    selection: Bindable(store.catalog).advancedSearchResultLayout,
@@ -233,7 +247,7 @@ struct SearchToolbarOverflowMenus {
 
     private func repair<Choice: Equatable>(_ item: NSToolbarItem, title: L10nKey, choices: [Choice],
                                            selection: Binding<Choice>, label: KeyPath<Choice, L10nKey>,
-                                           symbol: KeyPath<Choice, String>, owner: UnifiedTopicVisit? = nil) {
+                                           symbol: KeyPath<Choice, String>? = nil, owner: UnifiedTopicVisit? = nil) {
         let identifier = NSUserInterfaceItemIdentifier("search-overflow-" + item.itemIdentifier.rawValue)
         if item.menuFormRepresentation?.identifier == identifier {
             if (item.menuFormRepresentation?.representedObject as? UnifiedTopicVisit) === owner { return }
@@ -245,7 +259,7 @@ struct SearchToolbarOverflowMenus {
                                       choose: { selection.wrappedValue = choice })
             let row = NSMenuItem(title: localizer.string(choice[keyPath: label]),
                                  action: #selector(OptionAction.performChoice(_:)), keyEquivalent: "")
-            row.image = NSImage(systemSymbolName: choice[keyPath: symbol], accessibilityDescription: nil)
+            if let symbol { row.image = NSImage(systemSymbolName: choice[keyPath: symbol], accessibilityDescription: nil) }
             row.state = action.selected() ? .on : .off
             row.target = action
             // AppKit copies items into the overflow menu. Both copies retain the
@@ -260,12 +274,44 @@ struct SearchToolbarOverflowMenus {
         item.menuFormRepresentation = parent
     }
 
+    private func repairFileActions(_ item: NSToolbarItem, files: LibraryFileStore) {
+        guard item.menuFormRepresentation?.submenu?.items.isEmpty != false else { return }
+        let title = localizer.string(.managementMoreActions)
+        let menu = NSMenu(title: title)
+        func add(_ key: L10nKey, to parent: NSMenu? = nil, enabled: @escaping () -> Bool = { true },
+                 selected: @escaping () -> Bool = { false }, action: @escaping () -> Void) {
+            let choice = OptionAction(glass: glass, itemID: "file-more", selected: selected, choose: action)
+            choice.enabled = enabled
+            let row = NSMenuItem(title: localizer.string(key), action: #selector(OptionAction.performChoice(_:)), keyEquivalent: "")
+            row.target = choice
+            row.representedObject = choice
+            (parent ?? menu).addItem(row)
+        }
+        add(.filesNew, enabled: { files.canEdit }) { files.editRequest = UUID() }
+        add(.filesCopyIn, enabled: { files.canEdit }) { files.copyRequest = UUID() }
+        menu.addItem(.separator())
+        let filter = NSMenuItem(title: localizer.string(.type), action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: filter.title)
+        for kind in LibraryFileStore.Filter.allCases {
+            add(kind.title, to: submenu, selected: { files.filter == kind }) { files.filter = kind }
+        }
+        filter.submenu = submenu
+        menu.addItem(filter)
+        menu.addItem(.separator())
+        add(.filesRecursive, selected: { files.recursive }) { files.recursive.toggle() }
+        add(.filesHidden, selected: { files.hidden }) { files.hidden.toggle() }
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        parent.submenu = menu
+        item.menuFormRepresentation = parent
+    }
+
     @MainActor
     private final class OptionAction: NSObject, NSMenuItemValidation {
         weak var glass: RootToolbarGlass?
         let itemID: String
         let selected: () -> Bool
         let choose: () -> Void
+        var enabled: () -> Bool = { true }
 
         init(glass: RootToolbarGlass, itemID: String, selected: @escaping () -> Bool, choose: @escaping () -> Void) {
             self.glass = glass
@@ -275,12 +321,12 @@ struct SearchToolbarOverflowMenus {
         }
 
         @objc func performChoice(_ sender: NSMenuItem) {
-            if glass?.layout?.group(for: itemID) != nil { choose() }
+            if enabled(), glass?.layout?.group(for: itemID) != nil { choose() }
         }
 
         func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
             menuItem.state = selected() ? .on : .off
-            return glass?.layout?.group(for: itemID) != nil
+            return enabled() && glass?.layout?.group(for: itemID) != nil
         }
     }
 
@@ -404,4 +450,8 @@ private struct SearchToolbarHoverSurface: NSViewRepresentable {
         override func mouseEntered(with event: NSEvent) { onHover?(true) }
         override func mouseExited(with event: NSEvent) { onHover?(false) }
     }
+}
+
+private extension Bool {
+    var fileViewTitle: L10nKey { self ? .filesGrid : .filesList }
 }

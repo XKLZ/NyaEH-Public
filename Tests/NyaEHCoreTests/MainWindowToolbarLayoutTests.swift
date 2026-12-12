@@ -50,10 +50,84 @@ struct MainWindowToolbarLayoutTests {
         }
     }
 
+    @Test func fileToolbarPriorities() {
+        let wide = RootToolbarLayout(.fileManagement)
+        #expect(wide.groups.map(\.id) == [.fileHistory, .filePath, .fileSearch, .fileView, .fileSort, .fileMore, .task, .filePreview])
+        #expect(wide.group(for: "file-path") == .filePath)
+        #expect(!wide.items.contains("file-refresh") && !wide.items.contains("file-type"))
+        #expect(wide.geometry(for: "file-sort") == .menu)
+        #expect(LibraryFileStore.Sort.allCases.map(\.symbol) == [
+            "character.text.justify", "scalemass", "clock.badge", "xmark.triangle.circle.square"
+        ])
+        for sort in LibraryFileStore.Sort.allCases {
+            #expect(NSImage(systemSymbolName: sort.symbol, accessibilityDescription: nil) != nil)
+        }
+        #expect(wide.trailing.first?.items == ["file-query"])
+        #expect(wide.trailing.last?.id == .filePreview)
+        let medium = RootToolbarLayout(.fileManagement, fileSpace: .init(width: 675))
+        #expect(medium.items.contains("file-search") && medium.items.contains("file-list"))
+        let narrow = RootToolbarLayout(.fileManagement, fileSpace: .init(width: 490))
+        #expect(narrow.items.contains("file-view-menu") && !narrow.items.contains("file-grid"))
+        let focused = RootToolbarLayout(.fileManagement, fileSpace: .init(width: 490), fileSearchOpen: true)
+        #expect(focused.trailing.first?.items == ["file-query"] && !focused.items.contains("file-search"))
+    }
+
+    @Test func libraryPathKeepsCurrentFolderAndNearestParent() {
+        let paths = ["/Comics", "/Comics/A", "/Comics/A/B", "/Comics/A/B/C"]
+        func layout(_ width: CGFloat) -> LibraryBreadcrumbLayout {
+            LibraryBreadcrumbLayout(paths: paths, available: width) { _, _ in 42 }
+        }
+        #expect(Array(layout(300).visible) == paths)
+        #expect(Array(layout(160).visible) == Array(paths.suffix(2)))
+        #expect(Array(layout(160).hidden) == Array(paths.prefix(2)))
+        #expect(Array(layout(68).visible) == [paths[3]])
+        #expect(layout(68).width == 68)
+        let compact = LibraryToolbarSpace(width: 720, title: true)
+        let active = LibraryToolbarSpace(width: 720, title: true, searching: true)
+        #expect(compact.separateViews && !compact.wide && compact.compactPreview)
+        #expect(active.pathWidth < compact.pathWidth)
+        #expect(LibraryToolbarSpace(width: 920, title: true, fullWindow: true).wide)
+    }
+
+    @Test func fileDropsUseCurrentRowBoundsAndIgnoreRetiredAnchors() {
+        let drag = LibraryFileDragSession()
+        let row = UUID()
+        drag.targets[UUID()] = .init(path: "/Library", frame: CGRect(x: 0, y: 0, width: 400, height: 600))
+        drag.targets[row] = .init(path: "/Library/A", frame: CGRect(x: 16, y: 85, width: 100, height: 30))
+        let point = CGPoint(x: 65, y: 90)
+        #expect(drag.destination(at: point)?.path == "/Library/A")
+        drag.targets[row] = .init(path: "/Library/A", frame: CGRect(x: 16, y: 20, width: 100, height: 30))
+        #expect(drag.destination(at: point)?.path == "/Library")
+        #expect(drag.destination(at: CGPoint(x: 65, y: 28))?.id == row)
+        let old = LibraryDropAnchor(), replacement = LibraryDropAnchor()
+        old.session = drag
+        replacement.id = old.id
+        replacement.session = drag
+        drag.breadcrumbs[replacement.id] = replacement
+        old.unregister()
+        #expect(drag.breadcrumbs[replacement.id] === replacement)
+        replacement.unregister()
+        #expect(drag.breadcrumbs.isEmpty)
+    }
+
+    @Test func libraryPanelLimitsProtectVisibleContent() {
+        for width in stride(from: CGFloat(520), through: 1440, by: 20) {
+            let shown = width >= LibraryToolbarSpace.inspectorThreshold
+            let layout = LibraryFilePanelLayout(width: width, tree: 320, inspector: 400, showsInspector: shown)
+            #expect((144...320).contains(layout.tree))
+            #expect(shown ? (196...400).contains(layout.inspector) : layout.inspector == 0)
+            #expect(width - layout.tree - layout.inspector - (shown ? 48 : 36) >= 270)
+            #expect(layout.resized(.tree, by: 800) + layout.inspector <= layout.budget)
+            if shown {
+                #expect(layout.resized(.inspector, by: -800) + layout.tree <= layout.budget)
+            }
+        }
+    }
+
     @Test("Every sidebar route can transition directly to every other route")
     func sidebarTransitionMatrix() {
         let pages: [LibraryDestination] = [.home, .search, .tagCategory(.work), .tagCategory(.creator), .tagCategory(.tags),
-                                            .favoriteManagement, .collectionManagement, .versionManagement, .importLibrary, .developmentTools]
+                                            .fileManagement, .favoriteManagement, .collectionManagement, .versionManagement, .importLibrary, .developmentTools]
         func frames(_ layout: RootToolbarLayout) -> RootToolbarMorph.Frames {
             var right: CGFloat = 1120
             var result: RootToolbarMorph.Frames = [:]

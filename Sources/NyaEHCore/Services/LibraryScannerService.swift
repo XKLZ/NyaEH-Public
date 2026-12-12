@@ -71,6 +71,7 @@ struct LibraryScannerService {
 
     func scan(
         rootURL: URL,
+        expected: LibraryDeviceIdentity? = nil,
         progress: @escaping @Sendable (LibraryScanProgress) -> Void = { _ in },
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) throws -> LibraryScanResult {
@@ -83,10 +84,13 @@ struct LibraryScannerService {
             }
         }
 
+        let device = try LibraryDeviceIdentity.read(rootURL)
+        guard expected == nil || expected == device else { throw LibraryConnectionError.identity }
+        let initial = try LibraryFileDisk.entry(rootURL.path).identity
         progressReporter.send(.init(phase: "Indexing library", completed: 0, total: 1), force: true)
         let existingBooks = try repository.fetchAll()
         let existingByPath = Dictionary(uniqueKeysWithValues: existingBooks.map { ($0.filepath, $0) })
-        let archiveURLs = archiveURLs(in: rootURL)
+        let archiveURLs = try archiveURLs(in: rootURL, isCancelled: isCancelled)
         let discoveredPaths = Set(archiveURLs.map(\.path))
         let missingByHash = Dictionary(
             grouping: existingBooks.filter {
@@ -106,6 +110,11 @@ struct LibraryScannerService {
         operationQueue.name = "NyaEH.LibraryScanner"
         operationQueue.qualityOfService = .utility
         operationQueue.maxConcurrentOperationCount = maxConcurrentArchiveInspections
+        defer {
+            // Early cancellation must drain active reads before releasing the bookmark.
+            operationQueue.cancelAllOperations()
+            operationQueue.waitUntilAllOperationsAreFinished()
+        }
 
         for (index, archiveURL) in archiveURLs.enumerated() {
             guard !isCancelled() else { throw CancellationError() }
@@ -207,7 +216,9 @@ struct LibraryScannerService {
                     result.inserted += 1
                 }
             case let .failure(error):
-                if error is CancellationError { throw error }
+                if LibraryConnectionError.storageFailure(error) { throw error }
+                // A decoder failure alone is not proof of a damaged archive on a lost mount.
+                try Self.requireReadable(archiveURL)
                 result.broken += 1
                 if var existing = existingByPath[filepath] {
                     applyBrokenScan(to: &existing)
@@ -223,6 +234,9 @@ struct LibraryScannerService {
             .init(phase: "Saving scan changes", completed: archiveURLs.count, total: archiveURLs.count),
             force: true
         )
+        try device.verify(rootURL)
+        guard try initial.sameObject(as: LibraryFileDisk.entry(rootURL.path).identity) else { throw LibraryConnectionError.identity }
+        guard !isCancelled() else { throw CancellationError() }
         let commit = try repository.applyScanChanges(
             inserts: inserts,
             updates: updates,
@@ -236,6 +250,19 @@ struct LibraryScannerService {
         return result
     }
 
+    func previewCover(_ url: URL) throws -> Data? {
+        try archiveReader.inspectArchive(at: url).coverImageData
+    }
+
+    func inspectCopy(_ url: URL) throws -> LibraryBook {
+        do { return try scannedBook(from: url) }
+        catch {
+            if LibraryConnectionError.storageFailure(error) { throw error }
+            try Self.requireReadable(url)
+            return try brokenScannedBook(from: url)
+        }
+    }
+
     func imageFileCount(in archiveURL: URL) throws -> Int {
         try archiveReader.inspectArchive(at: archiveURL).imageCount
     }
@@ -244,58 +271,71 @@ struct LibraryScannerService {
         try archiveReader.inspectArchive(at: archiveURL).representativeImageSHA1
     }
 
-    func rescanBook(_ book: LibraryBook) throws -> LibraryBook {
+    func rescanBook(_ book: LibraryBook, device: LibraryDeviceIdentity? = nil) throws -> LibraryBook {
         guard book.databaseID != nil else {
             throw NyaEHError.bookHasNoID
         }
 
         let archiveURL = URL(fileURLWithPath: book.filepath)
-        guard fileManager.fileExists(atPath: archiveURL.path) else {
+        let root = device.map { URL(fileURLWithPath: $0.path, isDirectory: true) } ?? archiveURL.deletingLastPathComponent()
+        let expected = try device ?? LibraryDeviceIdentity.read(root)
+        try expected.verify(root)
+        guard FilePath.inside(book.filepath, root.path) else { throw LibraryConnectionError.identity }
+        guard let item = try LibraryFileDisk.existing(book.filepath) else {
+            try expected.verify(root)
             var missing = book
             missing.status = .missing
             missing.exist = false
             _ = try repository.updateFromScan(missing)
             throw NyaEHError.sourceFileMissing(archiveURL.path)
         }
+        guard item.kind == .archive else { throw LibraryConnectionError.identity }
 
-        let accessGranted = archiveURL.startAccessingSecurityScopedResource()
-        defer {
-            if accessGranted {
-                archiveURL.stopAccessingSecurityScopedResource()
-            }
-        }
-
+        let scanned: LibraryBook
         do {
-            let scanned = try scannedBook(from: archiveURL)
-            var updated = book
-            let contentChanged = book.hash.caseInsensitiveCompare(scanned.hash) != .orderedSame
-            updated.hash = scanned.hash
-            updated.coverPath = scanned.coverPath
-            updated.coverHash = scanned.coverHash
-            updated.type = scanned.type
-            updated.fileCount = scanned.fileCount
-            updated.bundleSize = scanned.bundleSize
-            updated.mtime = scanned.mtime
-            updated.exist = true
-            if contentChanged {
-                resetMetadataAfterContentChange(
-                    scannedTitle: scanned.title,
-                    languageCode: scanned.languageCode,
-                    book: &updated
-                )
-            } else {
-                updated.status = successStatus(afterRescanning: book.status)
-            }
-            if !contentChanged, shouldApplyArchiveLanguageHint(to: book) {
-                applyArchiveLanguageHint(scanned.languageCode, to: &updated)
-            }
-            return try repository.updateFromScan(updated)
+            scanned = try scannedBook(from: archiveURL)
         } catch {
+            if LibraryConnectionError.storageFailure(error) { throw error }
+            try expected.verify(root)
+            try Self.requireReadable(archiveURL)
+            guard try LibraryFileDisk.entry(book.filepath).identity == item.identity else { throw LibraryConnectionError.identity }
             var broken = book
             applyBrokenScan(to: &broken)
             _ = try repository.updateFromScan(broken)
             throw error
         }
+        try Task.checkCancellation()
+        try expected.verify(root)
+        guard try LibraryFileDisk.entry(book.filepath).identity == item.identity else { throw LibraryConnectionError.identity }
+        var updated = book
+        let contentChanged = book.hash.caseInsensitiveCompare(scanned.hash) != .orderedSame
+        updated.hash = scanned.hash
+        updated.coverPath = scanned.coverPath
+        updated.coverHash = scanned.coverHash
+        updated.type = scanned.type
+        updated.fileCount = scanned.fileCount
+        updated.bundleSize = scanned.bundleSize
+        updated.mtime = scanned.mtime
+        updated.exist = true
+        if contentChanged {
+            resetMetadataAfterContentChange(
+                scannedTitle: scanned.title,
+                languageCode: scanned.languageCode,
+                book: &updated
+            )
+        } else {
+            updated.status = successStatus(afterRescanning: book.status)
+        }
+        if !contentChanged, shouldApplyArchiveLanguageHint(to: book) {
+            applyArchiveLanguageHint(scanned.languageCode, to: &updated)
+        }
+        return try repository.updateFromScan(updated)
+    }
+
+    private static func requireReadable(_ url: URL) throws {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        _ = try file.read(upToCount: 1)
     }
 
     private func scannedBook(
@@ -392,28 +432,26 @@ struct LibraryScannerService {
         book.hasExtraneousAds = false
     }
 
-    private func archiveURLs(in rootURL: URL) -> [URL] {
-        guard let enumerator = fileManager.enumerator(
-            at: rootURL,
-            includingPropertiesForKeys: [.isRegularFileKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return []
-        }
-
-        return enumerator.compactMap { item in
-            guard let url = item as? URL else {
-                return nil
+    // Enumeration errors must not turn into a successful scan of an empty or partial library.
+    private func archiveURLs(in rootURL: URL, isCancelled: () -> Bool) throws -> [URL] {
+        var pending = [rootURL]
+        var archives = [URL]()
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        while let directory = pending.popLast() {
+            guard !isCancelled() else { throw CancellationError() }
+            let contents = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys),
+                                                               options: [.skipsHiddenFiles])
+            for item in contents {
+                guard !isCancelled() else { throw CancellationError() }
+                let values = try item.resourceValues(forKeys: keys)
+                if values.isSymbolicLink == true { continue }
+                if values.isDirectory == true { pending.append(item) }
+                else if values.isRegularFile == true && Self.supportedArchiveExtensions.contains(item.pathExtension.lowercased()) {
+                    archives.append(item)
+                }
             }
-
-            let ext = url.pathExtension.lowercased()
-            guard Self.supportedArchiveExtensions.contains(ext) else {
-                return nil
-            }
-
-            return url
         }
-        .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        return archives.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
     private func uniquelyMatchedMissingBook(
@@ -560,6 +598,7 @@ struct HybridArchiveReader: ArchiveReading {
         do {
             return try primary.inspectArchive(at: archiveURL)
         } catch {
+            if LibraryConnectionError.storageFailure(error) { throw error }
             return try fallback.inspectArchive(at: archiveURL)
         }
     }

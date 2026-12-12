@@ -2,13 +2,40 @@ import Foundation
 
 /// The same groups drive the native toolbar order and the window's glass surfaces.
 /// The system search field owns its material, responder and overflow behavior.
-enum RootToolbarRegion { case center, trailing, systemSearch }
+enum RootToolbarRegion { case leading, center, trailing, systemSearch }
+
+struct LibraryToolbarSpace: Equatable {
+    let wide: Bool
+    let separateViews: Bool
+    let compactPreview: Bool
+
+    let pathWidth: CGFloat
+    static let inspectorThreshold: CGFloat = 820
+
+    init(width: CGFloat, title: Bool = false, fullWindow: Bool = false, searching: Bool = false) {
+        // When the app sidebar closes, the traffic lights and sidebar button
+        // also occupy the detail column. Keep their space out of the path.
+        let available = width - (title ? 82 : 0) - (fullWindow ? 132 : 0)
+        wide = available >= 680
+        separateViews = available >= 550
+        compactPreview = width < Self.inspectorThreshold
+
+        // History + native gaps, sort, more, task and preview. A focused
+        // compact search field borrows space from breadcrumbs before actions.
+        let fixed: CGFloat = 344 + (separateViews ? 76 : 50)
+        let search: CGFloat = wide ? 160 : (searching ? 119 : 36)
+        pathWidth = min(480, max(52, (available - fixed - search).rounded(.down)))
+    }
+}
 
 enum RootToolbarCapsule: Hashable, CaseIterable {
     case shuffle, mode, sorting, layout, task, categoryPages, categorySort, management, candidates, history, topic, book, nativeSearch
 
+    case fileHistory, filePath, fileSearch, fileView, fileSort, fileMore, filePreview
+
     var region: RootToolbarRegion {
         switch self {
+        case .fileHistory, .filePath: .leading
         case .categoryPages: .center
         case .nativeSearch: .systemSearch
         default: .trailing
@@ -43,7 +70,8 @@ struct RootToolbarLayout: Equatable {
     let groups: [RootToolbarGroup]
     let reservesQuerySpace: Bool
 
-    init(_ page: LibraryDestination, route: LibraryRoute? = nil, coverSearch: Bool = false, expanded: Bool = true, topic: Bool = false, reservesQuerySpace: Bool = false) {
+    init(_ page: LibraryDestination, route: LibraryRoute? = nil, coverSearch: Bool = false, expanded: Bool = true, topic: Bool = false, reservesQuerySpace: Bool = false,
+         fileSpace: LibraryToolbarSpace = .init(width: 1000), fileSearchOpen: Bool = false) {
         self.reservesQuerySpace = route == nil && page == .search && reservesQuerySpace
         let task = RootToolbarGroup(.task, ["root-task-center"])
         let settings = RootToolbarGroup(.task, ["root-settings", "root-task-center"])
@@ -73,6 +101,15 @@ struct RootToolbarLayout: Equatable {
         case .collectionManagement, .versionManagement:
             groups = [.init(.management, ["management-create", "management-update"]), task,
                       .init(.candidates, ["management-candidates"])]
+        case .fileManagement:
+            groups = [
+                .init(.fileHistory, ["file-back", "file-forward"]),
+                .init(.filePath, ["file-path"]),
+                .init(.fileSearch, [fileSpace.wide || fileSearchOpen ? "file-query" : "file-search"]),
+                .init(.fileView, fileSpace.separateViews ? ["file-list", "file-grid"] : ["file-view-menu"]),
+                .init(.fileSort, ["file-sort", "file-direction"]),
+                .init(.fileMore, ["file-more"]), task, .init(.filePreview, ["file-preview"])
+            ]
         case .favoriteManagement:
             groups = [task]
         case .importLibrary:
@@ -89,8 +126,8 @@ struct RootToolbarLayout: Equatable {
     var endsWithTask: Bool { groups.last?.items.last == "root-task-center" }
 
     func geometry(for item: String) -> ToolbarButtonGeometry? {
-        guard let group = groups.first(where: { $0.items.contains(item) }), group.id.region == .trailing else { return nil }
-        if item.hasSuffix("-menu") || item == "category-sort" { return .menu }
+        guard let group = groups.first(where: { $0.items.contains(item) }), group.id.region == .trailing || group.id.region == .leading else { return nil }
+        if item.hasSuffix("-menu") || item == "category-sort" || item == "file-sort" { return .menu }
         if group.items.count == 1 { return .standalone }
         return item == "root-task-center" ? .trailingTask : .segment
     }

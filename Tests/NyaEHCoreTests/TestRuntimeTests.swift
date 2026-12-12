@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import NyaEHCore
@@ -113,6 +114,36 @@ struct TestRuntimeTests {
         let path = link.appendingPathComponent("Application Support/NyaEH").path
         env["NYAEH_APP_SUPPORT_DIR"] = path; info["NyaEHTestDataRoot"] = path
         #expect(throws: (any Error).self) { try TestRuntime.resolve(environment: env, info: info, bundleID: "dev.gazelee.NyaEH") }
+    }
+
+    @Test func qaMovesFollowOnlyRegisteredIdentityInsideTheFixture() throws {
+        let (root, _, _) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("Comics")
+        let folder = source.appendingPathComponent("Shelf")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let original = source.appendingPathComponent("one.cbz")
+        let moved = folder.appendingPathComponent("renamed.cbz")
+        let bytes = Data("book".utf8)
+        try bytes.write(to: original)
+        let runtime = TestRuntime(profile: "qa", session: "session", dataRoot: root, sourceRoot: source,
+                                  defaultsSuite: "", bundleID: "", name: "QA", host: "sandbox")
+        let stamp = try LibraryFileDisk.entry(original.path).identity
+        let file = TestRuntime.OwnedFile(path: original.path, device: stamp.volume, inode: stamp.inode,
+            size: UInt64(bytes.count), sha256: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined())
+        try JSONEncoder().encode(TestRuntime.Ownership(session: "session", files: [file]))
+            .write(to: root.appendingPathComponent("ownership.json"))
+        try runtime.validateFixtureMove(original)
+        try FileManager.default.moveItem(at: original, to: moved)
+        try runtime.validateFixtureMove(moved)
+        try bytes.write(to: original)
+        #expect(throws: (any Error).self) { try runtime.validateFixtureMove(original) }
+        let outside = root.appendingPathComponent("outside.cbz")
+        try FileManager.default.moveItem(at: moved, to: outside)
+        #expect(throws: (any Error).self) { try runtime.validateFixtureMove(outside) }
+        try FileManager.default.moveItem(at: outside, to: moved)
+        try Data("fake".utf8).write(to: moved)
+        #expect(throws: (any Error).self) { try runtime.validateFixtureMove(moved) }
     }
 
     @Test func qaRequiresMatchingOwnership() throws {

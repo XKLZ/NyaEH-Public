@@ -8,6 +8,7 @@ final class ModernBookReaderWindowPresenter: NSObject, NSWindowDelegate {
     private static let frameAutosaveName = "NyaEH.ModernBookReaderWindow"
 
     private var window: NSWindow?
+    private var releaseFile: (() -> Void)?
     private var onWindowFrameChange: ((CGRect) -> Void)?
     private var windowMoveSaveTask: Task<Void, Never>?
     private var isWindowFullScreen = false
@@ -24,8 +25,11 @@ final class ModernBookReaderWindowPresenter: NSObject, NSWindowDelegate {
         savedWindowFrame: CGRect?,
         onWindowFrameChange: @escaping (CGRect) -> Void,
         onProgress: @escaping (Int, Int, Bool?) -> Void,
-        onFlushProgress: @escaping () -> Void
+        onFlushProgress: @escaping () -> Void,
+        releaseFile: (() -> Void)? = nil
     ) {
+        self.releaseFile?()
+        self.releaseFile = releaseFile
         let view = ModernBookReaderWindowView(
             pages: pages,
             initialPageID: initialPageID,
@@ -157,6 +161,8 @@ final class ModernBookReaderWindowPresenter: NSObject, NSWindowDelegate {
         windowMoveSaveTask = nil
         saveWindowFrame(closingWindow)
         closingWindow.contentViewController = nil
+        releaseFile?()
+        releaseFile = nil
         closingWindow.delegate = nil
         window = nil
         onWindowFrameChange = nil

@@ -45,6 +45,29 @@ private final class ObservationChangeFlag: @unchecked Sendable {
 
 @Suite("App preferences and localization")
 struct AppPreferencesTests {
+    @Test @MainActor func libraryPanelPreferences() throws {
+        let domain = TestRunResources.newDefaultsDomain()
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        func open() -> AppPreferences {
+            AppPreferences(userDefaults: defaults, credentialStore: InMemoryCredentialStore(),
+                           applicationLanguageDefaults: defaults, applicationLanguageDomain: domain)
+        }
+        let prefs = open()
+        #expect(prefs.libraryFileTreeWidth == 206 && prefs.libraryFileInspectorWidth == 245)
+        prefs.libraryFileTreeWidth = 220
+        prefs.libraryFileInspectorWidth = 290
+        prefs.libraryFileInspectorVisible = false
+        prefs.libraryFileGrid = true
+        let saved = open()
+        #expect(saved.libraryFileTreeWidth == 220 && saved.libraryFileInspectorWidth == 290)
+        #expect(!saved.libraryFileInspectorVisible && saved.libraryFileGrid)
+        defaults.set(10, forKey: "NyaEH.management.files.treeWidth")
+        defaults.set(900, forKey: "NyaEH.management.files.inspectorWidth")
+        let clamped = open()
+        #expect(clamped.libraryFileTreeWidth == 144 && clamped.libraryFileInspectorWidth == 400)
+    }
+
     @Test @MainActor func settingsNumericControlsObserveChanges() throws {
         let domain = TestRunResources.newDefaultsDomain()
         let defaults = try #require(UserDefaults(suiteName: domain))
