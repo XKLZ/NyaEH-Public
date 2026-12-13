@@ -15,11 +15,13 @@ struct CreatorCounterpartButton: View {
         let name = peer.tag.displayText
         let destination = localizer.string(kind == .artist ? .unifiedTopicGoToArtist : .unifiedTopicGoToGroup)
         let hint = peer.evidence.inferred ? destination + " · " + localizer.string(.creatorInferredRelation) : destination
+        let note = peer.evidence.manual && peer.evidence.editions.isEmpty ? localizer.string(.relNoBooks)
+            : peer.evidence.inferred ? localizer.string(.relInferred) : nil
         Button {
             onDestination(peer.tag)
         } label: {
             if inHero {
-                Label(name, systemImage: kind.navigationItem.symbol)
+                Label(note.map { name + " · " + $0 } ?? name, systemImage: kind.navigationItem.symbol)
                     .lineLimit(2).minimumScaleFactor(0.85)
                     .foregroundStyle(hovered ? .primary : .secondary)
                     .contentShape(.rect)
@@ -27,6 +29,7 @@ struct CreatorCounterpartButton: View {
             } else {
                 HStack(spacing: 6) {
                     Text(verbatim: name).font(.callout.weight(.medium))
+                    if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
                     Image(systemName: "arrow.up.right")
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }

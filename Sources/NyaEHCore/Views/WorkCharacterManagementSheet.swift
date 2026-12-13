@@ -7,6 +7,7 @@ struct WorkCharacterClaimBadge: View {
     static func description(for claim: WorkCharacterClaim, localizer: AppLocalizer) -> String {
         let title: String
         switch claim.source {
+        case .edition: title = localizer.string(.relEdition)
         case .manual: title = localizer.string(.workCharacterConfirmed)
         case .indexed: title = localizer.string(.workCharacterIndexed)
         case .automatic: title = localizer.string(.workCharacterAutomatic)

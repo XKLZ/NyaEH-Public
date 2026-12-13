@@ -1197,6 +1197,13 @@ final class CatalogStore: BookCardLibrary {
         }.value
     }
 
+    var relationshipRevision: Int { changeBus.creatorTopicRevision }
+
+    func relationshipsChanged() {
+        invalidateWorkDetails()
+        changeBus.publish(.relationshipsChanged)
+    }
+
     var creatorTopicRevision: Int { changeBus.creatorTopicRevision }
 
     func creatorTopic(tagID: Tag.DatabaseID, translatesTags: Bool) async throws -> CreatorTopicDetail? {
@@ -1284,7 +1291,7 @@ final class CatalogStore: BookCardLibrary {
         try await Task.detached(priority: .userInitiated) {
             try service.setWorkCharacterDecision(decision, pair: pair)
         }.value
-        invalidateWorkDetails()
+        relationshipsChanged()
     }
 
     func setAutomaticClaimSuppressed(_ isSuppressed: Bool, bookID: LibraryBook.DatabaseID, pair: WorkCharacterPair) async throws {
@@ -1292,7 +1299,7 @@ final class CatalogStore: BookCardLibrary {
         try await Task.detached(priority: .userInitiated) {
             try service.setAutomaticClaimSuppressed(isSuppressed, bookID: bookID, pair: pair)
         }.value
-        invalidateWorkDetails()
+        relationshipsChanged()
     }
 
     func isLoadingWorkDetail(tagID: Tag.DatabaseID) -> Bool {
@@ -2635,7 +2642,7 @@ final class CatalogStore: BookCardLibrary {
                 workCharacterIndexMessage = result.didChange
                     ? localizer.workCharacterIndexUpdateSummary(result)
                     : localizer.string(.workCharacterIndexNoChanges)
-                if result.didChange { invalidateWorkDetails() }
+                if result.didChange { relationshipsChanged() }
                 loadError = nil
                 taskHistory.transition(.workCharacterIndex, id: run, to: .completed, detail: workCharacterIndexMessage, fraction: 1)
             } catch {

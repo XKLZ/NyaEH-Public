@@ -397,7 +397,7 @@ struct UnifiedTopicHero: View {
     private func actions(_ frames: HeroFrames) -> some View {
         HStack(spacing: 8) {
             icon(localizer.string(.workTopicUnclassified), "tray", id: "unified.unclassified", action: onUnclassified)
-            icon(localizer.string(.workCharacterManage), "person.2.badge.gearshape", id: "unified.manage", action: onManage)
+            icon(localizer.string(.relManage), "point.3.connected.trianglepath.dotted", id: "unified.manage", action: onManage)
         }
         .frame(width: 90, height: 44, alignment: .trailing)
         .position(x: frames.size.width - 46, y: frames.size.height / 2)

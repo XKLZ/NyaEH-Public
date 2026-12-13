@@ -146,9 +146,22 @@ private struct ResourceEditorContent: View {
                     }
                     Divider()
                     ResourceThemeEditor(store: store, draft: draft)
-                    if work, let detail = store.work {
+                    if TagOpenDestinationResolver.destination(for: draft.tag) != .search {
                         Divider()
-                        ResourceRelatedCharacters(store: store, characters: detail.characters)
+                        RelationTopicLinks(subject: draft.tag,
+                            extra: work ? store.work?.additionalCharacters ?? [] : store.character?.additionalWorks ?? [],
+                            localizer: l, open: openTopic)
+                        if work, let detail = store.work {
+                            ResourceRelatedCharacters(store: store, characters: detail.characters)
+                        } else if !work, let character = store.character {
+                            ScrollView(.horizontal) {
+                                HStack {
+                                    ForEach(character.sections.compactMap(\.work)) { tag in
+                                        Button(tag.displayText) { openTopic(tag) }.buttonStyle(.glass)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 .disabled(store.isProcessingImage)

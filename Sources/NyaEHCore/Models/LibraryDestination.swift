@@ -12,6 +12,7 @@ enum LibraryDestination: Hashable, Identifiable, Sendable {
     case tagCategory(TagCategory)
     case collection(LibraryFilter)
     case fileManagement
+    case relationshipManagement
     case resourceManagement
     case favoriteManagement
     case collectionManagement
@@ -33,6 +34,7 @@ enum LibraryDestination: Hashable, Identifiable, Sendable {
             return "collection.\(filter.id)"
         case .fileManagement:
             return "fileManagement"
+        case .relationshipManagement: return "relationshipManagement"
         case .resourceManagement:
             return "resourceManagement"
         case .favoriteManagement:
@@ -50,6 +52,7 @@ enum LibraryDestination: Hashable, Identifiable, Sendable {
 
     var coverPrivacyPage: CoverPrivacyPage? {
         switch self {
+        case .relationshipManagement: .topic
         case .home: .home
         case .search: .search
         default: nil
@@ -62,6 +65,7 @@ enum LibraryDestination: Hashable, Identifiable, Sendable {
 }
 
 enum LibraryRoute: Hashable, Identifiable, Sendable {
+    case relationships
     case collectionDetail(BookCollection.ID)
     case workDetail(Tag.DatabaseID)
     case characterDetail(Tag.DatabaseID)
@@ -70,6 +74,7 @@ enum LibraryRoute: Hashable, Identifiable, Sendable {
 
     var id: String {
         switch self {
+        case .relationships: return "relationships"
         case .collectionDetail(let collectionID):
             return "collection.\(collectionID)"
         case .workDetail(let tagID):
@@ -88,7 +93,7 @@ extension LibraryRoute {
     var coverPrivacyPage: CoverPrivacyPage? {
         switch self {
         case .bookDetail, .collectionDetail: nil
-        case .workDetail, .characterDetail, .creatorDetail: .topic
+        case .workDetail, .characterDetail, .creatorDetail, .relationships: .topic
         }
     }
 }
@@ -111,7 +116,7 @@ enum LibraryNavigationPathReducer {
             return pathKeepingSource(route, in: currentPath)
         case .workDetail, .characterDetail:
             return topicPath(appending: route, to: currentPath)
-        case .bookDetail, .collectionDetail:
+        case .bookDetail, .collectionDetail, .relationships:
             return currentPath
         }
     }
@@ -415,7 +420,7 @@ enum WorkTopicSelection: Equatable {
         case .workDetail(let id): entry = .work(id)
         case .creatorDetail(let kind, let id): entry = .creator(kind, id)
         case .characterDetail(let id): entry = .character(id)
-        case .bookDetail, .collectionDetail: return nil
+        case .bookDetail, .collectionDetail, .relationships: return nil
         }
         let visit = UnifiedTopicVisit(entry: entry)
         topicVisits[route.id] = visit
@@ -550,7 +555,7 @@ enum LibraryRouteMountDeferralPolicy {
         switch route {
         case .workDetail, .characterDetail, .creatorDetail, .bookDetail:
             return deferredRouteIDs.contains(route.id) ? .transitionShell : .full
-        case .collectionDetail:
+        case .relationships, .collectionDetail:
             return .full
         }
     }
@@ -562,7 +567,7 @@ enum LibraryRouteMountDeferralPolicy {
         switch topRoute {
         case .workDetail, .characterDetail, .creatorDetail, .bookDetail:
             return [topRoute.id]
-        case .collectionDetail:
+        case .relationships, .collectionDetail:
             return []
         }
     }
@@ -600,14 +605,14 @@ enum LibraryRoutePresentation {
 
     static func transitionStyle(for route: LibraryRoute) -> LibraryRouteTransitionStyle {
         switch route {
-        case .bookDetail, .collectionDetail, .workDetail, .characterDetail, .creatorDetail:
+        case .relationships, .bookDetail, .collectionDetail, .workDetail, .characterDetail, .creatorDetail:
             return .trailingMoveOpacity
         }
     }
 
     static func frozenContentPolicy(for route: LibraryRoute) -> LibraryRouteFrozenContentPolicy {
         switch route {
-        case .bookDetail, .collectionDetail, .workDetail, .characterDetail, .creatorDetail:
+        case .relationships, .bookDetail, .collectionDetail, .workDetail, .characterDetail, .creatorDetail:
             return .placeholderOnly
         }
     }

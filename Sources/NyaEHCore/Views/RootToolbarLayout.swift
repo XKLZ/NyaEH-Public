@@ -32,11 +32,12 @@ enum RootToolbarCapsule: Hashable, CaseIterable {
     case shuffle, mode, sorting, layout, task, categoryPages, categorySort, management, candidates, history, topic, book, nativeSearch
 
     case fileHistory, filePath, fileSearch, fileView, fileSort, fileMore, filePreview
+    case relationSection, relationSearch, relationSort, relationMore, relationPicker
     case resourceNavigation, resourceSection, resourceSearch, resourceView, resourceSort, resourceMore
 
     var region: RootToolbarRegion {
         switch self {
-        case .fileHistory, .filePath, .resourceNavigation, .resourceSection: .leading
+        case .fileHistory, .filePath, .resourceNavigation, .resourceSection, .relationSection, .relationPicker: .leading
         case .categoryPages: .center
         case .nativeSearch: .systemSearch
         default: .trailing
@@ -79,6 +80,7 @@ struct RootToolbarLayout: Equatable {
         let settings = RootToolbarGroup(.task, ["root-settings", "root-task-center"])
         if let route {
             switch route {
+            case .relationships: groups = resourceSpace.relationshipGroups(back: true) + [task]
             case .bookDetail:
                 groups = [.init(.book, ["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"]), task]
             case .workDetail, .characterDetail, .creatorDetail:
@@ -112,6 +114,7 @@ struct RootToolbarLayout: Equatable {
                 .init(.fileSort, ["file-sort", "file-direction"]),
                 .init(.fileMore, ["file-more"]), task, .init(.filePreview, ["file-preview"])
             ]
+        case .relationshipManagement: groups = resourceSpace.relationshipGroups(back: false) + [task]
         case .resourceManagement:
             groups = resourceSpace.groups(back: resourceBack) + [task]
         case .favoriteManagement:
@@ -131,8 +134,8 @@ struct RootToolbarLayout: Equatable {
 
     func geometry(for item: String) -> ToolbarButtonGeometry? {
         guard let group = groups.first(where: { $0.items.contains(item) }), group.id.region == .trailing || group.id.region == .leading else { return nil }
-        if group.id == .resourceSection, item.hasSuffix("-text") { return .textSegment }
-        if item.hasSuffix("-menu") || item == "category-sort" || item == "file-sort" { return .menu }
+        if group.id == .resourceSection || group.id == .relationSection, item.hasSuffix("-text") { return .textSegment }
+        if item.hasSuffix("-menu") || item == "category-sort" || item == "file-sort" || item == "relation-order" { return .menu }
         if group.items.count == 1 { return .standalone }
         return item == "root-task-center" ? .trailingTask : .segment
     }

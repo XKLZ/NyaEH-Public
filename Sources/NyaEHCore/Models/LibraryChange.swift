@@ -10,6 +10,7 @@ enum LibraryChange: Equatable, Sendable {
     case collectionsChanged(Set<BookCollection.DatabaseID>)
     case versionGroupsChanged(Set<BookVersionGroup.DatabaseID>)
     case tagsChanged(Set<LibraryBook.DatabaseID>)
+    case relationshipsChanged
     case fullReload(reason: String)
 }
 
@@ -22,7 +23,7 @@ final class LibraryChangeBus {
 
     func publish(_ change: LibraryChange) {
         switch change {
-        case .booksUpserted, .booksDeleted, .tagsChanged, .versionGroupsChanged, .fullReload:
+        case .relationshipsChanged, .booksUpserted, .booksDeleted, .tagsChanged, .versionGroupsChanged, .fullReload:
             creatorTopicRevision &+= 1
         case .readingStateChanged, .collectionsChanged:
             break

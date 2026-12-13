@@ -241,7 +241,7 @@ private struct ResourceThumbnailKey: Equatable {
     let pixels: Int
 }
 
-private struct ResourceThumbnail: View {
+struct ResourceThumbnail: View {
     let row: ResourceRow
     let service: BookLibraryService
     let grid: Bool

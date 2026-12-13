@@ -25,6 +25,7 @@ final class ResourceManagementStore {
     private var history: [ResourceDraft] = []
     private var lastTyping: ContinuousClock.Instant?
     private var translatesTags = false
+    private var loadedRelationshipRevision: Int?
     private var loadedRevision: Int?
     private var loadID = 0
     private var sceneID = 0
@@ -90,7 +91,10 @@ final class ResourceManagementStore {
     func assetURL(_ path: String) -> URL? { catalog.tagVisualAssetURL(relativePath: path) }
 
     func activate(translatesTags: Bool) {
-        guard loadedRevision != catalog.tagSummaryRevision || self.translatesTags != translatesTags else { return }
+        guard loadedRevision != catalog.tagSummaryRevision || self.translatesTags != translatesTags else {
+            if loadedRelationshipRevision != catalog.relationshipRevision { reloadRelationships() }
+            return
+        }
         self.translatesTags = translatesTags
         load()
     }
@@ -252,10 +256,15 @@ final class ResourceManagementStore {
         loadDetails(tag)
     }
 
+    func reloadRelationships() {
+        if let tag = draft?.tag { loadDetails(tag) }
+    }
+
     private func loadDetails(_ tag: TagDisplaySummary) {
         detailLoad?.cancel()
         let service = catalog.resourceService
         let origin = returnToWork
+        let revision = catalog.relationshipRevision
         let token = sceneID
         let translated = translatesTags
         detailLoad = Task { [weak self] in
@@ -263,6 +272,7 @@ final class ResourceManagementStore {
                 let result = try await ResourceIO.shared.details(service: service, tag: tag,
                                                                source: origin, translates: translated)
                 guard let self, !Task.isCancelled, token == sceneID else { return }
+                loadedRelationshipRevision = revision
                 work = result.0
                 character = result.1
                 detailLoad = nil

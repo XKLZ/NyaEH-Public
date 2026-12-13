@@ -3,6 +3,61 @@
 import Foundation
 
 enum L10nKey: String, CaseIterable, Sendable {
+    case relPage
+    case relCreation
+    case relManage
+    case relSearch
+    case relFilter
+    case relLinked
+    case relPending
+    case relConflicts
+    case relUnlinked
+    case relManual
+    case relIndexed
+    case relInferred
+    case relEdition
+    case relExcluded
+    case relCount
+    case relTasks
+    case relModified
+    case relAdd
+    case relConfirm
+    case relReset
+    case relExclude
+    case relClear
+    case relIgnore
+    case relRestore
+    case relAssign
+    case relGlobal
+    case relNoBooks
+    case relEvidence
+    case relTogether
+    case relInferredBy
+    case relDirectCreator
+    case relDirectWork
+    case relReview
+    case relFinish
+    case relComplete
+    case relUndo
+    case relRedo
+    case relChanged
+    case relImpact
+    case relRemoved
+    case relReplaced
+    case relApply
+    case relPick
+    case relEmpty
+    case relSelectAll
+    case relExpand
+    case relEscape
+    case relTopic
+    case relSuggested
+    case relOther
+    case relMore
+    case relCoexist
+    case relConflictWork
+    case relConflictCreator
+    case relIgnored
     case resourceConflict
     case resourceSaveFailed
     case resourceCloseTitle

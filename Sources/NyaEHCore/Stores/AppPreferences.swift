@@ -300,6 +300,9 @@ final class AppPreferences {
     var libraryFileInspectorVisible: Bool {
         didSet { userDefaults.set(libraryFileInspectorVisible, forKey: Keys.libraryFileInspectorVisible) }
     }
+    var relationshipListWidth: CGFloat {
+        didSet { userDefaults.set(Double(relationshipListWidth), forKey: Keys.relationshipListWidth) }
+    }
     var resourceListWidth: CGFloat {
         didSet { userDefaults.set(Double(resourceListWidth), forKey: Keys.resourceListWidth) }
     }
@@ -607,6 +610,7 @@ final class AppPreferences {
         libraryFileInspectorWidth = LibraryFilePane.inspector.normalized(userDefaults.object(forKey: Keys.libraryFileInspectorWidth) as? Double ?? 0)
         libraryFileGrid = userDefaults.object(forKey: Keys.libraryFileGrid) as? Bool ?? false
         libraryFileInspectorVisible = userDefaults.object(forKey: Keys.libraryFileInspectorVisible) as? Bool ?? true
+        relationshipListWidth = ResourcePaneLayout.normalized(userDefaults.object(forKey: Keys.relationshipListWidth) as? Double ?? 0)
         resourceListWidth = ResourcePaneLayout.normalized(userDefaults.object(forKey: Keys.resourceListWidth) as? Double ?? 0)
         resourceGrid = userDefaults.object(forKey: Keys.resourceGrid) as? Bool ?? false
         isCollectionCandidateAreaVisible = userDefaults.object(forKey: Keys.collectionCandidateAreaVisible) as? Bool ?? true
@@ -766,6 +770,7 @@ final class AppPreferences {
         static let libraryFileInspectorWidth = "NyaEH.management.files.inspectorWidth"
         static let libraryFileGrid = "NyaEH.management.files.grid"
         static let libraryFileInspectorVisible = "NyaEH.management.files.inspector"
+        static let relationshipListWidth = "NyaEH.management.relationships.listWidth"
         static let resourceListWidth = "NyaEH.management.resources.listWidth"
         static let resourceGrid = "NyaEH.management.resources.grid"
         static let collectionCandidateAreaVisible = "NyaEH.management.collection.candidateAreaVisible"

@@ -27,23 +27,37 @@ struct EditionCreatorCredits {
     var groups: Set<Tag.DatabaseID> = []
 }
 
-struct CreatorRelation: Hashable {
+struct CreatorRelation: Hashable, Sendable {
     let artist: Tag.DatabaseID
     let group: Tag.DatabaseID
 
     struct Evidence: Equatable, Sendable {
         let inferred: Bool
         var editions: Set<LibraryBook.DatabaseID>
+        var manual = false
     }
 
-    static func resolve(_ editions: [LibraryBook.DatabaseID: EditionCreatorCredits]) -> [Self: Evidence] {
+    static func resolve(_ editions: [LibraryBook.DatabaseID: EditionCreatorCredits],
+                        decisions: [Self: WorkCharacterManualDecision] = [:]) -> [Self: Evidence] {
+        var conflicts: [Int64: Set<Self>] = [:]
+        return resolve(editions, decisions: decisions, conflicts: &conflicts)
+    }
+
+    static func resolve(_ editions: [Int64: EditionCreatorCredits], decisions: [Self: WorkCharacterManualDecision],
+                        conflicts: inout [Int64: Set<Self>]) -> [Self: Evidence] {
         var result: [Self: Evidence] = [:]
         var directGroups: [Tag.DatabaseID: Set<Tag.DatabaseID>] = [:]
         var directArtists: [Tag.DatabaseID: Set<Tag.DatabaseID>] = [:]
+        for (pair, value) in decisions where value == .confirmed {
+            result[pair] = Evidence(inferred: false, editions: [], manual: true)
+            directGroups[pair.artist, default: []].insert(pair.group)
+            directArtists[pair.group, default: []].insert(pair.artist)
+        }
         for (id, credits) in editions {
             guard credits.artists.count == 1, credits.groups.count == 1,
                   let artist = credits.artists.first, let group = credits.groups.first else { continue }
             let pair = Self(artist: artist, group: group)
+            guard decisions[pair] != .excluded else { continue }
             result[pair, default: Evidence(inferred: false, editions: [])].editions.insert(id)
             directGroups[artist, default: []].insert(group)
             directArtists[group, default: []].insert(artist)
@@ -71,11 +85,16 @@ struct CreatorRelation: Hashable {
                   let group = credits.groups.subtracting(usedGroups).first,
                   directGroups[artist] == nil, directArtists[group] == nil else { continue }
             let pair = Self(artist: artist, group: group)
+            guard decisions[pair] != .excluded else { continue }
             proposals[pair, default: []].insert(id)
             proposedGroups[artist, default: []].insert(group)
             proposedArtists[group, default: []].insert(artist)
         }
-        for (pair, sources) in proposals where proposedGroups[pair.artist]?.count == 1 && proposedArtists[pair.group]?.count == 1 {
+        for (pair, sources) in proposals {
+            guard proposedGroups[pair.artist]?.count == 1 && proposedArtists[pair.group]?.count == 1 else {
+                for id in sources { conflicts[id, default: []].insert(pair) }
+                continue
+            }
             result[pair] = Evidence(inferred: true, editions: sources)
         }
         return result

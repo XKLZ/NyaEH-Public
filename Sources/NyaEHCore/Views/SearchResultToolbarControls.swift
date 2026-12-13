@@ -214,9 +214,17 @@ struct SearchToolbarOverflowMenus {
     var files: LibraryFileStore?
     var preferences: AppPreferences?
     var resources: ResourceManagementStore?
+    var relations: RelationshipManagementStore?
 
     func install(on item: NSToolbarItem) {
         switch item.itemIdentifier.rawValue {
+        case "relation-order":
+            if let relations {
+                repair(item, title: .filesSort, choices: RelationOrder.allCases, selection: Bindable(relations).browse.order,
+                       label: \.title, symbol: \.symbol)
+            }
+        case "relation-filter", "relation-more":
+            if let relations { repairRelationships(item, relations) }
         case "resource-more":
             if let resources, let preferences {
                 repairResourceActions(item, resources: resources, preferences: preferences)
@@ -293,6 +301,43 @@ struct SearchToolbarOverflowMenus {
         let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         parent.identifier = identifier
         parent.representedObject = owner
+        parent.submenu = menu
+        item.menuFormRepresentation = parent
+    }
+
+    private func repairRelationships(_ item: NSToolbarItem, _ store: RelationshipManagementStore) {
+        guard item.menuFormRepresentation?.submenu?.items.isEmpty != false else { return }
+        let id = item.itemIdentifier.rawValue
+        let filter = id == "relation-filter"
+        let menu = NSMenu(title: localizer.string(filter ? .relFilter : .managementMoreActions))
+        func add(_ key: L10nKey, selected: @escaping () -> Bool = { false },
+                 enabled: @escaping () -> Bool = { true }, perform: @escaping () -> Void) {
+            let action = OptionAction(glass: glass, itemID: id, selected: selected, choose: perform)
+            action.enabled = { !store.saving && enabled() }
+            let row = NSMenuItem(title: localizer.string(key), action: #selector(OptionAction.performChoice(_:)), keyEquivalent: "")
+            row.target = action
+            row.representedObject = action
+            menu.addItem(row)
+        }
+        if filter {
+            for scope in RelationScope.allCases {
+                add(scope.title, selected: { store.browse.scope == scope && store.browse.source == nil }) {
+                    store.scope(scope)
+                }
+            }
+            menu.addItem(.separator())
+            for source in RelationSource.allCases {
+                add(source.title, selected: { store.browse.source == source }) { store.filterSource(source) }
+            }
+        } else {
+            add(.relReview, enabled: { !store.reviewing }) { store.startReview() }
+            add(.relFinish, enabled: { store.reviewing }) { store.finishReview() }
+            add(.relAdd, enabled: { store.subject != nil }) { store.adding = true }
+            add(.relUndo, enabled: { store.canUndo }) { store.undo() }
+            add(.relRedo, enabled: { store.canRedo }) { store.redo() }
+            add(.resourceUIReset) { store.resetFilters() }
+        }
+        let parent = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
         parent.submenu = menu
         item.menuFormRepresentation = parent
     }

@@ -142,6 +142,8 @@ struct NyaEHCommands: Commands {
 
             Button(localizer.string(.resourceUIPage)) { appCommands?.navigate(.resourceManagement) }
                 .disabled(appCommands == nil)
+            Button(localizer.string(.relPage)) { appCommands?.navigate(.relationshipManagement) }
+                .disabled(appCommands == nil)
             commandButton(.navigateFavorites, isEnabled: appCommands != nil) {
                 appCommands?.navigate(.favoriteManagement)
             }

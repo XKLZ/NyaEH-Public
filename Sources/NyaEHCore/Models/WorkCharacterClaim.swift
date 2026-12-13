@@ -6,6 +6,7 @@ struct WorkCharacterPair: Hashable, Sendable {
 }
 
 enum WorkCharacterClaimSource: String, Sendable {
+    case edition
     case manual
     case indexed
     case automatic
@@ -45,7 +46,8 @@ enum WorkCharacterClaimResolver {
         confirmed: Set<WorkCharacterPair>,
         excluded: Set<WorkCharacterPair>,
         indexed: Set<WorkCharacterPair>,
-        suppressed: Set<WorkCharacterPair>
+        suppressed: Set<WorkCharacterPair>,
+        assigned: Set<WorkCharacterPair> = []
     ) -> [WorkCharacterPair: WorkCharacterClaim] {
         let reliable = confirmed.union(indexed).subtracting(excluded)
         var claims: [WorkCharacterPair: WorkCharacterClaim] = [:]
@@ -56,12 +58,20 @@ enum WorkCharacterClaimResolver {
             )
         }
 
+        for pair in assigned where works.contains(pair.workID) && characters.contains(pair.characterID)
+            && !excluded.contains(pair) {
+            claims = claims.filter { $0.key.characterID != pair.characterID }
+            claims[pair] = WorkCharacterClaim(source: .edition, evidence: [])
+        }
+
         let ambiguousCharacters = Set(Dictionary(grouping: claims.keys, by: \.characterID)
             .filter { $0.value.count > 1 }.map(\.key))
         if !ambiguousCharacters.isEmpty {
             claims = claims.filter { !ambiguousCharacters.contains($0.key.characterID) }
         }
 
+        // A local choice may disambiguate this edition, but is never inserted into
+        // the reliable global pairs used for other editions.
         guard works.count > 1, !claims.isEmpty, ambiguousCharacters.isEmpty else { return claims }
         let matchedWorks = Set(claims.keys.map(\.workID))
         let matchedCharacters = Set(claims.keys.map(\.characterID))

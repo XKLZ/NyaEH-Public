@@ -53,6 +53,7 @@ struct ContentView: View {
     @State private var metadataEditor = BookMetadataEditorWindowPresenter()
     @State private var searchDockEditing = SearchDockEditing()
     @State private var fileDrag = LibraryFileDragSession()
+    @State private var relations: RelationshipManagementStore
     @State private var resources: ResourceManagementStore
     @State private var resourceBrowser = ResourceBrowserState()
     @State private var fileWindowWidth: CGFloat = 0
@@ -65,7 +66,7 @@ struct ContentView: View {
     private var resourceSpace: ResourceToolbarSpace {
         ResourceToolbarSpace(width: fileDetailWidth, title: environmentTitle != nil,
                              fullWindow: abs(fileWindowWidth - fileDetailWidth) < 12,
-                             searching: resourceBrowser.searchExpanded)
+                             searching: browsingRelations ? relations.browser.searchExpanded : resourceBrowser.searchExpanded)
     }
     @State private var searchToolbarSpace = SearchToolbarSpace.wide
     @State private var expandsTopicLayout = true
@@ -81,6 +82,7 @@ struct ContentView: View {
     ) {
         _cardActions = State(initialValue: BookCardActions(store: appModel.catalog, preferences: preferences))
         // Selection, draft and scroll memories belong to this main window, including visits away from it.
+        _relations = State(initialValue: RelationshipManagementStore(catalog: appModel.catalog))
         _resources = State(initialValue: ResourceManagementStore(catalog: appModel.catalog))
         self.appModel = appModel
         self.preferences = preferences
@@ -119,7 +121,7 @@ struct ContentView: View {
         } detail: {
             LibraryContentView(
                 categorySelection: categorySelection,
-                resources: resources, resourceBrowser: resourceBrowser,
+                resources: resources, resourceBrowser: resourceBrowser, relations: relations,
                 baseDestination: baseDestination,
                 navigateToRoot: navigate,
                 categorySort: $categorySort, categoryDirection: $categoryDirection,
@@ -230,6 +232,7 @@ struct ContentView: View {
         .focusedSceneValue(\.resourceEditing, browsingResources ? resources : nil)
         .resourceWindowProtection(store: resources)
         .onExitCommand {
+            if browsingRelations, relations.escape() { return }
             if browsingResources {
                 if appCommandContext.canGoBack, !(NSApp.keyWindow?.firstResponder is NSTextView) {
                     appCommandContext.goBack()
@@ -250,6 +253,11 @@ struct ContentView: View {
             LibraryFileNavigationToolbar(files: appModel.files, preferences: preferences, pathWidth: fileSpace.pathWidth,
                                          background: background)
         }
+        if browsingRelations {
+            ResourceLeadingToolbar(layout: layout, background: background) { group, visibility in
+                RelationshipToolbar(group: group, store: relations, background: visibility, l: localizer)
+            }
+        }
         if browsingResources {
             ResourceLeadingToolbar(layout: layout, background: background) { group, visibility in
                 ResourceToolbar(group: group, store: resources, browser: resourceBrowser,
@@ -257,7 +265,7 @@ struct ContentView: View {
             }
         }
         if let environmentTitle {
-            if browsingFiles || browsingResources {
+            if browsingFiles || browsingResources || browsingRelations {
                 ToolbarItem(id: "file-environment", placement: MainWindowToolbarLayout.actionPlacement) {
                     if let runtime = try? TestRuntime.current.get(), runtime.profile == "qa" {
                         Text(verbatim: "QA · " + runtime.session.prefix(8)).font(.caption2).help(environmentTitle)
@@ -342,6 +350,9 @@ struct ContentView: View {
     private func otherRootGroupActions(_ group: RootToolbarGroup, background: Visibility, topic: UnifiedTopicVisit?) -> some ToolbarContent {
         if browsingFiles {
             LibraryFileToolbar(group: group, files: appModel.files, preferences: preferences, space: fileSpace, background: background)
+        }
+        if browsingRelations {
+            RelationshipToolbar(group: group, store: relations, background: background, l: localizer)
         }
         if browsingResources {
             ResourceToolbar(group: group, store: resources, browser: resourceBrowser,
@@ -485,10 +496,10 @@ struct ContentView: View {
 
     private var toolbarOverflowMenus: SearchToolbarOverflowMenus? {
         let topic = visibleTopicVisit
-        guard browsingFiles || browsingResources || topic != nil || (detailPath.isEmpty && baseDestination == .search) else { return nil }
+        guard browsingFiles || browsingResources || browsingRelations || topic != nil || (detailPath.isEmpty && baseDestination == .search) else { return nil }
         return SearchToolbarOverflowMenus(store: appModel.search, localizer: localizer, glass: rootToolbarGlass, topicVisit: topic,
                                           files: browsingFiles ? appModel.files : nil, preferences: preferences,
-                                          resources: browsingResources ? resources : nil)
+                                          resources: browsingResources ? resources : nil, relations: browsingRelations ? relations : nil)
     }
 
     private var visibleTopicVisit: UnifiedTopicVisit? {
@@ -499,12 +510,12 @@ struct ContentView: View {
     private var usesImmersiveToolbar: Bool {
         guard let route = detailPath.last else {
             switch baseDestination {
-            case .home, .search, .tagCategory, .collectionManagement, .versionManagement, .favoriteManagement, .fileManagement, .resourceManagement: return true
+            case .home, .search, .tagCategory, .collectionManagement, .versionManagement, .favoriteManagement, .fileManagement, .resourceManagement, .relationshipManagement: return true
             default: return false
             }
         }
         switch route {
-        case .workDetail, .characterDetail, .creatorDetail, .bookDetail:
+        case .workDetail, .characterDetail, .creatorDetail, .bookDetail, .relationships:
             return true
         case .collectionDetail:
             return false
@@ -519,7 +530,7 @@ struct ContentView: View {
                                  reservesQuerySpace: !preferences.isAdvancedSearchHeaderPinned,
                                  fileSpace: destination == .fileManagement ? fileSpace : .init(width: 1000),
                                  fileSearchOpen: destination == .fileManagement && appModel.files.searchExpanded,
-                                 resourceSpace: destination == .resourceManagement ? resourceSpace : .init(width: 1000),
+                                 resourceSpace: destination == .resourceManagement || destination == .relationshipManagement || route == .relationships ? resourceSpace : .init(width: 1000),
                                  resourceBack: destination == .resourceManagement && resources.canGoBack)
     }
 
@@ -568,6 +579,9 @@ struct ContentView: View {
     }
 
     private var browsingFiles: Bool { baseDestination == .fileManagement && detailPath.isEmpty }
+    private var browsingRelations: Bool {
+        detailPath.last == .relationships || (baseDestination == .relationshipManagement && detailPath.isEmpty)
+    }
     private var browsingResources: Bool { baseDestination == .resourceManagement && detailPath.isEmpty }
 
     private var appCommandContext: NyaEHAppCommandContext {
@@ -586,11 +600,13 @@ struct ContentView: View {
             navigate: navigate,
             refreshLibrary: {
                 if browsing { appModel.files.refresh(preferences) }
+                else if browsingRelations { relations.reload() }
                 else if editing { resources.recheckImages() }
                 else { store.refresh() }
             },
             focusSearch: {
                 if browsing { appModel.files.requestSearch() }
+                else if browsingRelations { relations.browser.requestSearch(compact: resourceSpace.compact) }
                 else if editing { resourceBrowser.requestSearch(compact: resourceSpace.compact) }
                 else { focusAdvancedSearch() }
             }
@@ -751,6 +767,7 @@ private struct LibraryContentView: View {
     let categorySelection: CategoryToolbarSelection
     let resources: ResourceManagementStore
     let resourceBrowser: ResourceBrowserState
+    let relations: RelationshipManagementStore
     let baseDestination: LibraryDestination
     let navigateToRoot: (LibraryDestination) -> Void
     @Binding var categorySort: TagSortStrategy
@@ -815,6 +832,7 @@ private struct LibraryContentView: View {
             )
             .padding()
         }
+        .environment(\.relationNavigation, RelationshipNavigation(open: showRelationships))
         .environment(\.navigateCardGroup, CardGroupNavigation(open: navigateCardGroup))
         .editionDeckHost(page: [baseDestination.id] + detailPath.map(\.id))
         .navigationTitle((try? TestRuntime.current.get()).map { $0.name + " · " + currentNavigationTitle } ?? currentNavigationTitle)
@@ -992,6 +1010,8 @@ private struct LibraryContentView: View {
                     pendingReaderBookID = book.id
                     openBook(book, source: .management)
                 }, onImport: { navigateToRoot(.importLibrary) })
+        case .relationshipManagement:
+            relationshipPage(active: detailPath.isEmpty)
         case .resourceManagement:
             ResourceManagementView(store: resources, browser: resourceBrowser, preferences: preferences,
                                    isVisible: detailPath.isEmpty, openTopic: { tag in resources.leave { openTag(tag) } })
@@ -1090,7 +1110,7 @@ private struct LibraryContentView: View {
                     localizer: localizer
                 )
                 .background(.background)
-            case .collectionDetail:
+            case .relationships, .collectionDetail:
                 routeContent(for: route)
             }
         case .full:
@@ -1101,6 +1121,8 @@ private struct LibraryContentView: View {
     @ViewBuilder
     private func routeContent(for route: LibraryRoute) -> some View {
         switch route {
+        case .relationships:
+            relationshipPage(active: detailPath.last == .relationships)
         case .bookDetail(let bookID):
             BookDetailView(
                 store: appModel.reading,
@@ -1164,6 +1186,7 @@ private struct LibraryContentView: View {
     @ViewBuilder
     private func frozenRouteContent(for route: LibraryRoute) -> some View {
         switch route {
+        case .relationships: Color(nsColor: .windowBackgroundColor)
         case .bookDetail(let bookID):
             FrozenBookRouteView(
                 book: store.book(id: bookID),
@@ -1302,6 +1325,7 @@ private struct LibraryContentView: View {
             return localizer.string(filter.titleKey)
         case .fileManagement:
             return localizer.string(.filesManager)
+        case .relationshipManagement: return localizer.string(.relPage)
         case .resourceManagement:
             return localizer.string(.resourceUIPage)
         case .favoriteManagement:
@@ -1321,6 +1345,7 @@ private struct LibraryContentView: View {
         if let visit = routeScrollOffsetStore.topicVisit(for: route),
            let title = visit.displayTitle(in: store) { return title }
         switch route {
+        case .relationships: return localizer.string(.relPage)
         case .bookDetail(let bookID):
             let book = store.book(id: bookID)
             return book.map { BookTitleFormatter.displayTitle(for: $0, mode: titleDisplayMode) }
@@ -1334,6 +1359,37 @@ private struct LibraryContentView: View {
         case .characterDetail(let tagID):
             return store.characterDetail(tagID: tagID)?.character.displayText ?? localizer.string(.tagNamespaceCharacter)
         }
+    }
+
+    private func showRelationships(_ tag: TagDisplaySummary, _ book: Int64?, _ peer: Int64?) {
+        guard !relations.saving else { return }
+        let present: @MainActor () -> Void = {
+            relations.locate(tag, book: book, peer: peer)
+            if baseDestination == .relationshipManagement { updateDetailPath([]) }
+            else { pushRelationshipRoute(.relationships) }
+        }
+        if baseDestination == .resourceManagement, detailPath.isEmpty { resources.leave(present) }
+        else { present() }
+    }
+
+    private func pushRelationshipRoute(_ route: LibraryRoute) {
+        withAnimation(.snappy(duration: 0.35)) {
+            if let i = detailPath.firstIndex(of: route) { updateDetailPath(Array(detailPath.prefix(through: i))) }
+            else { updateDetailPath(detailPath + [route]) }
+        }
+    }
+
+    private func relationshipPage(active: Bool) -> some View {
+        RelationshipManagementView(store: relations, preferences: preferences, active: active,
+            openBook: { pushRelationshipRoute(.bookDetail($0.id)) }, openTopic: { tag in
+                switch TagOpenDestinationResolver.destination(for: tag) {
+                case .workDetail: pushRelationshipRoute(.workDetail(tag.id))
+                case .characterDetail: pushRelationshipRoute(.characterDetail(tag.id))
+                case .creatorDetail(let kind): pushRelationshipRoute(.creatorDetail(kind, tag.id))
+                case .search: openSearch(for: tag)
+                }
+            })
+            .background(.background)
     }
 
     private func openTag(_ tag: TagDisplaySummary) {

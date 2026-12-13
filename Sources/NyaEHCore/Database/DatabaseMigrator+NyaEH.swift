@@ -152,6 +152,27 @@ extension DatabaseMigrator {
             try db.execute(sql: "ALTER TABLE tag_visual_profiles ADD COLUMN custom_intro TEXT")
         }
 
+        migrator.registerMigration("v27_relationship_management") { db in
+            try db.execute(sql: """
+                CREATE TABLE creator_relation_decisions (
+                    artist_tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                    group_tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                    decision TEXT NOT NULL CHECK (decision IN ('confirmed', 'excluded')),
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (artist_tag_id, group_tag_id)
+                );
+                CREATE INDEX creator_by_group ON creator_relation_decisions(group_tag_id, artist_tag_id);
+                CREATE TABLE book_work_character_assignments (
+                    book_id INTEGER NOT NULL REFERENCES library_books(id) ON DELETE CASCADE,
+                    character_tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                    parody_tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+                    updated_at INTEGER NOT NULL,
+                    PRIMARY KEY (book_id, character_tag_id)
+                );
+                CREATE INDEX assignment_by_work ON book_work_character_assignments(parody_tag_id, character_tag_id);
+                """)
+        }
+
         return migrator
     }
 }

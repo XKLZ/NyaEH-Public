@@ -4,6 +4,7 @@ import Foundation
 
 struct WorkDetail: Equatable, Sendable {
     var work: TagDisplaySummary
+    var additionalCharacters: [TagDisplaySummary] = []
     var hasCharacterIndexRelations: Bool
     private var primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook]
     private let creatorTags: [LibraryBook.DatabaseID: [WorkCreatorTag]]
@@ -184,6 +185,7 @@ struct WorkCharacterBookSection: TopicEditionSection, Identifiable, Equatable, S
 
 struct CharacterDetail: Equatable, Sendable {
     var character: TagDisplaySummary
+    var additionalWorks: [TagDisplaySummary] = []
     private var editions: [CharacterWorkBookSection]
     private var primaryVersions: [BookVersionGroup.DatabaseID: LibraryBook]
     private(set) var sections: [CharacterWorkBookSection] = []

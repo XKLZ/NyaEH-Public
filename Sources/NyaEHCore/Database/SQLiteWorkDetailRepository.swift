@@ -70,7 +70,8 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
         let indexedRows = try Row.fetchAll(db, sql: """
             SELECT DISTINCT parody_tag_id, character_tag_id
             FROM book_work_character_links
-            WHERE character_tag_id IN (\(relevantCharacterSQL))
+            WHERE book_id IN (SELECT id FROM library_books WHERE is_user_hidden = 0)
+              AND character_tag_id IN (\(relevantCharacterSQL))
             """, arguments: books.arguments)
         let indexed = Set(indexedRows.map { row in
             WorkCharacterPair(workID: row["parody_tag_id"], characterID: row["character_tag_id"])
@@ -99,6 +100,13 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                 workID: row["parody_tag_id"], characterID: row["character_tag_id"]
             ))
         }
+        var assignments: [Int64: Set<WorkCharacterPair>] = [:]
+        let rows = try Row.fetchCursor(db, sql: """
+            SELECT * FROM book_work_character_assignments WHERE book_id IN (\(books.sql))
+            """, arguments: books.arguments)
+        while let row = try rows.next() {
+            assignments[row["book_id"], default: []].insert(.init(workID: row["parody_tag_id"], characterID: row["character_tag_id"]))
+        }
         var claims: [LibraryBook.DatabaseID: [WorkCharacterPair: WorkCharacterClaim]] = [:]
         for (bookID, bookWorks) in works {
             let resolved = WorkCharacterClaimResolver.resolve(
@@ -107,7 +115,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                 confirmed: confirmed,
                 excluded: excluded,
                 indexed: indexed,
-                suppressed: suppressed[bookID] ?? []
+                suppressed: suppressed[bookID] ?? [], assigned: assignments[bookID] ?? []
             )
             claims[bookID] = resolved.mapValues { claim in
                 var claim = claim
@@ -197,6 +205,10 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
     func setWorkCharacterDecision(_ decision: WorkCharacterManualDecision?, pair: WorkCharacterPair) throws {
         try dbQueue.write { db in
             try Self.validate(pair: pair, db: db)
+            if decision == .excluded {
+                try db.execute(sql: "DELETE FROM book_work_character_assignments WHERE parody_tag_id = ? AND character_tag_id = ?",
+                               arguments: [pair.workID, pair.characterID])
+            }
             if let decision {
                 try db.execute(sql: """
                     INSERT INTO work_character_decisions (parody_tag_id, character_tag_id, decision, updated_at)
@@ -298,13 +310,16 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                 }
             }
 
-            return WorkDetail(
+            var detail = WorkDetail(
                 work: work,
                 sections: sections,
                 hasCharacterIndexRelations: try Self.characterIndexRelationCount(db: db, parodyTagID: parodyTagID) > 0,
                 primaryVersions: try Self.primaryVersions(db, tagID: parodyTagID, books: booksInOrder),
                 creatorTags: try Self.creatorTags(db, workID: parodyTagID, languageCode: languageCode)
             )
+            detail.additionalCharacters = try confirmedPeers(db, id: parodyTagID, fromWork: true,
+                language: languageCode, displayed: Set(detail.characters.map(\.id)))
+            return detail
         }
     }
 
@@ -385,8 +400,28 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                 }
             }
 
-            return CharacterDetail(character: character, sections: sections,
-                                   primaryVersions: try Self.primaryVersions(db, tagID: characterTagID, books: booksInOrder))
+            var detail = CharacterDetail(character: character, sections: sections,
+                                         primaryVersions: try Self.primaryVersions(db, tagID: characterTagID, books: booksInOrder))
+            detail.additionalWorks = try confirmedPeers(db, id: characterTagID, fromWork: false,
+                language: languageCode, displayed: Set(detail.sections.compactMap(\.work?.id)))
+            return detail
+        }
+    }
+
+    // Links without assigned books have no shelf and must never inflate a book count.
+    private func confirmedPeers(_ db: Database, id: Int64, fromWork: Bool, language: String?,
+                                displayed: Set<Int64>) throws -> [TagDisplaySummary] {
+        let source = fromWork ? "parody_tag_id" : "character_tag_id"
+        let peer = fromWork ? "character_tag_id" : "parody_tag_id"
+        let sql = Self.tagSummarySQL(includesTranslations: language != nil, predicate: """
+            tags.id IN (SELECT \(peer) FROM work_character_decisions WHERE \(source) = ? AND decision = 'confirmed')
+            ORDER BY tags.name COLLATE NOCASE
+            """)
+        var args = StatementArguments()
+        if let language { args += [language] }
+        args += [id]
+        return try Row.fetchAll(db, sql: sql, arguments: args).compactMap {
+            displayed.contains($0["id"]) ? nil : Self.displaySummary(row: $0, prefix: "")
         }
     }
 
@@ -597,7 +632,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                    tag_visual_profiles.created_at AS character_visual_created_at,
                    tag_visual_profiles.updated_at AS character_visual_updated_at
             FROM work_books
-            JOIN library_books ON library_books.id = work_books.book_id
+            JOIN library_books ON library_books.id = work_books.book_id AND library_books.is_user_hidden = 0
             LEFT JOIN book_tags AS matching_characters
               ON matching_characters.book_id = library_books.id
              AND matching_characters.tag_id IN (SELECT id FROM available_characters)
@@ -694,7 +729,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                    tag_visual_profiles.created_at AS work_visual_created_at,
                    tag_visual_profiles.updated_at AS work_visual_updated_at
             FROM character_books
-            JOIN library_books ON library_books.id = character_books.book_id
+            JOIN library_books ON library_books.id = character_books.book_id AND library_books.is_user_hidden = 0
             LEFT JOIN book_tags AS matching_works
               ON matching_works.book_id = library_books.id
              AND matching_works.tag_id IN (SELECT id FROM tags WHERE namespace = 'parody' AND LOWER(TRIM(name)) NOT IN ('origin', 'original'))

@@ -7,7 +7,7 @@ struct LibraryBackupService: @unchecked Sendable {
     static let packageExtension = "nyaehbackup"
     static let databaseFilename = "NyaEH.sqlite"
     static let manifestFilename = "manifest.json"
-    static let currentSchemaVersion = 26
+    static let currentSchemaVersion = 27
 
     private let databaseManager: DatabaseManager
     private let appDataURL: URL

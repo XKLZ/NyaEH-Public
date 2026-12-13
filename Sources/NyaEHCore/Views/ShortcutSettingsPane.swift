@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum ShortcutScope: String, CaseIterable {
-    case main, cards, files, resources, reader
+    case main, cards, files, resources, relationships, reader
 
     var title: L10nKey {
         switch self {
@@ -9,6 +9,7 @@ enum ShortcutScope: String, CaseIterable {
         case .cards: .settingsBookKeys
         case .files: .filesManager
         case .resources: .resourceUIPage
+        case .relationships: .relPage
         case .reader: .settingsReader
         }
     }
@@ -61,6 +62,14 @@ struct SettingsShortcut: Identifiable {
             Self(.files, .filesManager, .moveToTrash, [["⌘", "⌫"]]),
             Self(.files, .filesManager, .filesUndo, [["⌘", "Z"]]),
             Self(.files, .filesManager, .filesRedo, [["⇧", "⌘", "Z"]]),
+            Self(.relationships, .relPage, .relSearch, [["⌘", "F"]]),
+            Self(.relationships, .relPage, .relPick, [["↑"], ["↓"]]),
+            Self(.relationships, .relPage, .relExpand, [["Space"]]),
+            Self(.relationships, .relPage, .relAdd, [["⌘", "N"]]),
+            Self(.relationships, .relPage, .relSelectAll, [["⌘", "A"]]),
+            Self(.relationships, .relPage, .relUndo, [["⌘", "Z"]]),
+            Self(.relationships, .relPage, .relRedo, [["⇧", "⌘", "Z"]]),
+            Self(.relationships, .relPage, .relEscape, [["Esc"]]),
             Self(.resources, .resourceUIPage, .resourceUISearch, [["⌘", "F"]]),
             Self(.resources, .resourceUIPage, .resourceUISelect, [["↑"], ["↓"]]),
             Self(.resources, .resourceUIPage, .resourceUISave, [["⌘", "S"]]),
@@ -179,7 +188,7 @@ struct ShortcutSettingsPane: View {
         .labelsHidden()
         .pickerStyle(.segmented)
 
-        ForEach([L10nKey.settingsNavigation, .settingsPaging, .settingsBookDetail, .cardDisplay, .filesManager, .resourceUIPage], id: \.self) { group in
+        ForEach([L10nKey.settingsNavigation, .settingsPaging, .settingsBookDetail, .cardDisplay, .filesManager, .resourceUIPage, .relPage], id: \.self) { group in
             let members = rows.filter { $0.group == group }
             if !members.isEmpty {
                 Section(localizer.string(group)) {

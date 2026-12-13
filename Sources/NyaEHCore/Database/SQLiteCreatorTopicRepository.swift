@@ -7,13 +7,20 @@ extension SQLiteWorkDetailRepository {
             let subjects = try Self.creatorTopicTags(db, ids: [tagID], language: languageCode)
             guard let subject = subjects[tagID], let kind = WorkCreatorKind(rawValue: subject.namespace) else { return nil }
             let credits = try Self.editionCredits(db)
-            let relations = CreatorRelation.resolve(credits)
+            let relations = CreatorRelation.resolve(credits, decisions: try SQLiteRelationshipRepository.creatorDecisions(db))
             var peers: [Tag.DatabaseID: CreatorRelation.Evidence] = [:]
             for (pair, evidence) in relations {
                 if kind == .artist && pair.artist == tagID { peers[pair.group] = evidence }
                 if kind == .group && pair.group == tagID { peers[pair.artist] = evidence }
             }
 
+            for (id, row) in credits {
+                let labels = kind == .artist ? row.artists : row.groups
+                guard labels.contains(tagID) else { continue }
+                for peer in (kind == .artist ? row.groups : row.artists) where peers[peer]?.manual == true {
+                    peers[peer]?.editions.insert(id)
+                }
+            }
             // Only editions carrying this subject contribute to any of its shelves.
             let owned = credits.compactMap { id, edition in
                 let labels = kind == .artist ? edition.artists : edition.groups
@@ -60,7 +67,7 @@ extension SQLiteWorkDetailRepository {
         return order == .orderedSame ? left.id < right.id : order == .orderedAscending
     }
 
-    private static func editionCredits(_ db: Database) throws -> [LibraryBook.DatabaseID: EditionCreatorCredits] {
+    static func editionCredits(_ db: Database) throws -> [LibraryBook.DatabaseID: EditionCreatorCredits] {
         let cursor = try Row.fetchCursor(db, sql: """
             SELECT bt.book_id, t.id, t.namespace FROM tags AS t
             JOIN book_tags AS bt ON bt.tag_id = t.id

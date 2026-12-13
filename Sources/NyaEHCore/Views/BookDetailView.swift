@@ -26,6 +26,7 @@ struct BookDetailView: View {
     let onTitleModeFeedback: (String) -> Void
 
     @State private var localTitleMode: BookTitleDisplayMode?
+    @Environment(\.relationNavigation) private var relationships
     @State private var displayTags: [TagDisplaySummary] = []
     @State private var isURLDialogPresented = false
     @State private var isDeleteBookConfirmationPresented = false
@@ -479,6 +480,16 @@ struct BookDetailView: View {
                 BookDetailSection(title: localizer.string(.detailFunctions), systemImage: "hammer") {
                     metadataFetchControls(for: book)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if let relationships, let id = book.databaseID {
+                        let tags = displayTags.filter { TagOpenDestinationResolver.destination(for: $0) != .search }
+                        if !tags.isEmpty {
+                            Menu(localizer.string(.relManage)) {
+                                ForEach(tags) { tag in
+                                    Button(tag.displayText + " · " + tag.rawValue) { relationships.open(tag, id, nil) }
+                                }
+                            }.fixedSize()
+                        }
+                    }
                 }
             }
 
@@ -671,6 +682,10 @@ struct BookDetailView: View {
     }
 
     private func confirmWorkForCharacter(_ work: TagDisplaySummary, _ character: TagDisplaySummary) {
+        if let relationships {
+            relationships.open(character, book?.databaseID, work.id)
+            return
+        }
         Task {
             do {
                 try await store.catalog.setWorkCharacterDecision(
@@ -3652,11 +3667,11 @@ private struct BookDetailTagPill: View {
             }
             if tag.namespace == "character" && !claimableWorks.isEmpty {
                 if claimableWorks.count == 1, let work = claimableWorks.first {
-                    Button("\(localizer.string(.workCharacterConfirmForWork)): \(work.displayText)") {
+                    Button("\(localizer.string(.relManage)): \(work.displayText)") {
                         onConfirmWork(work)
                     }
                 } else {
-                    Menu(localizer.string(.workCharacterConfirmForWork)) {
+                    Menu(localizer.string(.relManage)) {
                         ForEach(claimableWorks) { work in
                             Button(work.displayText) { onConfirmWork(work) }
                         }

@@ -124,10 +124,23 @@ struct MainWindowToolbarLayoutTests {
         }
     }
 
+    @Test func relationshipToolbarUsesStableGroupsOnRootAndDetail() {
+        for width: CGFloat in [488, 1060] {
+            let space = ResourceToolbarSpace(width: width)
+            let root = RootToolbarLayout(.relationshipManagement, resourceSpace: space)
+            let fromTopic = RootToolbarLayout(.home, route: .relationships, resourceSpace: space)
+            #expect(root.items == fromTopic.items)
+            #expect(root.groups.first { $0.id == .relationSection }?.items.count == 2)
+            #expect(root.items.contains(width < 700 ? "relation-search" : "relation-query"))
+            #expect(root.items.contains("relation-picker") == (width < 700))
+            #expect(Array(root.groups.flatMap(\.items).suffix(5)) == ["relation-filter","relation-order","relation-direction","relation-more","root-task-center"])
+        }
+    }
+
     @Test("Every sidebar route can transition directly to every other route")
     func sidebarTransitionMatrix() {
         let pages: [LibraryDestination] = [.home, .search, .tagCategory(.work), .tagCategory(.creator), .tagCategory(.tags),
-                                            .fileManagement, .resourceManagement, .favoriteManagement, .collectionManagement, .versionManagement, .importLibrary, .developmentTools]
+                                            .fileManagement, .resourceManagement, .relationshipManagement, .favoriteManagement, .collectionManagement, .versionManagement, .importLibrary, .developmentTools]
         func frames(_ layout: RootToolbarLayout) -> RootToolbarMorph.Frames {
             var right: CGFloat = 1120
             var result: RootToolbarMorph.Frames = [:]

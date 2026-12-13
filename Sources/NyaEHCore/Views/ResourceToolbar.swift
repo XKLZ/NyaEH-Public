@@ -174,8 +174,8 @@ private struct ResourceToolbarControl: View {
                 browser.listOpen.toggle()
                 if browser.listOpen { browser.listFocusRequest = UUID() }
             }
-        case "resource-works", "resource-works-text": section(.works, .tagCategoryWork, "books.vertical")
-        case "resource-characters", "resource-characters-text": section(.characters, .tagCategoryCharacter, "person.2")
+        case "resource-works", "resource-works-text": section(.works, .tagCategoryWork, TagCategoryTab.parody.toolbarSystemImage)
+        case "resource-characters", "resource-characters-text": section(.characters, .tagCategoryCharacter, TagCategoryTab.character.toolbarSystemImage)
         case "resource-search":
             button(.resourceUISearch, "magnifyingglass", selected: !store.query.isEmpty) {
                 browser.requestSearch(compact: availableAsOverlay)

@@ -145,10 +145,11 @@ struct UnifiedTopicPage: View {
     @State private var resultsOpacity = 1.0
     @State private var toggleID = 0
     @State private var workListOpen = false
+    @Environment(\.relationNavigation) private var relations
     @State private var sheet: WorkSheet?
 
     private enum WorkSheet: String, Identifiable {
-        case unclassified, management
+        case unclassified
         var id: Self { self }
     }
 
@@ -272,9 +273,6 @@ struct UnifiedTopicPage: View {
         .sheet(item: $sheet) { choice in
             if let work {
                 switch choice {
-                case .management:
-                    WorkCharacterManagementSheet(store: store, workID: work.work.id,
-                                                 isTagTranslationEnabled: translatesTags, localizer: localizer)
                 case .unclassified:
                     unclassified(work)
                 }
@@ -303,7 +301,7 @@ struct UnifiedTopicPage: View {
                                      visit.selectCreator(in: work, kind: kind, selection: selection)
                                  },
                                  onToggleExpansion: { toggleID += 1 }, onUnclassified: { sheet = .unclassified },
-                                 onManage: { sheet = .management }, onSearch: onSearch, onImport: { kind, data, target in
+                                 onManage: { if let work { relations?.open(work.work, nil, nil) } }, onSearch: onSearch, onImport: { kind, data, target in
                                      store.catalog.importDroppedTagImage(kind: kind, imageData: data, tag: target)
                                  }, onDropError: { store.catalog.loadError = $0 }, choosingWork: location.scope == .choose,
                                  creatorDetail: visit.creatorDetail, covers: covers?.covers ?? [],
@@ -333,6 +331,11 @@ struct UnifiedTopicPage: View {
 
     @ViewBuilder private func results(_ location: UnifiedTopicLocation) -> some View {
         let isCharacter = location.characterID != nil
+        if let subject = visit.creatorDetail?.subject ?? (isCharacter ? character?.character : work?.work) {
+            RelationTopicLinks(subject: subject, extra: isCharacter ? character?.additionalWorks ?? [] : work?.additionalCharacters ?? [],
+                               localizer: localizer, open: onDestination,
+                               showsManage: location.subpage != .overview || work == nil)
+        }
         if isCharacter, case .character = visit.entry, let character, character.sections.count > 1 {
             workChoices(character, selection: location.scope)
         }
@@ -421,7 +424,8 @@ struct UnifiedTopicPage: View {
         .padding(20)
         .frame(minWidth: 460, minHeight: 320)
         .workTopicAssignmentFeedback(store: store, workID: work.work.id, localizer: localizer) {
-            sheet = .management
+            sheet = nil
+            relations?.open(work.work, nil, nil)
         }
     }
 

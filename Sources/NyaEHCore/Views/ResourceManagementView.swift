@@ -104,6 +104,9 @@ struct ResourceManagementView: View {
         .onChange(of: preferences.isTagTranslationEnabled) { _, _ in
             if isVisible { activate() }
         }
+        .onChange(of: store.catalog.relationshipRevision) { _, _ in
+            store.reloadRelationships()
+        }
         .onChange(of: store.catalog.tagSummaryRevision) { _, _ in
             if isVisible { activate() }
         }
