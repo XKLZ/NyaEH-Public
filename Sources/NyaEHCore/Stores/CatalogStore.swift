@@ -1135,60 +1135,48 @@ final class CatalogStore: BookCardLibrary {
         return try? service.tagVisualProfile(tagID: tagID)
     }
 
-    func importDroppedTagForegroundImage(
-        imageData: Data,
-        tag: TagVisualAssetTarget
-    ) {
+    // Existing topic and category drops use the same serialized commit as the editor.
+    // These are explicit writes. Navigation does not cancel a commit in progress.
+    var resourceService: BookLibraryService { service }
+    private(set) var resourceRevision = 0
+    @ObservationIgnored private var quickImageWrites: [Tag.DatabaseID: (token: UUID, task: Task<Void, Never>)] = [:]
+
+    @discardableResult
+    func importDroppedTagForegroundImage(imageData: Data, tag: TagVisualAssetTarget) -> Task<Void, Never> {
         importDroppedTagImage(kind: .foreground, imageData: imageData, tag: tag)
     }
 
+    @discardableResult
     func importDroppedTagImage(
-        kind: TagVisualDropImportKind,
-        imageData: Data,
-        tag: TagVisualAssetTarget
-    ) {
-        do {
-            let existingProfile = tagVisualProfile(tagID: tag.tagID)
-            let asset: StoredTagVisualAsset
-            switch kind {
-            case .foreground:
-                asset = try service.storeTagForegroundImage(imageData: imageData, tag: tag)
-            case .background:
-                asset = try service.storeTagBackgroundImage(imageData: imageData, tag: tag)
+        kind: TagVisualDropImportKind, imageData: Data, tag: TagVisualAssetTarget
+    ) -> Task<Void, Never> {
+        let previous = quickImageWrites[tag.tagID]?.task
+        let token = UUID()
+        let task = Task { [self] in
+            defer {
+                if quickImageWrites[tag.tagID]?.token == token { quickImageWrites[tag.tagID] = nil }
             }
-            let background: (hex: String, source: TagVisualBackgroundColorSource)
-
-            if existingProfile?.backgroundColorSource == .manual,
-               let manualHex = existingProfile?.backgroundColorHex {
-                background = (manualHex, .manual)
-            } else if let themeHex = asset.themeColorHex {
-                background = (themeHex, .image)
-            } else {
-                background = (
-                    TagVisualAssetService.generatedBackgroundHex(tagID: tag.tagID, rawValue: tag.rawValue),
-                    .generated
-                )
+            // A second confirmed drop may target another slot on the same tag.
+            // Read its profile only after the preceding write has committed.
+            await previous?.value
+            do {
+                let draft = try await ResourceIO.shared.drop(service: service, target: tag, kind: kind, data: imageData)
+                try await commitResource(draft)
+                loadError = nil
+            } catch {
+                loadError = error.localizedDescription
             }
-
-            let profile = TagVisualProfile(
-                tagID: tag.tagID,
-                foregroundAssetPath: kind == .foreground ? asset.relativePath : existingProfile?.foregroundAssetPath,
-                foregroundScale: kind == .foreground ? 1 : existingProfile?.foregroundScale ?? 1,
-                foregroundOffsetX: kind == .foreground ? 0 : existingProfile?.foregroundOffsetX ?? 0,
-                foregroundOffsetY: kind == .foreground ? 0 : existingProfile?.foregroundOffsetY ?? 0,
-                backgroundAssetPath: kind == .background ? asset.relativePath : existingProfile?.backgroundAssetPath,
-                backgroundScale: existingProfile?.backgroundScale ?? 1,
-                backgroundOffsetX: existingProfile?.backgroundOffsetX ?? 0,
-                backgroundOffsetY: existingProfile?.backgroundOffsetY ?? 0,
-                backgroundColorHex: background.hex,
-                backgroundColorSource: background.source
-            )
-            let saved = try service.saveTagVisualProfile(profile)
-            applyTagVisualProfile(saved)
-            loadError = nil
-        } catch {
-            loadError = error.localizedDescription
         }
+        quickImageWrites[tag.tagID] = (token, task)
+        return task
+    }
+
+    @discardableResult
+    func commitResource(_ draft: ResourceDraft) async throws -> TagVisualProfile {
+        let profile = try await ResourceIO.shared.commit(service: service, draft: draft)
+        applyTagVisualProfile(profile)
+        resourceRevision += 1
+        return profile
     }
 
     func tagVisualAssetURL(relativePath: String) -> URL? {
@@ -1353,6 +1341,7 @@ final class CatalogStore: BookCardLibrary {
 
         let service = service
         workDetailLoadTasks[tagID]?.cancel()
+        let initialResourceRevision = resourceRevision
         workDetailLoadTasks[tagID] = Task { @MainActor in
             let result = await Task.detached(priority: .userInitiated) {
                 Result {
@@ -1365,6 +1354,13 @@ final class CatalogStore: BookCardLibrary {
 
             guard !Task.isCancelled else { return }
 
+            guard resourceRevision == initialResourceRevision else {
+                loadingWorkDetailIDs.remove(tagID)
+                workDetailLoadTasks[tagID] = nil
+                workDetailVersionUpdates[tagID] = nil
+                reloadWorkDetail(tagID: tagID, isTagTranslationEnabled: isTagTranslationEnabled, forceReload: true)
+                return
+            }
             let updates = workDetailVersionUpdates.removeValue(forKey: tagID) ?? [:]
             switch result {
             case .success(var detail):
@@ -1404,6 +1400,7 @@ final class CatalogStore: BookCardLibrary {
 
         let service = service
         characterDetailLoadTasks[tagID]?.cancel()
+        let initialResourceRevision = resourceRevision
         characterDetailLoadTasks[tagID] = Task { @MainActor in
             let result = await Task.detached(priority: .userInitiated) {
                 Result {
@@ -1416,6 +1413,13 @@ final class CatalogStore: BookCardLibrary {
 
             guard !Task.isCancelled else { return }
 
+            guard resourceRevision == initialResourceRevision else {
+                loadingCharacterDetailIDs.remove(tagID)
+                characterDetailLoadTasks[tagID] = nil
+                characterDetailVersionUpdates[tagID] = nil
+                reloadCharacterDetail(tagID: tagID, isTagTranslationEnabled: isTagTranslationEnabled, forceReload: true)
+                return
+            }
             let updates = characterDetailVersionUpdates.removeValue(forKey: tagID) ?? [:]
             switch result {
             case .success(var detail):
@@ -1616,12 +1620,14 @@ final class CatalogStore: BookCardLibrary {
             if updated.work.id == profile.tagID {
                 updated.work.visualProfile = profile
             }
-            updated.sections = updated.sections.map { section in
-                var updatedSection = section
-                if updatedSection.character?.id == profile.tagID {
-                    updatedSection.character?.visualProfile = profile
+            if updated.characters.contains(where: { $0.id == profile.tagID }) {
+                updated.sections = updated.sections.map { section in
+                    var updatedSection = section
+                    if updatedSection.character?.id == profile.tagID {
+                        updatedSection.character?.visualProfile = profile
+                    }
+                    return updatedSection
                 }
-                return updatedSection
             }
             return updated
         }
@@ -1852,6 +1858,7 @@ final class CatalogStore: BookCardLibrary {
                 }.value
                 guard let self else { return }
                 if command.isRestore {
+                    resourceRevision += 1
                     invalidateTagSummaries()
                     invalidateWorkDetails()
                     refresh()

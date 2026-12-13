@@ -8,6 +8,7 @@ enum RootToolbarMark: Equatable, View {
     case choice(String, abbreviation: String? = nil)
     case direction(ascending: Bool)
     case category([CategoryToolbarSegment], namespace: String?)
+    case segment(CategoryToolbarSegment)
 
     var body: some View {
         switch self {
@@ -16,6 +17,8 @@ enum RootToolbarMark: Equatable, View {
                 .lineLimit(1).truncationMode(.middle).frame(width: max(0, width - 16))
         case .symbol(let name):
             Image(systemName: name)
+        case .segment(let segment):
+            segment
         case let .choice(name, abbreviation):
             HStack(spacing: 5) {
                 if let abbreviation { Text(verbatim: abbreviation).font(.system(size: 14, weight: .semibold)) }

@@ -12,12 +12,13 @@ final class TagVisualImageCache {
 
     private init() {
         cache.countLimit = 240
+        cache.totalCostLimit = 96 * 1024 * 1024
         portraitCache.countLimit = 64
         portraitCache.totalCostLimit = 96 * 1024 * 1024
     }
 
-    func image(for url: URL) async -> NSImage? {
-        let key = url.path as NSString
+    func image(for url: URL, version: Int64 = 0) async -> NSImage? {
+        let key = (version == 0 ? url.path : "\(url.path):\(version)") as NSString
         if let cached = cache.object(forKey: key) {
             return cached
         }
@@ -25,11 +26,11 @@ final class TagVisualImageCache {
         let data = await Task.detached(priority: .utility) {
             try? Data(contentsOf: url)
         }.value
-        guard let data, let image = NSImage(data: data) else {
+        guard !Task.isCancelled, let data, let image = NSImage(data: data) else {
             return nil
         }
 
-        cache.setObject(image, forKey: key)
+        cache.setObject(image, forKey: key, cost: image.representations.map { $0.pixelsWide * $0.pixelsHigh * 4 }.max() ?? data.count)
         return image
     }
 

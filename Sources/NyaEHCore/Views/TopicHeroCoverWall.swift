@@ -73,7 +73,13 @@ struct TopicBackground: View {
     @Environment(\.coverPrivacyRule) private var privacy
 
     init(page: UnifiedTopicSubpage, profile: TagVisualProfile?, portrait: TagVisualBackgroundPalette?,
-         covers: TagVisualBackgroundPalette?) {
+         covers: TagVisualBackgroundPalette?, characterProfile: TagVisualProfile? = nil) {
+        if page == .character, characterProfile?.backgroundColorSource == .manual,
+           let color = characterProfile?.backgroundColorHex, NSColor.nyaehColor(hex: color) != nil {
+            fallback = color
+            palette = nil
+            return
+        }
         fallback = profile?.backgroundColorHex
         if page == .character, let portrait, portrait.isValid {
             palette = portrait

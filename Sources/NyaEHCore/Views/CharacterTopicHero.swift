@@ -267,7 +267,7 @@ struct CharacterSectionHero<Plate: View>: View {
     }
 
     private func details(in geometry: CharacterSectionHeroGeometry) -> some View {
-        let intro = character?.translationIntro?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let intro = character?.effectiveIntro?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return VStack(alignment: .leading, spacing: 12) {
             if let character, character.name != name {
                 Text(character.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)

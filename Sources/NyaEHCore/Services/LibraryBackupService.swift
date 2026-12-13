@@ -7,7 +7,7 @@ struct LibraryBackupService: @unchecked Sendable {
     static let packageExtension = "nyaehbackup"
     static let databaseFilename = "NyaEH.sqlite"
     static let manifestFilename = "manifest.json"
-    static let currentSchemaVersion = 25
+    static let currentSchemaVersion = 26
 
     private let databaseManager: DatabaseManager
     private let appDataURL: URL
@@ -125,6 +125,14 @@ struct LibraryBackupService: @unchecked Sendable {
             throw LibraryBackupError.invalidPackage
         }
         try checkDatabase(at: databaseURL(in: packageURL), scratchRoot: scratchRoot)
+        if manifest.includesTagAssets {
+            try checkAssetTree(packageURL.appendingPathComponent(TagVisualAssetService.assetRootDirectoryName))
+            try withReader(databaseURL(in: packageURL), scratchRoot: scratchRoot) { db in
+                let paths = try tagAssetPaths(in: db)
+                guard !paths.isEmpty else { throw LibraryBackupError.invalidPackage }
+                for path in paths { _ = try requiredImage(path, in: packageURL) }
+            }
+        }
         return manifest
     }
 
@@ -205,8 +213,8 @@ struct LibraryBackupService: @unchecked Sendable {
         if manifest.includesTagAssets {
             try fileManager.createDirectory(at: staging, withIntermediateDirectories: false)
             let packaged = url.appendingPathComponent("TagAssets")
-            try Self.checkAssetTree(packaged)
             try fileManager.copyItem(at: packaged, to: incoming)
+            try Self.checkAssetTree(incoming)
         }
         do {
             try Self.withReader(source, scratchRoot: appDataURL) { try $0.backup(to: databaseManager.dbQueue) }
@@ -340,10 +348,7 @@ struct LibraryBackupService: @unchecked Sendable {
         if !orphanCovers.isEmpty {
             issues.append(.init(id: "cover-assets", severity: .warning, title: "Cover cache", detail: "\(orphanCovers.count) orphaned file(s)", repairable: true))
         }
-        let orphanTagAssets = try orphanedFiles(
-            directory: appDataURL.appendingPathComponent(TagVisualAssetService.assetRootDirectoryName, isDirectory: true),
-            referencedPaths: referencedTagAssetPaths()
-        )
+        let orphanTagAssets = try orphanedTagAssets()
         if !orphanTagAssets.isEmpty {
             issues.append(.init(id: "tag-assets", severity: .warning, title: "TagAssets", detail: "\(orphanTagAssets.count) orphaned file(s)", repairable: true))
         }
@@ -412,10 +417,7 @@ struct LibraryBackupService: @unchecked Sendable {
             directory: appDataURL.appendingPathComponent("Covers", isDirectory: true),
             referencedPaths: referencedAssetPaths(columns: ["cover_path"], table: "library_books")
         )
-        try removeOrphanedFiles(
-            directory: appDataURL.appendingPathComponent(TagVisualAssetService.assetRootDirectoryName, isDirectory: true),
-            referencedPaths: referencedTagAssetPaths()
-        )
+        for file in try orphanedTagAssets() { try fileManager.removeItem(at: file) }
         if let coverVectorRepository {
             let existingBookIDs = try databaseManager.dbQueue.read { db in
                 Set(try Int64.fetchAll(db, sql: "SELECT id FROM library_books"))
@@ -442,26 +444,46 @@ struct LibraryBackupService: @unchecked Sendable {
         }
     }
 
-    private func referencedTagAssetPaths() throws -> Set<String> {
-        let direct = try referencedAssetPaths(
-            columns: ["foreground_asset_path", "background_asset_path"],
-            table: "tag_visual_profiles"
-        )
-        var retained = direct
-        for path in direct {
-            let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
-            guard let enumerator = fileManager.enumerator(
-                at: directory,
-                includingPropertiesForKeys: [.isRegularFileKey],
-                options: [.skipsHiddenFiles]
-            ) else { continue }
-            for case let url as URL in enumerator {
-                if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
-                    retained.insert(url.standardizedFileURL.path)
-                }
+    private func orphanedTagAssets() throws -> [URL] {
+        let assets = TagVisualAssetService(appDataRoot: appDataURL)
+        // A link at the root is unsafe even if the database contains no references.
+        _ = try assets.checkedURL(relativePath: TagVisualAssetService.assetRootDirectoryName + "/.root-check")
+        var retained = Set<String>()
+        for path in try Self.tagAssetPaths(in: databaseManager.dbQueue) {
+            let image = try assets.checkedURL(relativePath: path)
+            retained.insert(image.standardizedFileURL.path.lowercased())
+            let folder = image.deletingLastPathComponent()
+            for name in TagVisualAssetService.derivedNames {
+                retained.insert(folder.appendingPathComponent(name).standardizedFileURL.path.lowercased())
             }
         }
-        return retained
+        let root = appDataURL.standardizedFileURL.path + "/"
+        let directory = appDataURL.appendingPathComponent(TagVisualAssetService.assetRootDirectoryName, isDirectory: true)
+        return try orphanedFiles(directory: directory, referencedPaths: []).filter { url in
+            let path = url.standardizedFileURL.path
+            guard path.hasPrefix(root), !retained.contains(path.lowercased()) else { return false }
+            let relative = String(path.dropFirst(root.count))
+            return TagVisualAssetService.isManagedImageOrCache(relative) && (try? assets.checkedURL(relativePath: relative)) != nil
+        }
+    }
+
+    private static func tagAssetPaths(in reader: any DatabaseReader) throws -> [String] {
+        try reader.read { db in
+            guard try db.tableExists("tag_visual_profiles") else { return [] }
+            let columns = try db.columns(in: "tag_visual_profiles").map(\.name)
+            var sql = "SELECT foreground_asset_path FROM tag_visual_profiles WHERE foreground_asset_path IS NOT NULL"
+            if columns.contains("background_asset_path") {
+                sql += " UNION SELECT background_asset_path FROM tag_visual_profiles WHERE background_asset_path IS NOT NULL"
+            }
+            return try String.fetchAll(db, sql: sql).filter { !$0.isEmpty }
+        }
+    }
+
+    private static func requiredImage(_ path: String, in root: URL) throws -> URL {
+        guard let file = try? TagVisualAssetService(appDataRoot: root).checkedURL(relativePath: path),
+              (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+        else { throw LibraryBackupError.invalidPackage }
+        return file
     }
 
     private func orphanedFiles(directory: URL, referencedPaths: Set<String>) throws -> [URL] {
@@ -502,20 +524,12 @@ struct LibraryBackupService: @unchecked Sendable {
         try databaseManager.dbQueue.backup(to: db)
         var includes = false
         if includeImages {
-            let paths = try db.read { db in
-                try String.fetchAll(db, sql: """
-                    SELECT foreground_asset_path FROM tag_visual_profiles WHERE foreground_asset_path IS NOT NULL
-                    UNION SELECT background_asset_path FROM tag_visual_profiles WHERE background_asset_path IS NOT NULL
-                    """)
-            }
-            for path in paths where !path.isEmpty {
-                let source = appDataURL.appendingPathComponent(path)
-                guard path.hasPrefix("TagAssets/"), !path.split(separator: "/").contains(".."),
-                      source.standardizedFileURL.path == source.resolvingSymlinksInPath().path,
-                      try source.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw LibraryBackupError.invalidPackage }
+            for path in try Self.tagAssetPaths(in: db) {
+                let source = try Self.requiredImage(path, in: appDataURL)
                 let destination = url.appendingPathComponent(path)
                 try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try fileManager.copyItem(at: source, to: destination)
+                _ = try Self.requiredImage(path, in: url)
                 includes = true
             }
         }

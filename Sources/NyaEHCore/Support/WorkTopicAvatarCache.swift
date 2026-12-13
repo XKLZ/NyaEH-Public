@@ -77,7 +77,7 @@ actor WorkTopicAvatarCache {
         return entry
     }
 
-    private static func croppedPortrait(_ image: CGImage) throws -> CGImage? {
+    static func croppedPortrait(_ image: CGImage) throws -> CGImage? {
         switch image.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast: return image
         default: break

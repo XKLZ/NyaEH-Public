@@ -12,6 +12,7 @@ enum LibraryDestination: Hashable, Identifiable, Sendable {
     case tagCategory(TagCategory)
     case collection(LibraryFilter)
     case fileManagement
+    case resourceManagement
     case favoriteManagement
     case collectionManagement
     case versionManagement
@@ -32,6 +33,8 @@ enum LibraryDestination: Hashable, Identifiable, Sendable {
             return "collection.\(filter.id)"
         case .fileManagement:
             return "fileManagement"
+        case .resourceManagement:
+            return "resourceManagement"
         case .favoriteManagement:
             return "favoriteManagement"
         case .collectionManagement:

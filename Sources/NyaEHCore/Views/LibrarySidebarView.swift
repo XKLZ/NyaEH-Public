@@ -26,6 +26,7 @@ struct LibrarySidebarView: View {
                 disclosureRow(.libraryManagement, systemImage: "slider.horizontal.3", isExpanded: $isManagementExpanded)
                 if isManagementExpanded {
                     destinationRow(.fileManagement, title: .filesManager, systemImage: "folder", isChild: true)
+                    destinationRow(.resourceManagement, title: .resourceUIPage, systemImage: "photo.on.rectangle.angled", isChild: true)
                     destinationRow(.favoriteManagement, title: .favorites, systemImage: "heart.square", isChild: true)
                     destinationRow(.collectionManagement, title: .series, systemImage: "rectangle.stack.badge.plus", isChild: true)
                     destinationRow(.versionManagement, title: .versions, systemImage: "square.2.layers.3d", isChild: true)
@@ -70,7 +71,7 @@ struct LibrarySidebarView: View {
         switch selection {
         case .tagCategory:
             isCategoryExpanded = true
-        case .fileManagement, .favoriteManagement, .collectionManagement, .versionManagement:
+        case .fileManagement, .resourceManagement, .favoriteManagement, .collectionManagement, .versionManagement:
             isManagementExpanded = true
         default:
             break

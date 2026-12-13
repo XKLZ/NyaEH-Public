@@ -21,8 +21,8 @@ struct TagVisualAssetService {
     static let backgroundJPEGCompressionQuality: CGFloat = 0.94
     static let heroBlurRadius = 18.0
 
-    private let appDataRoot: URL
-    private let fileManager: FileManager
+    let appDataRoot: URL
+    let fileManager: FileManager
 
     init(appDataRoot: URL, fileManager: FileManager = .default) {
         self.appDataRoot = appDataRoot
@@ -34,14 +34,9 @@ struct TagVisualAssetService {
     }
 
     func storeForegroundImage(imageData: Data, tag: TagVisualAssetTarget) throws -> StoredTagVisualAsset {
-        guard let image = NSImage(data: imageData),
-              let pngData = Self.foregroundImageData(from: image, sourceData: imageData) else {
-            throw NyaEHError.tagVisualAssetInvalid
-        }
-
         return try storeEncodedImage(
-            data: pngData,
-            tag: tag,
+            data: Self.prepareResourceImage(imageData, kind: .foreground),
+            directoryRelativePath: relativeDirectoryPath(namespace: tag.namespace, name: tag.name, tagID: tag.tagID),
             filename: Self.foregroundFilename,
             refreshHeroBlurCache: false,
             removesBackgroundSiblings: false
@@ -49,32 +44,48 @@ struct TagVisualAssetService {
     }
 
     func storeBackgroundImage(imageData: Data, tag: TagVisualAssetTarget) throws -> StoredTagVisualAsset {
-        guard let image = NSImage(data: imageData),
-              let background = Self.backgroundImageData(from: image, sourceData: imageData) else {
-            throw NyaEHError.tagVisualAssetInvalid
-        }
-
+        let data = try Self.prepareResourceImage(imageData, kind: .background)
         return try storeEncodedImage(
-            data: background.data,
-            tag: tag,
-            filename: background.filename,
+            data: data,
+            directoryRelativePath: relativeDirectoryPath(namespace: tag.namespace, name: tag.name, tagID: tag.tagID),
+            filename: Self.backgroundFilename(for: data),
             refreshHeroBlurCache: true,
             removesBackgroundSiblings: true
         )
     }
 
-    private func storeEncodedImage(
+    static func prepareResourceImage(_ data: Data, kind: TagVisualDropImportKind) throws -> Data {
+        try Task.checkCancellation()
+        guard let image = NSImage(data: data) else { throw NyaEHError.tagVisualAssetInvalid }
+        let encoded: Data?
+        switch kind {
+        case .foreground: encoded = foregroundImageData(from: image, sourceData: data)
+        case .background: encoded = backgroundImageData(from: image, sourceData: data)
+        }
+        try Task.checkCancellation()
+        guard let encoded, let source = CGImageSourceCreateWithData(encoded as CFData, nil),
+              CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) != nil,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+        else { throw NyaEHError.tagVisualAssetInvalid }
+        return encoded
+    }
+
+    static func backgroundFilename(for data: Data) -> String {
+        sourceDataLooksLikePNG(data) ? legacyBackgroundFilename : backgroundFilename
+    }
+
+    func storeEncodedImage(
         data: Data,
-        tag: TagVisualAssetTarget,
+        directoryRelativePath: String,
         filename: String,
         refreshHeroBlurCache: Bool,
         removesBackgroundSiblings: Bool
     ) throws -> StoredTagVisualAsset {
-        let directoryRelativePath = relativeDirectoryPath(namespace: tag.namespace, name: tag.name, tagID: tag.tagID)
-        let directory = appDataRoot.appendingPathComponent(directoryRelativePath, isDirectory: true)
+        let relativePath = directoryRelativePath + "/" + filename
+        let fileURL = try checkedURL(relativePath: relativePath)
+        let directory = fileURL.deletingLastPathComponent()
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let fileURL = directory.appendingPathComponent(filename)
         try data.write(to: fileURL, options: .atomic)
         if removesBackgroundSiblings {
             try removeBackgroundSiblings(in: directory, keeping: filename)
@@ -88,7 +99,7 @@ struct TagVisualAssetService {
             .flatMap(CoverThemeColorExtractor.themeColor(from:))?
             .nyaehHexString
         return StoredTagVisualAsset(
-            relativePath: directoryRelativePath + "/" + filename,
+            relativePath: relativePath,
             themeColorHex: themeColorHex
         )
     }
@@ -98,8 +109,9 @@ struct TagVisualAssetService {
     }
 
     func heroBlurBackgroundURL(relativeBackgroundPath: String) throws -> URL {
-        let backgroundURL = resolvedURL(relativePath: relativeBackgroundPath)
-        let blurURL = heroBlurURL(forBackgroundURL: backgroundURL)
+        let backgroundURL = try checkedURL(relativePath: relativeBackgroundPath)
+        let folder = (relativeBackgroundPath as NSString).deletingLastPathComponent
+        let blurURL = try checkedURL(relativePath: folder + "/" + Self.heroBlurBackgroundFilename)
 
         if try needsHeroBlurRefresh(backgroundURL: backgroundURL, blurURL: blurURL) {
             let data = try Data(contentsOf: backgroundURL)
@@ -110,8 +122,9 @@ struct TagVisualAssetService {
     }
 
     func backgroundPalette(relativeBackgroundPath: String) throws -> TagVisualBackgroundPalette? {
-        let backgroundURL = resolvedURL(relativePath: relativeBackgroundPath)
-        let paletteURL = paletteURL(forBackgroundURL: backgroundURL)
+        let backgroundURL = try checkedURL(relativePath: relativeBackgroundPath)
+        let folder = (relativeBackgroundPath as NSString).deletingLastPathComponent
+        let paletteURL = try checkedURL(relativePath: folder + "/" + Self.backgroundPaletteFilename)
 
         if try needsDerivedAssetRefresh(backgroundURL: backgroundURL, derivedURL: paletteURL) {
             let data = try Data(contentsOf: backgroundURL)
@@ -174,7 +187,7 @@ struct TagVisualAssetService {
         return String(trimmed.prefix(80)).isEmpty ? "tag" : String(trimmed.prefix(80))
     }
 
-    private func relativeDirectoryPath(namespace: String, name: String, tagID: Tag.DatabaseID) -> String {
+    func relativeDirectoryPath(namespace: String, name: String, tagID: Tag.DatabaseID) -> String {
         [
             Self.assetRootDirectoryName,
             Self.slug(namespaceOrName: namespace),
@@ -255,11 +268,11 @@ struct TagVisualAssetService {
             .representation(using: .png, properties: [:])
     }
 
-    private static func backgroundImageData(from image: NSImage, sourceData: Data) -> EncodedTagVisualImage? {
+    private static func backgroundImageData(from image: NSImage, sourceData: Data) -> Data? {
         if sourceDataLooksLikeJPEG(sourceData),
            let dimensions = sourcePixelSize(sourceData),
            fits(dimensions, within: maximumBackgroundSize) {
-            return EncodedTagVisualImage(filename: Self.backgroundFilename, data: sourceData)
+            return sourceData
         }
 
         guard let bitmap = resizedBitmap(from: image, maximumSize: maximumBackgroundSize) else {
@@ -267,23 +280,21 @@ struct TagVisualAssetService {
         }
 
         if bitmapContainsVisibleAlpha(bitmap) {
-            guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
-                return nil
+            if sourceDataLooksLikePNG(sourceData), let dimensions = sourcePixelSize(sourceData),
+               fits(dimensions, within: maximumBackgroundSize) {
+                return sourceData
             }
-            return EncodedTagVisualImage(filename: Self.legacyBackgroundFilename, data: pngData)
+            return bitmap.representation(using: .png, properties: [:])
         }
 
         if let jpegData = bitmap.representation(
             using: .jpeg,
             properties: [.compressionFactor: backgroundJPEGCompressionQuality]
         ) {
-            return EncodedTagVisualImage(filename: Self.backgroundFilename, data: jpegData)
+            return jpegData
         }
 
-        guard let pngData = bitmap.representation(using: .png, properties: [:]) else {
-            return nil
-        }
-        return EncodedTagVisualImage(filename: Self.legacyBackgroundFilename, data: pngData)
+        return bitmap.representation(using: .png, properties: [:])
     }
 
     private static func sourceDataLooksLikeJPEG(_ data: Data) -> Bool {
@@ -650,11 +661,6 @@ struct WorkDetailBackgroundPalette: Equatable {
             )
         }
     }
-}
-
-private struct EncodedTagVisualImage {
-    let filename: String
-    let data: Data
 }
 
 private struct PaletteBucketKey: Hashable {

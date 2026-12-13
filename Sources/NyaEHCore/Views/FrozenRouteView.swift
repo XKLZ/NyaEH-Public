@@ -54,7 +54,7 @@ struct WorkDetailTransitionShell: View {
                 TopicHeroTitle(title: detail?.work.displayText ?? fallbackTitle, presentation: presentation)
                 WorkTopicHeroCounts(characterCount: detail?.characterCount ?? 0,
                                     bookCount: detail?.totalBookCount ?? 0, localizer: localizer)
-                Text(detail?.work.translationIntro ?? localizer.string(.workDetailNoIntro))
+                Text(detail?.work.effectiveIntro ?? localizer.string(.workDetailNoIntro))
                     .font(.title3.weight(.medium)).lineSpacing(3).lineLimit(4)
                     .opacity(presentation.introductionOpacity)
                 Capsule().fill(.secondary.opacity(0.14))

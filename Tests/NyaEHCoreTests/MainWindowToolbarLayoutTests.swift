@@ -127,7 +127,7 @@ struct MainWindowToolbarLayoutTests {
     @Test("Every sidebar route can transition directly to every other route")
     func sidebarTransitionMatrix() {
         let pages: [LibraryDestination] = [.home, .search, .tagCategory(.work), .tagCategory(.creator), .tagCategory(.tags),
-                                            .fileManagement, .favoriteManagement, .collectionManagement, .versionManagement, .importLibrary, .developmentTools]
+                                            .fileManagement, .resourceManagement, .favoriteManagement, .collectionManagement, .versionManagement, .importLibrary, .developmentTools]
         func frames(_ layout: RootToolbarLayout) -> RootToolbarMorph.Frames {
             var right: CGFloat = 1120
             var result: RootToolbarMorph.Frames = [:]
@@ -162,6 +162,84 @@ struct MainWindowToolbarLayoutTests {
         }
         #expect(RootToolbarLayout(.collectionManagement) == RootToolbarLayout(.versionManagement))
         #expect(RootToolbarLayout(.tagCategory(.work)) == RootToolbarLayout(.tagCategory(.creator)))
+    }
+
+    @Test func resourceToolbarAndPaneBreakpoints() {
+        #expect(ResourcePaneLayout.normalized(.nan) == 260)
+        #expect(ResourcePaneLayout.normalized(0) == 260)
+        for width in stride(from: CGFloat(520), through: 1440, by: 20) {
+            let panel = ResourcePaneLayout(width: width, preferred: 420)
+            #expect(panel.compact == (width < 700))
+            if !panel.compact {
+                #expect(width - panel.resized(by: 900) - 3 * ResourcePaneLayout.gap >= 444)
+                #expect(panel.resized(by: -900) == 220)
+            }
+            for title in [false, true] {
+                let space = ResourceToolbarSpace(width: width, title: title)
+                let root = RootToolbarLayout(.resourceManagement, resourceSpace: space, resourceBack: true)
+                let items = root.groups.flatMap(\.items)
+                #expect(Set(items).count == items.count)
+                #expect(root.items.contains("resource-picker") == panel.compact)
+                #expect(root.items.contains("resource-back"))
+                #expect(root.items.contains("resource-list") != root.items.contains("resource-view-menu"))
+                #expect(root.items.contains("resource-query") != root.items.contains("resource-search"))
+                #expect(root.items.isSuperset(of: ["resource-filter", "resource-sort-menu", "resource-direction"]))
+                #expect(root.trailing.suffix(3).map(\.id) == [.resourceSort, .resourceMore, .task])
+                #expect(root.group(for: "resource-more") == .resourceMore)
+                #expect(root.geometry(for: "resource-more") == .standalone)
+                #expect(root.trailing.last?.items == ["root-task-center"])
+                #expect(root.group(for: "resource-sort-menu") == .resourceSort)
+            }
+        }
+        let active = ResourceToolbarSpace(width: 520, title: true, searching: true)
+        #expect(RootToolbarLayout(.resourceManagement, resourceSpace: active).items.contains("resource-query"))
+        let detail = RootToolbarLayout(.resourceManagement, route: .workDetail(1))
+        #expect(!detail.items.contains("resource-filter"))
+        #expect(!detail.items.contains("resource-more"))
+        #expect(ResourceMoreAction.allCases.map(\.title) == [.resourceUIRecheck, .resourceUIResetLayout])
+        #expect(ResourceFilter.choices(for: .works).contains(.missingLogo))
+        #expect(!ResourceFilter.choices(for: .works).contains(.missingPortrait))
+        #expect(ResourceFilter.choices(for: .characters).contains(.missingPortrait))
+        #expect(!ResourceFilter.choices(for: .characters).contains(.missingBackground))
+    }
+
+    @Test func resourceSectionRestoresSharedBackgroundConfiguration() throws {
+        _ = NSApplication.shared
+        let glass = RootToolbarGlass()
+        let probe = ResourceBackgroundProbe()
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1340, height: 640),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: ResourceToolbarFixture(glass: glass, probe: probe))
+        defer {
+            window.contentViewController = nil
+            window.close()
+        }
+        func waitUntil(_ ready: () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(1)
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+            while !ready() && Date() < deadline
+            return ready()
+        }
+        for (width, suffix) in [(CGFloat(1100), "-text"), (640, "")] {
+            let layout = RootToolbarLayout(.resourceManagement, resourceSpace: .init(width: width, title: true))
+            let works = "resource-works" + suffix, characters = "resource-characters" + suffix
+            for resize in [false, true] {
+                glass.select(RootToolbarLayout(.home), animated: false)
+                try #require(waitUntil { self.actionIDs(in: window.toolbar) == Page.home.actionIDs })
+                probe.backgrounds.removeAll()
+                glass.navigate(to: layout, reduceMotion: false)
+                try #require(waitUntil {
+                    probe.backgrounds[works] == .hidden && probe.backgrounds[characters] == .hidden
+                })
+                if resize { glass.windowResized() } else { glass.endTransition() }
+                #expect(waitUntil { probe.backgrounds[works] == .visible && probe.backgrounds[characters] == .visible })
+                let ids = try #require(window.toolbar).items.map(\.itemIdentifier.rawValue)
+                let first = try #require(ids.firstIndex(of: works))
+                #expect(Array(ids[first...].prefix(3)) == [works, characters, NSToolbarItem.Identifier.space.rawValue])
+                #expect(!window.isVisible)
+            }
+        }
     }
 
     @Test("Root and detail toolbars return glass ownership to AppKit on resize")
@@ -284,6 +362,44 @@ struct MainWindowToolbarLayoutTests {
 
     private func actionIDs(in toolbar: NSToolbar?) -> [String] {
         toolbar?.items.map(\.itemIdentifier.rawValue).filter { Page.allActionIDs.contains($0) } ?? []
+    }
+}
+
+// A window that is never ordered on screen installs toolbar items but does not
+// composite their material. Observe what SwiftUI sends to the group instead.
+@MainActor private final class ResourceBackgroundProbe {
+    var backgrounds: [String: Visibility] = [:]
+}
+
+private struct ResourceToolbarFixture: View {
+    let glass: RootToolbarGlass
+    let probe: ResourceBackgroundProbe
+    var body: some View {
+        let layout = glass.layout ?? RootToolbarLayout(.home)
+        let background: Visibility = glass.usesNativeGlass ? .visible : .hidden
+        MainWindowSplitView {
+            Text("Sidebar")
+        } detail: {
+            Text("Content")
+        } actions: {
+            if layout.group(for: "resource-more") != nil {
+                ResourceLeadingToolbar(layout: layout, background: background) { group, visibility in
+                    ForEach(group.items, id: \.self) { id in
+                        item(id, visibility)
+                    }
+                }
+                ToolbarItem(id: "file-environment", placement: MainWindowToolbarLayout.actionPlacement) { Text("Development") }
+                    .sharedBackgroundVisibility(.hidden)
+            }
+            FixtureActions(groups: layout.trailing.map(\.items))
+        }
+        .toolbar(removing: .title)
+    }
+
+    private func item(_ id: String, _ background: Visibility) -> some ToolbarContent {
+        probe.backgrounds[id] = background
+        return ToolbarItem(id: id, placement: MainWindowToolbarLayout.actionPlacement) { Button(id) {} }
+            .sharedBackgroundVisibility(background)
     }
 }
 

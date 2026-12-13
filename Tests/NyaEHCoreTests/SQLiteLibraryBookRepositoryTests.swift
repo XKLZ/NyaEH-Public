@@ -6940,7 +6940,7 @@ struct SQLiteLibraryBookRepositoryTests {
 
     @MainActor
     @Test("store quick imports dropped tag foreground images")
-    func storeQuickImportsDroppedTagForegroundImages() throws {
+    func storeQuickImportsDroppedTagForegroundImages() async throws {
         let context = try makeContext()
         _ = try insertBook(
             context,
@@ -6969,10 +6969,11 @@ struct SQLiteLibraryBookRepositoryTests {
         )
         let firstImageData = try testPNGData(size: NSSize(width: 900, height: 500), color: .systemPink)
 
-        store.importDroppedTagForegroundImage(imageData: firstImageData, tag: request)
+        await store.importDroppedTagForegroundImage(imageData: firstImageData, tag: request).value
 
         let firstProfile = try #require(try context.visualProfiles.profile(tagID: tagID))
-        #expect(firstProfile.foregroundAssetPath == "TagAssets/parody/love-live-\(tagID)/show.png")
+        #expect(firstProfile.foregroundAssetPath?.hasSuffix("/show.png") == true)
+        #expect(firstProfile.foregroundAssetPath?.hasPrefix("TagAssets/parody/love-live-\(tagID)/") == true)
         #expect(firstProfile.foregroundScale == 1)
         #expect(firstProfile.foregroundOffsetX == 0)
         #expect(firstProfile.foregroundOffsetY == 0)
@@ -6989,17 +6990,22 @@ struct SQLiteLibraryBookRepositoryTests {
         )
         let secondImageData = try testPNGData(size: NSSize(width: 900, height: 500), color: .systemGreen)
 
-        store.importDroppedTagForegroundImage(imageData: secondImageData, tag: request)
+        let foreground = store.importDroppedTagForegroundImage(imageData: secondImageData, tag: request)
+        let background = store.importDroppedTagImage(kind: .background, imageData: firstImageData, tag: request)
+        await foreground.value
+        await background.value
 
         let replacedProfile = try #require(try context.visualProfiles.profile(tagID: tagID))
-        #expect(replacedProfile.foregroundAssetPath == firstProfile.foregroundAssetPath)
+        #expect(replacedProfile.backgroundAssetPath != nil)
+        #expect(replacedProfile.foregroundAssetPath != firstProfile.foregroundAssetPath)
+        #expect(replacedProfile.foregroundAssetPath != nil)
         #expect(replacedProfile.backgroundColorHex == "#112233FF")
         #expect(replacedProfile.backgroundColorSource == .manual)
     }
 
     @MainActor
     @Test("store quick imports dropped tag background images")
-    func storeQuickImportsDroppedTagBackgroundImages() throws {
+    func storeQuickImportsDroppedTagBackgroundImages() async throws {
         let context = try makeContext()
         _ = try insertBook(
             context,
@@ -7042,14 +7048,15 @@ struct SQLiteLibraryBookRepositoryTests {
         )
         let imageData = try testPNGData(size: NSSize(width: 900, height: 500), color: .systemBlue)
 
-        store.importDroppedTagImage(kind: .background, imageData: imageData, tag: request)
+        await store.importDroppedTagImage(kind: .background, imageData: imageData, tag: request).value
 
         let profile = try #require(try context.visualProfiles.profile(tagID: tagID))
         #expect(profile.foregroundAssetPath == existingProfile.foregroundAssetPath)
         #expect(profile.foregroundScale == existingProfile.foregroundScale)
         #expect(profile.foregroundOffsetX == existingProfile.foregroundOffsetX)
         #expect(profile.foregroundOffsetY == existingProfile.foregroundOffsetY)
-        #expect(profile.backgroundAssetPath == "TagAssets/parody/love-live-\(tagID)/bg.jpg")
+        #expect(profile.backgroundAssetPath?.hasSuffix("/bg.jpg") == true)
+        #expect(profile.backgroundAssetPath?.hasPrefix("TagAssets/parody/love-live-\(tagID)/") == true)
         #expect(profile.backgroundScale == existingProfile.backgroundScale)
         #expect(profile.backgroundOffsetX == existingProfile.backgroundOffsetX)
         #expect(profile.backgroundOffsetY == existingProfile.backgroundOffsetY)

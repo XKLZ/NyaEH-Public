@@ -300,6 +300,12 @@ final class AppPreferences {
     var libraryFileInspectorVisible: Bool {
         didSet { userDefaults.set(libraryFileInspectorVisible, forKey: Keys.libraryFileInspectorVisible) }
     }
+    var resourceListWidth: CGFloat {
+        didSet { userDefaults.set(Double(resourceListWidth), forKey: Keys.resourceListWidth) }
+    }
+    var resourceGrid: Bool {
+        didSet { userDefaults.set(resourceGrid, forKey: Keys.resourceGrid) }
+    }
 
     var isCollectionCandidateAreaVisible: Bool {
         didSet {
@@ -601,6 +607,8 @@ final class AppPreferences {
         libraryFileInspectorWidth = LibraryFilePane.inspector.normalized(userDefaults.object(forKey: Keys.libraryFileInspectorWidth) as? Double ?? 0)
         libraryFileGrid = userDefaults.object(forKey: Keys.libraryFileGrid) as? Bool ?? false
         libraryFileInspectorVisible = userDefaults.object(forKey: Keys.libraryFileInspectorVisible) as? Bool ?? true
+        resourceListWidth = ResourcePaneLayout.normalized(userDefaults.object(forKey: Keys.resourceListWidth) as? Double ?? 0)
+        resourceGrid = userDefaults.object(forKey: Keys.resourceGrid) as? Bool ?? false
         isCollectionCandidateAreaVisible = userDefaults.object(forKey: Keys.collectionCandidateAreaVisible) as? Bool ?? true
         isVersionCandidateAreaVisible = userDefaults.object(forKey: Keys.versionCandidateAreaVisible) as? Bool ?? true
         isAdvancedSearchHeaderPinned = userDefaults.object(forKey: Keys.advancedSearchHeaderPinned) as? Bool ?? true
@@ -758,6 +766,8 @@ final class AppPreferences {
         static let libraryFileInspectorWidth = "NyaEH.management.files.inspectorWidth"
         static let libraryFileGrid = "NyaEH.management.files.grid"
         static let libraryFileInspectorVisible = "NyaEH.management.files.inspector"
+        static let resourceListWidth = "NyaEH.management.resources.listWidth"
+        static let resourceGrid = "NyaEH.management.resources.grid"
         static let collectionCandidateAreaVisible = "NyaEH.management.collection.candidateAreaVisible"
         static let versionCandidateAreaVisible = "NyaEH.management.version.candidateAreaVisible"
         static let advancedSearchHeaderPinned = "NyaEH.advancedSearch.headerPinned"

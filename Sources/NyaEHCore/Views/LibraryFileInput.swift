@@ -2,22 +2,37 @@ import SwiftUI
 
 /// NSSearchToolbarItem migrates to the trailing edge when expanded. Keep the
 /// native field in its own slot before the view buttons and reuse IME handling.
-struct LibraryToolbarSearchField: NSViewRepresentable {
+struct LibraryToolbarSearchField: View {
     let files: LibraryFileStore
     let placeholder: String
 
+    var body: some View {
+        NativeToolbarSearchField(text: Bindable(files).query, placeholder: placeholder, item: "file-query",
+                                 expanded: Bindable(files).searchExpanded, focusRequest: Bindable(files).focusSearch,
+                                 onCommit: files.submitSearch)
+    }
+}
+
+struct NativeToolbarSearchField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let item: String
+    @Binding var expanded: Bool
+    @Binding var focusRequest: UUID?
+    let onCommit: () -> Void
+
     private func input(_ field: NSSearchField?) -> NativeSearchField {
-        NativeSearchField(text: Bindable(files).query, placeholder: placeholder,
+        NativeSearchField(text: $text, placeholder: placeholder,
                           activeTokenRange: .constant(nil), isActive: true,
                           onEditingChanged: { _, active in
-                              files.searchExpanded = active
-                              if !active { files.focusSearch = nil }
-                          }, onCommit: { files.submitSearch() }, onMoveSuggestion: { _ in false },
+                              expanded = active
+                              if !active { focusRequest = nil }
+                          }, onCommit: onCommit, onMoveSuggestion: { _ in false },
                           onDismissSuggestions: { [weak field] in
                               // endEditing publishes the editor's final string synchronously.
                               field?.currentEditor()?.string = ""
                               field?.stringValue = ""
-                              files.query = ""
+                              text = ""
                               field?.window?.makeFirstResponder(nil)
                               return true
                           })
@@ -30,14 +45,14 @@ struct LibraryToolbarSearchField: NSViewRepresentable {
         // Keep the native bezel. AppKit uses it to inset the field editor
         // past the search icon, including when the field has marked text.
         _ = input(field).makeSearchField(coordinator: context.coordinator, using: field)
-        field.setAccessibilityIdentifier("file-query")
+        field.setAccessibilityIdentifier(item)
         return field
     }
 
     func updateNSView(_ field: Field, context: Context) {
         context.coordinator.synchronize(field, parent: input(field))
-        if field.request != files.focusSearch {
-            field.request = files.focusSearch
+        if field.request != focusRequest {
+            field.request = focusRequest
             field.scheduleFocus()
         }
     }

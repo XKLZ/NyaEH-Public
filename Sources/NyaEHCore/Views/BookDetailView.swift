@@ -3578,7 +3578,7 @@ private struct BookDetailTagPill: View {
     @State private var hoverTask: Task<Void, Never>?
 
     private var hasExplanation: Bool {
-        tag.translationIntro?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        tag.effectiveIntro?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     }
 
     private var showsStar: Bool {
@@ -3847,7 +3847,7 @@ private struct TagExplanationPopover: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let intro = tag.translationIntro?.trimmingCharacters(in: .whitespacesAndNewlines), !intro.isEmpty {
+            if let intro = tag.effectiveIntro?.trimmingCharacters(in: .whitespacesAndNewlines), !intro.isEmpty {
                 Text(intro)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)

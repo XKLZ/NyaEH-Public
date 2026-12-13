@@ -55,6 +55,9 @@ struct AppPreferencesTests {
         }
         let prefs = open()
         #expect(prefs.libraryFileTreeWidth == 206 && prefs.libraryFileInspectorWidth == 245)
+        #expect(prefs.resourceListWidth == 260 && !prefs.resourceGrid)
+        prefs.resourceListWidth = 318
+        prefs.resourceGrid = true
         prefs.libraryFileTreeWidth = 220
         prefs.libraryFileInspectorWidth = 290
         prefs.libraryFileInspectorVisible = false
@@ -62,10 +65,13 @@ struct AppPreferencesTests {
         let saved = open()
         #expect(saved.libraryFileTreeWidth == 220 && saved.libraryFileInspectorWidth == 290)
         #expect(!saved.libraryFileInspectorVisible && saved.libraryFileGrid)
+        #expect(saved.resourceListWidth == 318 && saved.resourceGrid)
         defaults.set(10, forKey: "NyaEH.management.files.treeWidth")
         defaults.set(900, forKey: "NyaEH.management.files.inspectorWidth")
+        defaults.set(900, forKey: "NyaEH.management.resources.listWidth")
         let clamped = open()
         #expect(clamped.libraryFileTreeWidth == 144 && clamped.libraryFileInspectorWidth == 400)
+        #expect(clamped.resourceListWidth == 420)
     }
 
     @Test @MainActor func settingsNumericControlsObserveChanges() throws {

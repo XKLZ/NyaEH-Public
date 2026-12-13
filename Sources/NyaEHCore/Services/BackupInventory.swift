@@ -70,15 +70,22 @@ final class BackupInventory {
 
     // A separate open-file description per caller serializes also across two app processes.
     static func access<T>(root: URL, _ body: (BackupInventory) throws -> T) throws -> T {
+        try withExclusiveAccess(root: root) {
+            let inventory = try BackupInventory(root: root)
+            try inventory.recoverPublication()
+            return try body(inventory)
+        }
+    }
+
+    // Resource publication shares the snapshot lock without loading the inventory or mounting a backup disk.
+    static func withExclusiveAccess<T>(root: URL, _ body: () throws -> T) throws -> T {
         let fd = open(root.appendingPathComponent(".backup-inventory.lock").path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
         defer { close(fd) }
         while flock(fd, LOCK_EX) != 0 {
             if errno != EINTR { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
         }
-        let inventory = try BackupInventory(root: root)
-        try inventory.recoverPublication()
-        return try body(inventory)
+        return try body()
     }
 
     private init(root: URL) throws {

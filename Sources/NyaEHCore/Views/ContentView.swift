@@ -53,12 +53,19 @@ struct ContentView: View {
     @State private var metadataEditor = BookMetadataEditorWindowPresenter()
     @State private var searchDockEditing = SearchDockEditing()
     @State private var fileDrag = LibraryFileDragSession()
+    @State private var resources: ResourceManagementStore
+    @State private var resourceBrowser = ResourceBrowserState()
     @State private var fileWindowWidth: CGFloat = 0
     @State private var fileDetailWidth: CGFloat = 1000
     private var fileSpace: LibraryToolbarSpace {
         LibraryToolbarSpace(width: fileDetailWidth, title: environmentTitle != nil,
                             fullWindow: abs(fileWindowWidth - fileDetailWidth) < 12,
                             searching: appModel.files.searchExpanded)
+    }
+    private var resourceSpace: ResourceToolbarSpace {
+        ResourceToolbarSpace(width: fileDetailWidth, title: environmentTitle != nil,
+                             fullWindow: abs(fileWindowWidth - fileDetailWidth) < 12,
+                             searching: resourceBrowser.searchExpanded)
     }
     @State private var searchToolbarSpace = SearchToolbarSpace.wide
     @State private var expandsTopicLayout = true
@@ -73,6 +80,8 @@ struct ContentView: View {
         environmentTitle: String? = nil
     ) {
         _cardActions = State(initialValue: BookCardActions(store: appModel.catalog, preferences: preferences))
+        // Selection, draft and scroll memories belong to this main window, including visits away from it.
+        _resources = State(initialValue: ResourceManagementStore(catalog: appModel.catalog))
         self.appModel = appModel
         self.preferences = preferences
         self.environmentTitle = environmentTitle
@@ -93,7 +102,7 @@ struct ContentView: View {
 
     var body: some View {
         // Read at the window boundary, before the toolbar builder captures its groups.
-        let itemBackground: Visibility = rootToolbarGlass.moving ? .hidden : .visible
+        let itemBackground: Visibility = rootToolbarGlass.usesNativeGlass ? .visible : .hidden
         MainWindowSplitView {
             LibrarySidebarView(
                 selection: sidebarSelection,
@@ -110,6 +119,7 @@ struct ContentView: View {
         } detail: {
             LibraryContentView(
                 categorySelection: categorySelection,
+                resources: resources, resourceBrowser: resourceBrowser,
                 baseDestination: baseDestination,
                 navigateToRoot: navigate,
                 categorySort: $categorySort, categoryDirection: $categoryDirection,
@@ -217,7 +227,15 @@ struct ContentView: View {
         .toolbar(removing: usesImmersiveToolbar ? .title : nil)
         .toolbarBackgroundVisibility(usesImmersiveToolbar ? .hidden : .automatic, for: .windowToolbar)
         .focusedSceneValue(\.nyaehAppCommands, appCommandContext)
+        .focusedSceneValue(\.resourceEditing, browsingResources ? resources : nil)
+        .resourceWindowProtection(store: resources)
         .onExitCommand {
+            if browsingResources {
+                if appCommandContext.canGoBack, !(NSApp.keyWindow?.firstResponder is NSTextView) {
+                    appCommandContext.goBack()
+                }
+                return
+            }
             guard !detailPath.isEmpty else {
                 return
             }
@@ -227,12 +245,19 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private func mainWindowActions(background: Visibility) -> some ToolbarContent {
+        let layout = rootLayout
         if browsingFiles {
             LibraryFileNavigationToolbar(files: appModel.files, preferences: preferences, pathWidth: fileSpace.pathWidth,
                                          background: background)
         }
+        if browsingResources {
+            ResourceLeadingToolbar(layout: layout, background: background) { group, visibility in
+                ResourceToolbar(group: group, store: resources, browser: resourceBrowser,
+                                preferences: preferences, background: visibility)
+            }
+        }
         if let environmentTitle {
-            if browsingFiles {
+            if browsingFiles || browsingResources {
                 ToolbarItem(id: "file-environment", placement: MainWindowToolbarLayout.actionPlacement) {
                     if let runtime = try? TestRuntime.current.get(), runtime.profile == "qa" {
                         Text(verbatim: "QA · " + runtime.session.prefix(8)).font(.caption2).help(environmentTitle)
@@ -259,7 +284,7 @@ struct ContentView: View {
             }
             .sharedBackgroundVisibility(background)
         }
-        if rootLayout.reservesQuerySpace {
+        if layout.reservesQuerySpace {
             // Reserve typing space even before scrolling so native overflow stays stable.
             ToolbarItem(id: "search-input-space", placement: .navigation) {
                 Color.clear.frame(width: SearchToolbarSpace.queryReservation, height: 1)
@@ -267,7 +292,6 @@ struct ContentView: View {
             }
             .sharedBackgroundVisibility(.hidden)
         }
-        let layout = rootLayout
         if let task = layout.trailing.firstIndex(where: { $0.id == .task }) {
             // Distinct configurations let AppKit remove the material itself. The
             // task responder is retained while SwiftUI rehosts the native item.
@@ -318,6 +342,10 @@ struct ContentView: View {
     private func otherRootGroupActions(_ group: RootToolbarGroup, background: Visibility, topic: UnifiedTopicVisit?) -> some ToolbarContent {
         if browsingFiles {
             LibraryFileToolbar(group: group, files: appModel.files, preferences: preferences, space: fileSpace, background: background)
+        }
+        if browsingResources {
+            ResourceToolbar(group: group, store: resources, browser: resourceBrowser,
+                            preferences: preferences, background: background)
         }
         if group.id == .categorySort { rootCategorySortActions(background: background) }
         if group.id == .history {
@@ -457,9 +485,10 @@ struct ContentView: View {
 
     private var toolbarOverflowMenus: SearchToolbarOverflowMenus? {
         let topic = visibleTopicVisit
-        guard browsingFiles || topic != nil || (detailPath.isEmpty && baseDestination == .search) else { return nil }
+        guard browsingFiles || browsingResources || topic != nil || (detailPath.isEmpty && baseDestination == .search) else { return nil }
         return SearchToolbarOverflowMenus(store: appModel.search, localizer: localizer, glass: rootToolbarGlass, topicVisit: topic,
-                                          files: browsingFiles ? appModel.files : nil, preferences: preferences)
+                                          files: browsingFiles ? appModel.files : nil, preferences: preferences,
+                                          resources: browsingResources ? resources : nil)
     }
 
     private var visibleTopicVisit: UnifiedTopicVisit? {
@@ -470,7 +499,7 @@ struct ContentView: View {
     private var usesImmersiveToolbar: Bool {
         guard let route = detailPath.last else {
             switch baseDestination {
-            case .home, .search, .tagCategory, .collectionManagement, .versionManagement, .favoriteManagement, .fileManagement: return true
+            case .home, .search, .tagCategory, .collectionManagement, .versionManagement, .favoriteManagement, .fileManagement, .resourceManagement: return true
             default: return false
             }
         }
@@ -489,7 +518,9 @@ struct ContentView: View {
                                  topic: destination == .developmentTools && developmentTopic != nil,
                                  reservesQuerySpace: !preferences.isAdvancedSearchHeaderPinned,
                                  fileSpace: destination == .fileManagement ? fileSpace : .init(width: 1000),
-                                 fileSearchOpen: destination == .fileManagement && appModel.files.searchExpanded)
+                                 fileSearchOpen: destination == .fileManagement && appModel.files.searchExpanded,
+                                 resourceSpace: destination == .resourceManagement ? resourceSpace : .init(width: 1000),
+                                 resourceBack: destination == .resourceManagement && resources.canGoBack)
     }
 
     private var bookMaintenance: BookDetailMaintenanceActions {
@@ -537,20 +568,45 @@ struct ContentView: View {
     }
 
     private var browsingFiles: Bool { baseDestination == .fileManagement && detailPath.isEmpty }
+    private var browsingResources: Bool { baseDestination == .resourceManagement && detailPath.isEmpty }
 
     private var appCommandContext: NyaEHAppCommandContext {
         let browsing = browsingFiles
+        let editing = browsingResources
         return NyaEHAppCommandContext(
-            canGoBack: !detailPath.isEmpty || (browsing && !appModel.files.editingName && !appModel.files.searchExpanded && !appModel.files.back.isEmpty),
-            goBack: { if browsing { appModel.files.travel(backwards: true) } else { navigateBack() } },
+            canGoBack: !detailPath.isEmpty || (browsing && !appModel.files.editingName && !appModel.files.searchExpanded && !appModel.files.back.isEmpty)
+                || (editing && !resourceBrowser.searchExpanded && (resourceBrowser.listOpen || resources.canGoBack) && !resources.busyEditing),
+            goBack: {
+                if browsing { appModel.files.travel(backwards: true) }
+                else if editing {
+                    if resourceBrowser.listOpen { resourceBrowser.listOpen = false }
+                    else { resources.goBack() }
+                } else { navigateBack() }
+            },
             navigate: navigate,
-            refreshLibrary: { if browsing { appModel.files.refresh(preferences) } else { store.refresh() } },
-            focusSearch: { if browsing { appModel.files.requestSearch() } else { focusAdvancedSearch() } }
+            refreshLibrary: {
+                if browsing { appModel.files.refresh(preferences) }
+                else if editing { resources.recheckImages() }
+                else { store.refresh() }
+            },
+            focusSearch: {
+                if browsing { appModel.files.requestSearch() }
+                else if editing { resourceBrowser.requestSearch(compact: resourceSpace.compact) }
+                else { focusAdvancedSearch() }
+            }
         )
     }
 
     private func navigate(_ nextDestination: LibraryDestination) {
         guard nextDestination != baseDestination || !detailPath.isEmpty else { return }
+        if browsingResources {
+            resources.leave { showRoot(nextDestination) }
+        } else {
+            showRoot(nextDestination)
+        }
+    }
+
+    private func showRoot(_ nextDestination: LibraryDestination) {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = reduceMotion
         transaction[RootCrossfadeTransactionKey.self] = !reduceMotion
@@ -693,6 +749,8 @@ private struct LibraryContentFeedbackPill: View {
 
 private struct LibraryContentView: View {
     let categorySelection: CategoryToolbarSelection
+    let resources: ResourceManagementStore
+    let resourceBrowser: ResourceBrowserState
     let baseDestination: LibraryDestination
     let navigateToRoot: (LibraryDestination) -> Void
     @Binding var categorySort: TagSortStrategy
@@ -934,6 +992,9 @@ private struct LibraryContentView: View {
                     pendingReaderBookID = book.id
                     openBook(book, source: .management)
                 }, onImport: { navigateToRoot(.importLibrary) })
+        case .resourceManagement:
+            ResourceManagementView(store: resources, browser: resourceBrowser, preferences: preferences,
+                                   isVisible: detailPath.isEmpty, openTopic: { tag in resources.leave { openTag(tag) } })
         case .favoriteManagement:
             FavoriteManagementView(
                 store: store,
@@ -1241,6 +1302,8 @@ private struct LibraryContentView: View {
             return localizer.string(filter.titleKey)
         case .fileManagement:
             return localizer.string(.filesManager)
+        case .resourceManagement:
+            return localizer.string(.resourceUIPage)
         case .favoriteManagement:
             return localizer.string(.favoriteManagement)
         case .collectionManagement:

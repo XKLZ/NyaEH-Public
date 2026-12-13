@@ -4,6 +4,7 @@ import Foundation
 
 struct TagVisualProfile: Equatable, Codable, Sendable {
     var tagID: Tag.DatabaseID
+    var customIntro: String? = nil
     var foregroundAssetPath: String?
     var foregroundScale: Double
     var foregroundOffsetX: Double
@@ -19,6 +20,7 @@ struct TagVisualProfile: Equatable, Codable, Sendable {
 
     init(
         tagID: Tag.DatabaseID,
+        customIntro: String? = nil,
         foregroundAssetPath: String? = nil,
         foregroundScale: Double = 1,
         foregroundOffsetX: Double = 0,
@@ -33,6 +35,7 @@ struct TagVisualProfile: Equatable, Codable, Sendable {
         updatedAt: Int64 = Timestamp.nowMilliseconds()
     ) {
         self.tagID = tagID
+        self.customIntro = customIntro
         self.foregroundAssetPath = foregroundAssetPath
         self.foregroundScale = foregroundScale
         self.foregroundOffsetX = foregroundOffsetX

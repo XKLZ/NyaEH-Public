@@ -29,6 +29,12 @@ enum UnifiedTopicEntry: Hashable {
 
     init(entry: UnifiedTopicEntry) { self.entry = entry }
 
+    func portraitTag(character: CharacterDetail?) -> TagDisplaySummary? {
+        if let character { return character.character }
+        guard case let .profile(_, filter) = location, filter.page == .character else { return nil }
+        return creatorDetail?.section(for: filter)?.tag
+    }
+
     func creatorSelection(in work: WorkDetail, kind: WorkCreatorKind) -> WorkCreatorSection.ID? {
         let sections = work.creatorSections(for: kind)
         let previous = creatorsByWork[work.work.id]?[kind]
@@ -157,10 +163,7 @@ struct UnifiedTopicPage: View {
     }
 
     private var displayedArtworkRequest: WorkTopicAvatarRequest? {
-        if let character { return artworkRequest(character.character) }
-        guard case let .profile(_, filter) = visit.location, filter.page == .character,
-              let tag = visit.creatorDetail?.section(for: filter)?.tag else { return nil }
-        return artworkRequest(tag)
+        visit.portraitTag(character: character).flatMap(artworkRequest)
     }
 
     private struct CreatorRead: Equatable {
@@ -314,7 +317,8 @@ struct UnifiedTopicPage: View {
         }
         .background {
             TopicBackground(page: location.subpage, profile: work?.work.visualProfile ?? visit.creatorDetail?.subject.visualProfile,
-                            portrait: portrait?.palette, covers: covers?.palette)
+                            portrait: portrait?.palette, covers: covers?.palette,
+                            characterProfile: visit.portraitTag(character: character)?.visualProfile)
         }
         .task(id: isActive ? coverSource : nil) {
             guard isActive else { return }

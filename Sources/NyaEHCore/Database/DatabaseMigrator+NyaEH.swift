@@ -148,6 +148,10 @@ extension DatabaseMigrator {
             try SQLiteTaskRunRepository.migrate(db)
         }
 
+        migrator.registerMigration("v26_custom_tag_intros") { db in
+            try db.execute(sql: "ALTER TABLE tag_visual_profiles ADD COLUMN custom_intro TEXT")
+        }
+
         return migrator
     }
 }

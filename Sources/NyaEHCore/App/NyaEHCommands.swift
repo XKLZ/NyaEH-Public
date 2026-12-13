@@ -11,6 +11,7 @@ struct NyaEHCommands: Commands {
     @FocusedValue(\.nyaehBookCommands) private var bookCommands
     @FocusedValue(\.nyaehViewCommands) private var viewCommands
     @FocusedValue(\.nyaehPageCommands) private var pageCommands
+    @FocusedValue(\.resourceEditing) private var resources
 
     private var localizer: AppLocalizer {
         preferences.localizer
@@ -19,9 +20,9 @@ struct NyaEHCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .appTermination) {
             Button(localizer.string(.filesQuit)) {
-                NSApplication.shared.terminate(nil)
+                ResourceManagementStore.finishForQuit { NSApplication.shared.terminate(nil) }
             }
-            .disabled(files?.working == true)
+            .disabled(files?.working == true || resources?.busyEditing == true)
             .keyboardShortcut("q")
         }
         CommandGroup(after: .appInfo) {
@@ -31,6 +32,15 @@ struct NyaEHCommands: Commands {
         }
 
         CommandGroup(replacing: .newItem) {
+            if let resources {
+                Button(localizer.string(.resourceUISave)) { resources.save() }
+                    .keyboardShortcut("s")
+                    .disabled(!resources.isDirty || resources.busyEditing)
+                Button(localizer.string(.resourceUISaveNext)) { resources.saveAndNext() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!resources.hasNext || resources.busyEditing)
+                Divider()
+            }
             commandButton(.toggleFavorite, isEnabled: bookCommands?.canToggleFavorite ?? false) {
                 bookCommands?.toggleFavorite()
             }
@@ -130,6 +140,8 @@ struct NyaEHCommands: Commands {
 
             Divider()
 
+            Button(localizer.string(.resourceUIPage)) { appCommands?.navigate(.resourceManagement) }
+                .disabled(appCommands == nil)
             commandButton(.navigateFavorites, isEnabled: appCommands != nil) {
                 appCommands?.navigate(.favoriteManagement)
             }

@@ -124,15 +124,19 @@ struct SettingsNavigationTests {
         }
         let focus = AppShortcutPreset.shortcut(.focusSearch).titleKey
         for query in ["⌘F", "Cmd+F", "command + f"] {
-            #expect(results(query).map(\.title) == [focus])
+            #expect(results(query).map(\.title) == [focus, .resourceUISearch])
         }
         #expect(results("Cmd+Shift+G").map(\.title) == [.fetchMetadata])
         #expect(results("⇧⌘R").map(\.title) == [.rescanCover])
         #expect(results("Cmd++").map(\.title) == [.increaseCardSize])
         #expect(results("Option+Cmd+S").map(\.title) == [.readerThumbnails])
         #expect(results("Shift+Space").map(\.title) == [.previousPage])
-        #expect(Set(results("空格").map(\.title)) == [.settingsFlip, .advancedSearchPreview, .previousPage, .nextPage, .filesInspector])
-        #expect(Set(results("回车").map(\.title)) == [.cardViewDetails, .filesRename])
+        #expect(Set(results("空格").map(\.title)) == [.settingsFlip, .advancedSearchPreview, .previousPage, .nextPage, .filesInspector, .resourceUIQuickLook])
+        #expect(Set(results("回车").map(\.title)) == [.cardViewDetails, .filesRename, .resourceUISaveNext])
+        #expect(results("Cmd+Return").map(\.title) == [.resourceUISaveNext])
+        #expect(results("Cmd+S").map(\.title) == [.resourceUISave])
+        #expect(results("Cmd+V").map(\.title) == [.resourceUIPaste])
+        #expect(results("Cmd+Z").map(\.title) == [.filesUndo, .resourceUIUndo])
         #expect(results("Cmd+Shift+N").map(\.title) == [.filesNew])
         for preset in AppShortcutPreset.builtIn where preset.key != nil {
             #expect(SettingsShortcut.all.contains { $0.scope != .reader && $0.title == preset.titleKey })

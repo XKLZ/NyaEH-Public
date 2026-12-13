@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum ShortcutScope: String, CaseIterable {
-    case main, cards, files, reader
+    case main, cards, files, resources, reader
 
     var title: L10nKey {
         switch self {
         case .main: .settingsMainWindow
         case .cards: .settingsBookKeys
         case .files: .filesManager
+        case .resources: .resourceUIPage
         case .reader: .settingsReader
         }
     }
@@ -60,6 +61,13 @@ struct SettingsShortcut: Identifiable {
             Self(.files, .filesManager, .moveToTrash, [["⌘", "⌫"]]),
             Self(.files, .filesManager, .filesUndo, [["⌘", "Z"]]),
             Self(.files, .filesManager, .filesRedo, [["⇧", "⌘", "Z"]]),
+            Self(.resources, .resourceUIPage, .resourceUISearch, [["⌘", "F"]]),
+            Self(.resources, .resourceUIPage, .resourceUISelect, [["↑"], ["↓"]]),
+            Self(.resources, .resourceUIPage, .resourceUISave, [["⌘", "S"]]),
+            Self(.resources, .resourceUIPage, .resourceUISaveNext, [["⌘", "↩"]]),
+            Self(.resources, .resourceUIPage, .resourceUIUndo, [["⌘", "Z"]]),
+            Self(.resources, .resourceUIPage, .resourceUIQuickLook, [["Space"]]),
+            Self(.resources, .resourceUIPage, .resourceUIPaste, [["⌘", "V"]]),
             Self(.cards, .cardDisplay, .settingsFlip, [["Space"]], hint: .settingsCoverGrid),
             Self(.cards, .cardDisplay, .advancedSearchPreview, [["Space"]], hint: .settingsCompactRow),
             Self(.cards, .cardDisplay, .cardViewDetails, [["↩"]], hint: .settingsCoverAndList),
@@ -171,7 +179,7 @@ struct ShortcutSettingsPane: View {
         .labelsHidden()
         .pickerStyle(.segmented)
 
-        ForEach([L10nKey.settingsNavigation, .settingsPaging, .settingsBookDetail, .cardDisplay, .filesManager], id: \.self) { group in
+        ForEach([L10nKey.settingsNavigation, .settingsPaging, .settingsBookDetail, .cardDisplay, .filesManager, .resourceUIPage], id: \.self) { group in
             let members = rows.filter { $0.group == group }
             if !members.isEmpty {
                 Section(localizer.string(group)) {

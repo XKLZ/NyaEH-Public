@@ -41,7 +41,7 @@ struct TaskRunRepositoryTests {
         #expect(try repo.runs().count == 51)
         #expect(try !repo.runs().contains { $0.id == "import-4" })
         let exported = try backups.export(to: root.appendingPathComponent("task-history.nyaehbackup"))
-        #expect(exported.manifest.schemaVersion == 25)
+        #expect(exported.manifest.schemaVersion == LibraryBackupService.currentSchemaVersion)
         _ = try backups.restore(from: before)
         #expect(try repo.runs() == runs)
         _ = try backups.restore(from: exported.packageURL)

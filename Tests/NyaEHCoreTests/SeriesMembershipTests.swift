@@ -103,9 +103,10 @@ struct SeriesMembershipTests {
                 VALUES (1, 'add_to_collection', ?, 90, ?, 'pending', 1, 1)
                 """, arguments: [series, "collection-add:\(series):\(translation)"])
             try db.execute(sql: "INSERT INTO collection_recommendation_members VALUES (1, ?, 0)", arguments: [translation])
-            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier IN ('v22_version_series_membership', 'v23_backup_membership_event', 'v24_import_review', 'v25_task_center_runs')")
+            try db.execute(sql: "ALTER TABLE tag_visual_profiles DROP COLUMN custom_intro")
+            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier IN ('v22_version_series_membership', 'v23_backup_membership_event', 'v24_import_review', 'v25_task_center_runs', 'v26_custom_tag_intros')")
         }
-        #expect(LibraryBackupService.currentSchemaVersion == 25)
+        #expect(LibraryBackupService.currentSchemaVersion == 26)
         let upgraded = try DatabaseManager(path: fixture.database.path)
         let books = SQLiteLibraryBookRepository(dbQueue: upgraded.dbQueue)
         #expect(try books.fetch(id: translation)?.collectionOrder == 2)

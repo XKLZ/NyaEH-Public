@@ -32,10 +32,11 @@ enum RootToolbarCapsule: Hashable, CaseIterable {
     case shuffle, mode, sorting, layout, task, categoryPages, categorySort, management, candidates, history, topic, book, nativeSearch
 
     case fileHistory, filePath, fileSearch, fileView, fileSort, fileMore, filePreview
+    case resourceNavigation, resourceSection, resourceSearch, resourceView, resourceSort, resourceMore
 
     var region: RootToolbarRegion {
         switch self {
-        case .fileHistory, .filePath: .leading
+        case .fileHistory, .filePath, .resourceNavigation, .resourceSection: .leading
         case .categoryPages: .center
         case .nativeSearch: .systemSearch
         default: .trailing
@@ -71,7 +72,8 @@ struct RootToolbarLayout: Equatable {
     let reservesQuerySpace: Bool
 
     init(_ page: LibraryDestination, route: LibraryRoute? = nil, coverSearch: Bool = false, expanded: Bool = true, topic: Bool = false, reservesQuerySpace: Bool = false,
-         fileSpace: LibraryToolbarSpace = .init(width: 1000), fileSearchOpen: Bool = false) {
+         fileSpace: LibraryToolbarSpace = .init(width: 1000), fileSearchOpen: Bool = false,
+         resourceSpace: ResourceToolbarSpace = .init(width: 1000), resourceBack: Bool = false) {
         self.reservesQuerySpace = route == nil && page == .search && reservesQuerySpace
         let task = RootToolbarGroup(.task, ["root-task-center"])
         let settings = RootToolbarGroup(.task, ["root-settings", "root-task-center"])
@@ -110,6 +112,8 @@ struct RootToolbarLayout: Equatable {
                 .init(.fileSort, ["file-sort", "file-direction"]),
                 .init(.fileMore, ["file-more"]), task, .init(.filePreview, ["file-preview"])
             ]
+        case .resourceManagement:
+            groups = resourceSpace.groups(back: resourceBack) + [task]
         case .favoriteManagement:
             groups = [task]
         case .importLibrary:
@@ -127,6 +131,7 @@ struct RootToolbarLayout: Equatable {
 
     func geometry(for item: String) -> ToolbarButtonGeometry? {
         guard let group = groups.first(where: { $0.items.contains(item) }), group.id.region == .trailing || group.id.region == .leading else { return nil }
+        if group.id == .resourceSection, item.hasSuffix("-text") { return .textSegment }
         if item.hasSuffix("-menu") || item == "category-sort" || item == "file-sort" { return .menu }
         if group.items.count == 1 { return .standalone }
         return item == "root-task-center" ? .trailingTask : .segment

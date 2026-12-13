@@ -462,6 +462,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
         }
         return TagVisualProfile(
             tagID: tagID,
+            customIntro: row["\(prefix)custom_intro"],
             foregroundAssetPath: row["\(prefix)foreground_asset_path"],
             foregroundScale: row["\(prefix)foreground_scale"],
             foregroundOffsetX: row["\(prefix)foreground_offset_x"],
@@ -476,6 +477,22 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
             updatedAt: row["\(prefix)visual_updated_at"]
         )
     }
+
+    static let visualProfileColumns = """
+                   tag_visual_profiles.custom_intro,
+                   tag_visual_profiles.foreground_asset_path,
+                   tag_visual_profiles.foreground_scale,
+                   tag_visual_profiles.foreground_offset_x,
+                   tag_visual_profiles.foreground_offset_y,
+                   tag_visual_profiles.background_asset_path,
+                   tag_visual_profiles.background_scale,
+                   tag_visual_profiles.background_offset_x,
+                   tag_visual_profiles.background_offset_y,
+                   tag_visual_profiles.background_color_hex,
+                   tag_visual_profiles.background_color_source,
+                   tag_visual_profiles.created_at AS visual_created_at,
+                   tag_visual_profiles.updated_at AS visual_updated_at
+            """
 
     static func tagSummarySQL(includesTranslations: Bool, predicate: String = "tags.id = ?") -> String {
         let translationColumns = includesTranslations
@@ -505,18 +522,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                    \(translationColumns)
                    followed_tags.tag_id IS NOT NULL AS is_followed,
                    (SELECT COUNT(*) FROM book_tags WHERE book_tags.tag_id = tags.id) AS tag_count,
-                   tag_visual_profiles.foreground_asset_path,
-                   tag_visual_profiles.foreground_scale,
-                   tag_visual_profiles.foreground_offset_x,
-                   tag_visual_profiles.foreground_offset_y,
-                   tag_visual_profiles.background_asset_path,
-                   tag_visual_profiles.background_scale,
-                   tag_visual_profiles.background_offset_x,
-                   tag_visual_profiles.background_offset_y,
-                   tag_visual_profiles.background_color_hex,
-                   tag_visual_profiles.background_color_source,
-                   tag_visual_profiles.created_at AS visual_created_at,
-                   tag_visual_profiles.updated_at AS visual_updated_at
+                   \(visualProfileColumns)
             FROM tags
             \(translationJoin)
             LEFT JOIN followed_tags ON followed_tags.tag_id = tags.id
@@ -577,6 +583,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                    \(translationColumns)
                    followed_tags.tag_id IS NOT NULL AS character_is_followed,
                    COALESCE(character_counts.tag_count, 0) AS character_tag_count,
+                   tag_visual_profiles.custom_intro AS character_custom_intro,
                    tag_visual_profiles.foreground_asset_path AS character_foreground_asset_path,
                    tag_visual_profiles.foreground_scale AS character_foreground_scale,
                    tag_visual_profiles.foreground_offset_x AS character_foreground_offset_x,
@@ -673,6 +680,7 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
                    \(translationColumns)
                    followed_tags.tag_id IS NOT NULL AS work_is_followed,
                    COALESCE(work_counts.tag_count, 0) AS work_tag_count,
+                   tag_visual_profiles.custom_intro AS work_custom_intro,
                    tag_visual_profiles.foreground_asset_path AS work_foreground_asset_path,
                    tag_visual_profiles.foreground_scale AS work_foreground_scale,
                    tag_visual_profiles.foreground_offset_x AS work_foreground_offset_x,

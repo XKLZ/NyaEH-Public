@@ -213,9 +213,29 @@ struct SearchToolbarOverflowMenus {
     let topicVisit: UnifiedTopicVisit?
     var files: LibraryFileStore?
     var preferences: AppPreferences?
+    var resources: ResourceManagementStore?
 
     func install(on item: NSToolbarItem) {
         switch item.itemIdentifier.rawValue {
+        case "resource-more":
+            if let resources, let preferences {
+                repairResourceActions(item, resources: resources, preferences: preferences)
+            }
+        case "resource-view-menu":
+            if let preferences {
+                repair(item, title: .filesView, choices: [false, true], selection: Bindable(preferences).resourceGrid,
+                       label: \.resourceViewTitle)
+            }
+        case "resource-filter":
+            if let resources {
+                repair(item, title: .resourceUIFilter, choices: ResourceFilter.choices(for: resources.section),
+                       selection: Bindable(resources).filter, label: \.uiTitle, variant: resources.section.rawValue)
+            }
+        case "resource-sort-menu":
+            if let resources {
+                repair(item, title: .filesSort, choices: ResourceSort.allCases, selection: Bindable(resources).sort,
+                       label: \.uiTitle, symbol: \.uiSymbol)
+            }
         case "file-sort":
             if let files {
                 repair(item, title: .filesSort, choices: LibraryFileStore.Sort.allCases,
@@ -247,11 +267,14 @@ struct SearchToolbarOverflowMenus {
 
     private func repair<Choice: Equatable>(_ item: NSToolbarItem, title: L10nKey, choices: [Choice],
                                            selection: Binding<Choice>, label: KeyPath<Choice, L10nKey>,
-                                           symbol: KeyPath<Choice, String>? = nil, owner: UnifiedTopicVisit? = nil) {
-        let identifier = NSUserInterfaceItemIdentifier("search-overflow-" + item.itemIdentifier.rawValue)
+                                           symbol: KeyPath<Choice, String>? = nil, owner: UnifiedTopicVisit? = nil,
+                                           variant: String = "") {
+        let base = "search-overflow-" + item.itemIdentifier.rawValue
+        let identifier = NSUserInterfaceItemIdentifier(base + variant)
         if item.menuFormRepresentation?.identifier == identifier {
             if (item.menuFormRepresentation?.representedObject as? UnifiedTopicVisit) === owner { return }
-        } else if let submenu = item.menuFormRepresentation?.submenu, !submenu.items.isEmpty { return }
+        } else if item.menuFormRepresentation?.identifier?.rawValue.hasPrefix(base) != true,
+                  let submenu = item.menuFormRepresentation?.submenu, !submenu.items.isEmpty { return }
         let title = localizer.string(title)
         let menu = NSMenu(title: title)
         for choice in choices {
@@ -270,6 +293,26 @@ struct SearchToolbarOverflowMenus {
         let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         parent.identifier = identifier
         parent.representedObject = owner
+        parent.submenu = menu
+        item.menuFormRepresentation = parent
+    }
+
+    private func repairResourceActions(_ item: NSToolbarItem, resources: ResourceManagementStore, preferences: AppPreferences) {
+        guard item.menuFormRepresentation?.submenu?.items.isEmpty != false else { return }
+        let title = localizer.string(.managementMoreActions)
+        let menu = NSMenu(title: title)
+        for action in ResourceMoreAction.allCases {
+            let choice = OptionAction(glass: glass, itemID: "resource-more", selected: { false }) {
+                action.perform(in: resources, preferences: preferences)
+            }
+            choice.enabled = { action.enabled(in: resources) }
+            let row = NSMenuItem(title: localizer.string(action.title), action: #selector(OptionAction.performChoice(_:)), keyEquivalent: "")
+            row.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil)
+            row.target = choice
+            row.representedObject = choice
+            menu.addItem(row)
+        }
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         parent.submenu = menu
         item.menuFormRepresentation = parent
     }
@@ -454,4 +497,5 @@ private struct SearchToolbarHoverSurface: NSViewRepresentable {
 
 private extension Bool {
     var fileViewTitle: L10nKey { self ? .filesGrid : .filesList }
+    var resourceViewTitle: L10nKey { self ? .resourceUIGrid : .filesList }
 }

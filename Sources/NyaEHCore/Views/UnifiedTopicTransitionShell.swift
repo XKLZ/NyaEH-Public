@@ -66,7 +66,8 @@ struct UnifiedTopicTransitionShell: View {
         }
         .background {
             TopicBackground(page: location.subpage, profile: work?.work.visualProfile ?? visit.creatorDetail?.subject.visualProfile,
-                            portrait: visit.artwork?.palette, covers: covers?.palette)
+                            portrait: visit.artwork?.palette, covers: covers?.palette,
+                            characterProfile: visit.portraitTag(character: character)?.visualProfile)
         }
         .environment(\.tagVisualDropTargetsEnabled, false)
         .allowsHitTesting(false)

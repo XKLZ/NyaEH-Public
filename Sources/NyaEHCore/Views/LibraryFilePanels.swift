@@ -116,7 +116,7 @@ struct LibraryFilePanels<Tree: View, Browser: View, Inspector: View, Status: Vie
     }
 }
 
-private struct LibraryResizeCursor: NSViewRepresentable {
+struct LibraryResizeCursor: NSViewRepresentable {
     func makeNSView(context: Context) -> CursorView { CursorView() }
     func updateNSView(_ nsView: CursorView, context: Context) {}
 

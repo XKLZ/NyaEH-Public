@@ -1391,6 +1391,20 @@ struct BookLibraryService: @unchecked Sendable {
         return try tagVisualProfileRepository.profile(tagID: tagID)
     }
 
+    func resourceTags(namespace: String, translatesTags: Bool) throws -> [TagDisplaySummary] {
+        guard let tagVisualProfileRepository else { throw NyaEHError.tagVisualProfileRepositoryUnavailable }
+        return try tagVisualProfileRepository.resourceTags(
+            namespace: namespace, languageCode: translatesTags ? EhTagTranslationCache.languageCode : nil
+        )
+    }
+
+    func saveResource(_ draft: ResourceDraft) throws -> TagVisualProfile {
+        guard let tagVisualProfileRepository, let tagVisualAssetService else {
+            throw NyaEHError.tagVisualProfileRepositoryUnavailable
+        }
+        return try tagVisualAssetService.save(draft, repository: tagVisualProfileRepository)
+    }
+
     private func displaySummaries(from summaries: [TagSummary]) throws -> [TagDisplaySummary] {
         let profiles = try tagVisualProfileRepository?.profiles(tagIDs: summaries.map(\.id)) ?? [:]
         return summaries.map { summary in
@@ -1441,7 +1455,7 @@ struct BookLibraryService: @unchecked Sendable {
         guard let tagVisualAssetService else {
             throw NyaEHError.tagVisualProfileRepositoryUnavailable
         }
-        return tagVisualAssetService.resolvedURL(relativePath: relativePath)
+        return try tagVisualAssetService.checkedURL(relativePath: relativePath)
     }
 
     func tagVisualHeroBlurAssetURL(relativeBackgroundPath: String) throws -> URL {
@@ -1486,6 +1500,7 @@ struct BookLibraryService: @unchecked Sendable {
 
         let resolver = TagTranslationResolver(repository: tagRepository)
         let followedTagIDs = try tagRepository.followedTagIDs()
+        let profiles = try tagVisualProfileRepository?.profiles(tagIDs: tags.compactMap(\.id)) ?? [:]
         return try tags.enumerated().map { offset, tag in
             let displayName = try resolver.resolvedName(
                 for: tag,
@@ -1501,7 +1516,8 @@ struct BookLibraryService: @unchecked Sendable {
                 translationIntro: translation?.intro,
                 translationLinks: translation?.links ?? [],
                 isFollowed: tag.id.map { followedTagIDs.contains($0) } ?? false,
-                count: 1
+                count: 1,
+                visualProfile: tag.id.flatMap { profiles[$0] }
             )
         }
     }

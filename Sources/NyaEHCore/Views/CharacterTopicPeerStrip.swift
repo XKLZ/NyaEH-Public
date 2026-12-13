@@ -464,6 +464,7 @@ struct PeerPortrait: View {
     let loadImage: Bool
     let assetURL: (String) -> URL?
     var usesGlass = true
+    var onImageAvailability: ((Bool) -> Void)?
     @Environment(\.displayScale) private var scale
     @State private var image: CGImage?
     @State private var loaded: WorkTopicAvatarRequest?
@@ -505,11 +506,12 @@ struct PeerPortrait: View {
         .accessibilityHidden(true)
         .task(id: loadImage ? request : nil) {
             guard loadImage else { return }
-            guard let request else { loaded = nil; image = nil; return }
+            guard let request else { loaded = nil; image = nil; onImageAvailability?(false); return }
             let result = await WorkTopicAvatarCache.shared.image(for: request)
             guard !Task.isCancelled else { return }
             image = result
             loaded = request
+            onImageAvailability?(result != nil)
         }
     }
 }

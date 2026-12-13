@@ -383,7 +383,7 @@ struct ImportReviewRepositoryTests {
         let before = try repo.importReviewMembers(batchID: batch.id)
         let backups = LibraryBackupService(databaseManager: manager, appDataURL: root)
         let package = try backups.export(to: root.appendingPathComponent("history.nyaehbackup"))
-        #expect(package.manifest.schemaVersion == 25)
+        #expect(package.manifest.schemaVersion == LibraryBackupService.currentSchemaVersion)
         try manager.dbQueue.write { db in try LibraryConsistency.deleteBook(db, id: member.bookID) }
         #expect(try repo.importReviewMembers(batchID: batch.id).first?.isDeleted == true)
         _ = try backups.restore(from: package.packageURL)

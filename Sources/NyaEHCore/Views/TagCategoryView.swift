@@ -748,10 +748,12 @@ struct CharacterPortraitPlacement: Equatable {
     let offsetX: Double
     let offsetY: Double
 
-    init(profile: TagVisualProfile?) {
-        scale = profile?.foregroundScale ?? 1
-        offsetX = profile?.foregroundOffsetX ?? 0
-        offsetY = profile?.foregroundOffsetY ?? 0
+    init(profile: TagVisualProfile?, expansion: CGFloat = 1) {
+        // Retain the automatic head-and-shoulders crop for the collapsed avatar.
+        let t = min(1, max(0, Double(expansion)))
+        scale = 1 + ((profile?.foregroundScale ?? 1) - 1) * t
+        offsetX = (profile?.foregroundOffsetX ?? 0) * t
+        offsetY = (profile?.foregroundOffsetY ?? 0) * t
     }
 
     func offset(in size: CGSize) -> CGSize {
@@ -774,19 +776,9 @@ private struct TagSummaryCard: View, Equatable {
 
     var body: some View {
         Button(action: onSelect) {
-            VStack(spacing: TagSummaryGridMetrics.cardInformationSpacing) {
-                if layout.hasImage {
-                    TagSummaryForegroundImageView(
-                        url: tag.visualProfile?.foregroundAssetPath.flatMap(assetURL),
-                        profile: tag.visualProfile,
-                        layout: layout
-                    )
-                    .aspectRatio(layout.aspectRatio, contentMode: .fit)
-                }
-
-                informationPanel
-            }
-            .contentShape(Rectangle())
+            TagSummaryCardFace(tag: tag, layout: layout, localizer: localizer,
+                               assetURL: assetURL, isHovering: isHovering)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(tag.displayText), \(localizer.tagItemCount(tag.count))")
@@ -819,31 +811,6 @@ private struct TagSummaryCard: View, Equatable {
         }
     }
 
-    private var informationPanel: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(tag.displayText)
-                .font(.headline.weight(.semibold))
-                .lineLimit(layout.nameLineLimit)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Text(localizer.tagItemCount(tag.count))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-        }
-        .padding(.horizontal, 13)
-        .padding(.trailing, 42)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: layout.informationHeight)
-        .glassEffect(.regular, in: shape)
-        .overlay {
-            shape.strokeBorder(.primary.opacity(isHovering ? 0.14 : 0), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-    }
-
     private var favoriteButton: some View {
         Button(action: onToggleFollowed) {
             Image(systemName: tag.isFollowed ? "heart.fill" : "heart")
@@ -871,17 +838,68 @@ private struct TagSummaryCard: View, Equatable {
     }
 }
 
+/// Shared by category results and the resource editor, without navigation or import actions.
+struct TagSummaryCardFace: View {
+    let tag: TagDisplaySummary
+    let layout: TagSummaryCardLayout
+    let localizer: AppLocalizer
+    let assetURL: (String) -> URL?
+    var isHovering = false
+    var preview: TopicPreviewArtwork?
+
+    var body: some View {
+        VStack(spacing: TagSummaryGridMetrics.cardInformationSpacing) {
+            if layout.hasImage {
+                TagSummaryForegroundImageView(
+                    url: tag.visualProfile?.foregroundAssetPath.flatMap(assetURL),
+                    profile: tag.visualProfile,
+                    layout: layout, preview: preview
+                )
+                .aspectRatio(layout.aspectRatio, contentMode: .fit)
+            }
+
+            informationPanel
+        }
+    }
+
+    private var informationPanel: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(tag.displayText)
+                .font(.headline.weight(.semibold))
+                .lineLimit(layout.nameLineLimit)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Text(localizer.tagItemCount(tag.count))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 13)
+        .padding(.trailing, preview == nil ? 42 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: layout.informationHeight)
+        .glassEffect(.regular, in: shape)
+        .overlay {
+            shape.strokeBorder(.primary.opacity(isHovering ? 0.14 : 0), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 private struct TagSummaryForegroundImageView: View {
     let url: URL?
     let profile: TagVisualProfile?
     let layout: TagSummaryCardLayout
+    var preview: TopicPreviewArtwork?
 
     @State private var image: NSImage?
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                if let image {
+                if let image = (preview == nil ? image : preview?.foreground) {
                     let placement = CharacterPortraitPlacement(profile: profile)
                     let offset = placement.offset(in: proxy.size)
                     Image(nsImage: image)
@@ -906,7 +924,7 @@ private struct TagSummaryForegroundImageView: View {
         .allowsHitTesting(false)
         .task(id: imageIdentity) {
             image = nil
-            guard let url else { return }
+            guard preview == nil, let url else { return }
             let loaded = await TagVisualImageCache.shared.portraitImage(
                 for: url,
                 version: profile?.updatedAt ?? 0

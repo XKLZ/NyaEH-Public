@@ -378,7 +378,7 @@ private struct WorkDetailHero: View {
         .task(id: detail.work.foregroundIdentity) {
             foreground = nil
             guard let path = detail.work.visualProfile?.foregroundAssetPath, let url = assetURL(path) else { return }
-            let image = await TagVisualImageCache.shared.image(for: url)
+            let image = await TagVisualImageCache.shared.portraitImage(for: url, version: detail.work.visualProfile?.updatedAt ?? 0)
             guard !Task.isCancelled else { return }
             foreground = image
         }
@@ -417,7 +417,7 @@ private struct WorkDetailHero: View {
     }
 
     private var introText: String {
-        let trimmed = detail.work.translationIntro?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmed = detail.work.effectiveIntro?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? localizer.string(.workDetailNoIntro) : trimmed
     }
 }
@@ -1045,6 +1045,7 @@ struct WorkHeroBackground: View {
     let work: TagDisplaySummary
     let assetURL: (String) -> URL?
     var onFailureChange: (String?) -> Void = { _ in }
+    var preview: TopicPreviewArtwork?
     @State private var image: NSImage?
 
     var body: some View {
@@ -1053,7 +1054,7 @@ struct WorkHeroBackground: View {
             let frame = layout.imageFrame
             ZStack(alignment: .trailing) {
                 Color.clear
-                if let image {
+                if let image = (preview == nil ? image : preview?.background) {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
@@ -1080,12 +1081,13 @@ struct WorkHeroBackground: View {
         .allowsHitTesting(false)
         .task(id: work.backgroundIdentity) {
             image = nil
+            guard preview == nil else { return }
             guard let key = work.backgroundIdentity, let path = work.visualProfile?.backgroundAssetPath,
                   let url = assetURL(path) else {
                 onFailureChange(work.backgroundIdentity)
                 return
             }
-            let loaded = await TagVisualImageCache.shared.image(for: url)
+            let loaded = await TagVisualImageCache.shared.image(for: url, version: work.visualProfile?.updatedAt ?? 0)
             guard !Task.isCancelled else { return }
             image = loaded
             onFailureChange(loaded == nil ? key : nil)

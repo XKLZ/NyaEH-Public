@@ -79,7 +79,7 @@ final class SQLiteWorkCharacterRepository: WorkCharacterRepository {
         try dbQueue.read { db in
             try Self.fetchWorkRows(db: db, languageCode: languageCode).map { row in
                 WorkCharacterWorkSummary(
-                    tag: Self.displaySummary(row: row),
+                    tag: SQLiteWorkDetailRepository.displaySummary(row: row, prefix: ""),
                     characterCount: row["character_count"],
                     bookCount: row["book_count"]
                 )
@@ -99,7 +99,7 @@ final class SQLiteWorkCharacterRepository: WorkCharacterRepository {
             )
             return rows.map { row in
                 WorkCharacterCharacterSummary(
-                    tag: Self.displaySummary(row: row),
+                    tag: SQLiteWorkDetailRepository.displaySummary(row: row, prefix: ""),
                     bookCount: row["book_count"]
                 )
             }
@@ -238,23 +238,6 @@ final class SQLiteWorkCharacterRepository: WorkCharacterRepository {
         )
     }
 
-    private static func displaySummary(row: Row) -> TagDisplaySummary {
-        let linksJSON: String? = row["links"]
-        let linksData = linksJSON?.data(using: .utf8) ?? Data()
-        let links = (try? JSONDecoder().decode([String].self, from: linksData)) ?? []
-        return TagDisplaySummary(
-            id: row["id"],
-            namespace: row["namespace"],
-            name: row["name"],
-            rawValue: row["raw_value"],
-            displayName: row["translated_name"] ?? row["name"],
-            translationIntro: row["intro"],
-            translationLinks: links,
-            isFollowed: (row["is_followed"] as Int) != 0,
-            count: row["tag_count"]
-        )
-    }
-
     private static func workSQL(includesTranslations: Bool) -> String {
         summarySQL(
             includesTranslations: includesTranslations,
@@ -321,6 +304,7 @@ final class SQLiteWorkCharacterRepository: WorkCharacterRepository {
                    \(translationColumns)
                    followed_tags.tag_id IS NOT NULL AS is_followed,
                    total_counts.tag_count,
+                   \(SQLiteWorkDetailRepository.visualProfileColumns),
                    \(extraColumns)
             FROM tags
             \(joinSQL)
@@ -331,6 +315,7 @@ final class SQLiteWorkCharacterRepository: WorkCharacterRepository {
             ) AS total_counts ON total_counts.tag_id = tags.id
             \(translationJoin)
             LEFT JOIN followed_tags ON followed_tags.tag_id = tags.id
+            LEFT JOIN tag_visual_profiles ON tag_visual_profiles.tag_id = tags.id
             \(whereSQL)
             GROUP BY tags.id
             ORDER BY \(orderSQL)
