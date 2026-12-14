@@ -17,14 +17,19 @@ enum HomeShowcaseControl: Hashable {
 struct HomePanelBackground: View {
     let tint: Color
     let symbol: String
+    var theme: ArtworkTheme? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Color(nsColor: .windowBackgroundColor)
             .overlay {
-                LinearGradient(colors: [tint.opacity(scheme == .dark ? 0.56 : 0.46), tint.opacity(0.16), .clear],
-                               startPoint: .leading, endPoint: .trailing)
+                if let theme {
+                    ArtworkBackdrop(theme: theme, usage: .home)
+                } else {
+                    LinearGradient(colors: [tint.opacity(scheme == .dark ? 0.56 : 0.46), tint.opacity(0.16), .clear],
+                                   startPoint: .leading, endPoint: .trailing)
+                }
             }
             .overlay {
                 GeometryReader { box in

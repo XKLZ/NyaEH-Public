@@ -52,7 +52,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     func items(development: Bool, updates: Bool) -> [SettingsItem] {
         let labels: [L10nKey]
         switch self {
-        case .general: labels = [.theme, .accentColor, .accentColorCustom, .appLanguage]
+        case .general: labels = [.theme, .accentColor, .accentColorCustom, .artStyle, .appLanguage]
         case .cards:
             labels = [.settingsCardPreview, .bookTitleDisplayMode, .cardLanguage, .fullColor, .statusCensorshipShort,
                       .pages, .rating, .cardDirectRead, .cardReading, .cardReadingNumbers, .cardRestoreDefaults]
@@ -96,6 +96,7 @@ struct SettingsItem: Identifiable {
     private var related: [L10nKey] {
         if let shortcut { return [shortcut.scope.title, shortcut.group] + [shortcut.hint].compactMap { $0 } }
         switch key {
+        case .artStyle: return [.settingsAppearance, .resourceEditTheme, .resourceEditAuto] + ArtworkStyle.allCases.map(\.title)
         case .theme: return [.settingsAppearance] + ThemeMode.allCases.map(\.titleKey)
         case .accentColor: return [.accentColorSystem] + AppAccentColor.standardCases.map(\.titleKey)
         case .accentColorCustom: return [.accentColor, .settingsUseColor]

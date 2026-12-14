@@ -13,6 +13,13 @@ enum UnifiedTopicEntry: Hashable {
     var location: UnifiedTopicLocation?
     var creatorDetail: CreatorTopicDetail?
     var coverArtwork: TopicHeroCoverArtwork?
+    var assetPalette: LoadedAssetPalette?
+
+    func assetRequest(for work: WorkDetail?) -> ArtworkAssetRequest? {
+        guard let tag = work?.work else { return nil }
+        let failed = failedWorkBackground != nil && failedWorkBackground == tag.backgroundIdentity
+        return ArtworkAssetRequest(tag.visualProfile, failedBackground: failed)
+    }
     var failedWorkBackground: String?
     var savedFilters: [UnifiedTopicSubpage: CreatorTopicFilter] = [:]
     var leadingCounterpartID: Tag.DatabaseID?
@@ -316,7 +323,14 @@ struct UnifiedTopicPage: View {
         .background {
             TopicBackground(page: location.subpage, profile: work?.work.visualProfile ?? visit.creatorDetail?.subject.visualProfile,
                             portrait: portrait?.palette, covers: covers?.palette,
-                            characterProfile: visit.portraitTag(character: character)?.visualProfile)
+                            characterProfile: visit.portraitTag(character: character)?.visualProfile,
+                            workPalette: visit.assetPalette?.value(for: visit.assetRequest(for: work)))
+        }
+        .task(id: isActive ? visit.assetRequest(for: work) : nil) {
+            guard isActive, let request = visit.assetRequest(for: work), request != visit.assetPalette?.request else { return }
+            let palette = await request.load(service: store.catalog.resourceService)
+            guard !Task.isCancelled, request == visit.assetRequest(for: work) else { return }
+            visit.assetPalette = LoadedAssetPalette(request: request, palette: palette)
         }
         .task(id: isActive ? coverSource : nil) {
             guard isActive else { return }

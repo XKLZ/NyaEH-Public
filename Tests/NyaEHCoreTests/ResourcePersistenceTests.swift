@@ -254,8 +254,9 @@ struct ResourcePersistenceTests {
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 24, pixelsHigh: 24,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let red = NSColor(deviceRed: 1, green: 0, blue: 0, alpha: 1)
         for row in 0..<24 {
-            for column in 0..<24 { bitmap.setColor(.red, atX: column, y: row) }
+            for column in 0..<24 { bitmap.setColor(red, atX: column, y: row) }
         }
         return try #require(bitmap.representation(using: .png, properties: [:]))
     }

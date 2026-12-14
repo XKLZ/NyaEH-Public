@@ -71,19 +71,19 @@ actor ResourceIO {
             result.profile.backgroundColorSource = .generated
         }
         if result.profile.backgroundColorSource != .manual {
-            func color(_ change: ResourceImageChange, _ path: String?) -> String? {
-                let image: NSImage?
+            func color(_ change: ResourceImageChange, _ path: String?, _ source: ArtworkSource) -> String? {
+                let image: Data?
                 switch change {
                 case .unchanged:
                     guard let path, let url = try? service.tagVisualAssetURL(relativePath: path) else { return nil }
-                    image = NSImage(contentsOf: url)
+                    image = try? Data(contentsOf: url)
                 case .remove: return nil
-                case let .replace(data): image = NSImage(data: data)
+                case let .replace(data): image = data
                 }
-                return image.flatMap(CoverThemeColorExtractor.themeColor(from:))?.nyaehHexString
+                return image.flatMap { ArtworkColorEngine.analyzeAsset($0, source: source)?.primary }
             }
-            let bg = result.tag.namespace == "parody" ? color(result.background, result.profile.backgroundAssetPath) : nil
-            let hex = bg ?? color(result.foreground, result.profile.foregroundAssetPath)
+            let bg = result.tag.namespace == "parody" ? color(result.background, result.profile.backgroundAssetPath, .background) : nil
+            let hex = bg ?? color(result.foreground, result.profile.foregroundAssetPath, result.tag.namespace == "parody" ? .logo : .portrait)
             result.profile.backgroundColorHex = hex ?? TagVisualAssetService.generatedBackgroundHex(
                 tagID: result.tag.id, rawValue: result.tag.rawValue)
             result.profile.backgroundColorSource = hex == nil ? .generated : .image

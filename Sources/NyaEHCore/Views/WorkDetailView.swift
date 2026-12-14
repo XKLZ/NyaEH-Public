@@ -1195,35 +1195,15 @@ struct WorkDetailMeshBackground: View {
     let palette: WorkDetailBackgroundPalette
     @Environment(\.colorScheme) private var colorScheme
 
+    @Environment(\.artworkStyle) private var style
+
     var body: some View {
-        let baseColor = Color(nsColor: palette.baseColor(colorScheme: colorScheme))
-        let colors = palette.meshColors(colorScheme: colorScheme)
-
-        ZStack {
-            Rectangle()
-                .fill(baseColor)
-
-            if !palette.isWhiteFallback {
-                MeshGradient(
-                    width: 3,
-                    height: 3,
-                    points: [
-                        .init(0.00, 0.00), .init(0.48, 0.00), .init(1.00, 0.00),
-                        .init(0.00, 0.46), .init(0.54, 0.40), .init(1.00, 0.52),
-                        .init(0.00, 1.00), .init(0.52, 1.00), .init(1.00, 1.00)
-                    ],
-                    colors: [
-                        meshColor(colors, 0), meshColor(colors, 1), baseColor,
-                        meshColor(colors, 2), meshColor(colors, 0), meshColor(colors, 1),
-                        baseColor, meshColor(colors, 2), meshColor(colors, 0)
-                    ]
-                )
-            }
+        if let raw = palette.raw {
+            ArtworkBackdrop(theme: ArtworkThemeResolver.theme(raw, style: style, scheme: colorScheme,
+                            usage: .topic, manual: palette.manual), usage: .topic)
+        } else {
+            Color(nsColor: palette.baseColor(colorScheme: colorScheme))
         }
-    }
-
-    private func meshColor(_ colors: [NSColor], _ index: Int) -> Color {
-        Color(nsColor: colors[index % colors.count])
     }
 }
 

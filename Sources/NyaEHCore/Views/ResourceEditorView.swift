@@ -99,6 +99,10 @@ private struct ResourceEditorContent: View {
     @State private var foreground = ResourceMediaState()
     @State private var background = ResourceMediaState()
     @State private var covers: TopicHeroCoverArtwork?
+    @State private var inherited: LoadedAssetPalette?
+    private var inheritedRequest: ArtworkAssetRequest? {
+        work ? nil : ArtworkAssetRequest(store.work?.work.visualProfile)
+    }
 
     private var l: AppLocalizer { store.localizer }
     private var work: Bool { draft.tag.namespace == "parody" }
@@ -117,7 +121,8 @@ private struct ResourceEditorContent: View {
         let coverSource = coverSource
         let artwork = covers?.request == coverSource ? covers : nil
         let scene = ResourcePreviewScene(store: store, draft: draft, foreground: foreground.current(frontSource),
-                                         background: background.current(backSource), covers: artwork, privacy: privacy)
+                                         background: background.current(backSource), covers: artwork, privacy: privacy,
+                                         inheritedPalette: inherited?.value(for: inheritedRequest))
         VStack(spacing: 8) {
             heading
             ResourcePreviewScroll(scene: scene, mode: mode, enlarge: { sheet = .preview }) { layout in
@@ -145,7 +150,7 @@ private struct ResourceEditorContent: View {
                         }
                     }
                     Divider()
-                    ResourceThemeEditor(store: store, draft: draft)
+                    ResourceThemeEditor(store: store, draft: draft, automaticHex: scene.automaticHex)
                     if TagOpenDestinationResolver.destination(for: draft.tag) != .search {
                         Divider()
                         RelationTopicLinks(subject: draft.tag,
@@ -174,7 +179,7 @@ private struct ResourceEditorContent: View {
         }
         .task(id: frontSource) {
             let request = frontSource
-            let image = await request?.load(store: store, foreground: true)
+            let image = await request?.load(store: store, foreground: true, logo: work)
             guard !Task.isCancelled else { return }
             foreground = ResourceMediaState(source: request, image: image)
         }
@@ -183,6 +188,12 @@ private struct ResourceEditorContent: View {
             let image = await request?.load(store: store, foreground: false)
             guard !Task.isCancelled else { return }
             background = ResourceMediaState(source: request, image: image)
+        }
+        .task(id: inheritedRequest) {
+            guard let request = inheritedRequest else { return }
+            let palette = await request.load(service: store.catalog.resourceService)
+            guard !Task.isCancelled, request == inheritedRequest else { return }
+            inherited = .init(request: request, palette: palette)
         }
         .task(id: coverSource) {
             guard let coverSource else { covers = nil; return }
@@ -386,10 +397,11 @@ private struct ResourceThemeEditor: View {
     let store: ResourceManagementStore
     let draft: ResourceDraft
     private var l: AppLocalizer { store.localizer }
+    let automaticHex: String?
     private var manual: Bool { draft.profile.backgroundColorSource == .manual }
     private var color: Binding<Color> {
         Binding(get: {
-            let hex = draft.profile.backgroundColorHex ?? TagVisualAssetService.generatedBackgroundHex(
+            let hex = (manual ? nil : automaticHex) ?? draft.profile.backgroundColorHex ?? TagVisualAssetService.generatedBackgroundHex(
                 tagID: draft.tag.id, rawValue: draft.tag.rawValue)
             return Color(nsColor: NSColor.nyaehColor(hex: hex) ?? .controlAccentColor)
         }, set: { color in

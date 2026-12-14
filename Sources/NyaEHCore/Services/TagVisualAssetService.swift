@@ -13,11 +13,10 @@ struct TagVisualAssetService {
     static let legacyBackgroundFilename = "bg.png"
     static let heroBlurBackgroundFilename = "bg.hero-blur.png"
     static let backgroundPaletteFilename = "bg.palette.json"
-    static let backgroundPaletteVersion = 2
+    static let backgroundPaletteVersion = ArtworkPalette.version
     static let maximumForegroundSize = NSSize(width: 1280, height: 1280)
     static let maximumBackgroundSize = NSSize(width: 1920, height: 1080)
     static let maximumHeroBlurBackgroundSize = NSSize(width: 960, height: 540)
-    static let maximumPaletteSampleSize = NSSize(width: 96, height: 96)
     static let backgroundJPEGCompressionQuality: CGFloat = 0.94
     static let heroBlurRadius = 18.0
 
@@ -38,7 +37,7 @@ struct TagVisualAssetService {
             data: Self.prepareResourceImage(imageData, kind: .foreground),
             directoryRelativePath: relativeDirectoryPath(namespace: tag.namespace, name: tag.name, tagID: tag.tagID),
             filename: Self.foregroundFilename,
-            refreshHeroBlurCache: false,
+            refreshHeroBlurCache: false, foregroundSource: tag.namespace == "parody" ? .logo : .portrait,
             removesBackgroundSiblings: false
         )
     }
@@ -79,6 +78,7 @@ struct TagVisualAssetService {
         directoryRelativePath: String,
         filename: String,
         refreshHeroBlurCache: Bool,
+        foregroundSource: ArtworkSource = .portrait,
         removesBackgroundSiblings: Bool
     ) throws -> StoredTagVisualAsset {
         let relativePath = directoryRelativePath + "/" + filename
@@ -90,14 +90,13 @@ struct TagVisualAssetService {
         if removesBackgroundSiblings {
             try removeBackgroundSiblings(in: directory, keeping: filename)
         }
+        let themeColorHex: String?
         if refreshHeroBlurCache {
             try? writeHeroBlurCache(backgroundImageData: data, backgroundURL: fileURL)
-            try? writeBackgroundPaletteCache(backgroundImageData: data, backgroundURL: fileURL)
+            themeColorHex = try? writeBackgroundPaletteCache(backgroundImageData: data, backgroundURL: fileURL).primary
+        } else {
+            themeColorHex = ArtworkColorEngine.analyzeAsset(data, source: foregroundSource)?.primary
         }
-
-        let themeColorHex = NSImage(data: data)
-            .flatMap(CoverThemeColorExtractor.themeColor(from:))?
-            .nyaehHexString
         return StoredTagVisualAsset(
             relativePath: relativePath,
             themeColorHex: themeColorHex
@@ -247,7 +246,8 @@ struct TagVisualAssetService {
         try blurredData.write(to: blurURL, options: .atomic)
     }
 
-    private func writeBackgroundPaletteCache(backgroundImageData: Data, backgroundURL: URL) throws {
+    @discardableResult
+    private func writeBackgroundPaletteCache(backgroundImageData: Data, backgroundURL: URL) throws -> ArtworkPalette {
         guard let palette = Self.palette(from: backgroundImageData), palette.isValid else {
             throw NyaEHError.tagVisualAssetInvalid
         }
@@ -255,6 +255,7 @@ struct TagVisualAssetService {
         let data = try JSONEncoder().encode(palette)
         try fileManager.createDirectory(at: paletteURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: paletteURL, options: .atomic)
+        return palette
     }
 
     private static func foregroundImageData(from image: NSImage, sourceData: Data) -> Data? {
@@ -457,256 +458,18 @@ struct TagVisualAssetService {
     }
 
     private static func palette(from imageData: Data) -> TagVisualBackgroundPalette? {
-        guard let image = NSImage(data: imageData) else { return nil }
-        return palette(from: image)
+        ArtworkColorEngine.analyzeAsset(imageData, source: .background)
     }
 
-    static func palette(from image: NSImage) -> TagVisualBackgroundPalette? {
-        guard let bitmap = resizedBitmap(from: image, maximumSize: maximumPaletteSampleSize) else {
-            return nil
-        }
-
-        let colors = dominantPaletteColors(from: bitmap)
-        guard !colors.isEmpty else {
-            return nil
-        }
-
-        return TagVisualBackgroundPalette(sourceHexColors: colors.map(\.nyaehHexString))
+    static func coverPalette(from covers: [LoadedCoverState]) -> ArtworkPalette? {
+        let images = covers.compactMap { $0.image.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+        return ArtworkColorEngine.analyze(images, source: .wall)
     }
 
-    /// Sample the same decoded covers as the Hero. Give each cover equal area in the
-    /// histogram and prefer recurring colors over small, highly saturated labels.
-    static func coverPalette(from covers: [LoadedCoverState]) -> TagVisualBackgroundPalette? {
-        var buckets: [PaletteBucketKey: PaletteBucket] = [:]
-        for cover in covers {
-            guard !Task.isCancelled else { return nil }
-            guard let bitmap = resizedBitmap(from: cover.image, maximumSize: NSSize(width: 32, height: 32))
-            else { continue }
-            let weight = 1 / CGFloat(bitmap.pixelsWide * bitmap.pixelsHigh)
-            addSamples(from: bitmap, to: &buckets, weight: weight)
-        }
-        let candidates = buckets.values
-            .filter { $0.weight > 0 && $0.averageColor.saturationComponent >= 0.10 }
-            .sorted {
-                if $0.weight != $1.weight { return $0.weight > $1.weight }
-                return $0.averageColor.nyaehHexString < $1.averageColor.nyaehHexString
-            }
-            .map(\.averageColor)
-        let colors = distinctPaletteColors(candidates)
-        guard !colors.isEmpty else { return nil }
-        return TagVisualBackgroundPalette(sourceHexColors: colors.map(\.nyaehHexString))
-    }
-
-    private static func dominantPaletteColors(from bitmap: NSBitmapImageRep) -> [NSColor] {
-        var buckets: [PaletteBucketKey: PaletteBucket] = [:]
-        addSamples(from: bitmap, to: &buckets, weight: 1)
-        let candidates = buckets.values
-            .filter { $0.weight > 0 }
-            .map { $0.averageColor }
-            .sorted { lhs, rhs in
-                let lhsScore = lhs.saturationComponent * 0.55 + lhs.brightnessComponent * 0.35
-                let rhsScore = rhs.saturationComponent * 0.55 + rhs.brightnessComponent * 0.35
-                return lhsScore > rhsScore
-            }
-        return distinctPaletteColors(candidates)
-    }
-
-    private static func addSamples(from bitmap: NSBitmapImageRep, to buckets: inout [PaletteBucketKey: PaletteBucket],
-                                   weight sampleWeight: CGFloat) {
-        for y in 0..<bitmap.pixelsHigh {
-            for x in 0..<bitmap.pixelsWide {
-                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                      color.alphaComponent > 0.08 else {
-                    continue
-                }
-
-                let saturation = color.saturationComponent
-                let brightness = color.brightnessComponent
-                guard brightness > 0.08 else {
-                    continue
-                }
-
-                let key = PaletteBucketKey(
-                    hue: Int((color.hueComponent * 12).rounded(.down)),
-                    saturation: Int((saturation * 4).rounded(.down)),
-                    brightness: Int((brightness * 4).rounded(.down))
-                )
-                let weight = max(0.1, saturation) * max(0.18, brightness)
-                buckets[key, default: PaletteBucket()].add(color: color, weight: weight * sampleWeight)
-            }
-        }
-    }
-
-    private static func distinctPaletteColors(_ candidates: [NSColor]) -> [NSColor] {
-        var selected: [NSColor] = []
-        for candidate in candidates {
-            guard selected.allSatisfy({ paletteDistance($0, candidate) >= 0.18 }) else {
-                continue
-            }
-            selected.append(candidate)
-            if selected.count == 3 {
-                break
-            }
-        }
-
-        if selected.isEmpty, let first = candidates.first {
-            selected.append(first)
-        }
-
-        while selected.count < 3, let base = selected.first {
-            selected.append(base.rotatingHue(by: CGFloat(selected.count) * 0.08))
-        }
-
-        return Array(selected.prefix(3))
-    }
-
-    static func backgroundMeshPalette(
-        palette: TagVisualBackgroundPalette?,
-        fallbackHex: String?
-    ) -> WorkDetailBackgroundPalette {
-        if let palette, palette.isValid {
-            let colors = palette.sourceHexColors.compactMap(NSColor.nyaehColor(hex:))
-            return WorkDetailBackgroundPalette(sourceColors: colors)
-        }
-        if let fallbackHex,
-           let color = NSColor.nyaehColor(hex: fallbackHex) {
-            return WorkDetailBackgroundPalette(sourceColors: [color])
-        }
-        return .white
-    }
-
-    private static func paletteDistance(_ lhs: NSColor, _ rhs: NSColor) -> CGFloat {
-        let hueDelta = abs(lhs.hueComponent - rhs.hueComponent)
-        let circularHueDelta = min(hueDelta, 1 - hueDelta)
-        return circularHueDelta * 1.5
-            + abs(lhs.saturationComponent - rhs.saturationComponent) * 0.5
-            + abs(lhs.brightnessComponent - rhs.brightnessComponent) * 0.35
-    }
-}
-
-struct TagVisualBackgroundPalette: Codable, Equatable, Sendable {
-    var version: Int
-    var sourceHexColors: [String]
-
-    init(sourceHexColors: [String], version: Int = TagVisualAssetService.backgroundPaletteVersion) {
-        self.version = version
-        self.sourceHexColors = sourceHexColors
-    }
-
-    var isValid: Bool {
-        version == TagVisualAssetService.backgroundPaletteVersion
-            && sourceHexColors.count == 3
-            && sourceHexColors.allSatisfy { NSColor.nyaehColor(hex: $0) != nil }
-    }
-}
-
-struct WorkDetailBackgroundPalette: Equatable {
-    var sourceColors: [NSColor]
-    var isWhiteFallback: Bool
-
-    static let white = WorkDetailBackgroundPalette(sourceColors: [.white, .white, .white], isWhiteFallback: true)
-
-    init(sourceColors: [NSColor]) {
-        var colors = sourceColors.compactMap { $0.usingColorSpace(.sRGB) }
-        colors = colors.isEmpty ? [.white] : colors
-        while colors.count < 3 {
-            let base = colors[colors.count % max(colors.count, 1)]
-            colors.append(base.rotatingHue(by: CGFloat(colors.count) * 0.08))
-        }
-        self.sourceColors = Array(colors.prefix(3))
-        self.isWhiteFallback = false
-    }
-
-    private init(sourceColors: [NSColor], isWhiteFallback: Bool) {
-        self.sourceColors = sourceColors
-        self.isWhiteFallback = isWhiteFallback
-    }
-
-    func baseColor(colorScheme: ColorScheme) -> NSColor {
-        switch colorScheme {
-        case .dark:
-            return NSColor(srgbRed: 0.055, green: 0.057, blue: 0.064, alpha: 1)
-        default:
-            return .white
-        }
-    }
-
-    func meshColors(colorScheme: ColorScheme) -> [NSColor] {
-        guard !isWhiteFallback else {
-            let base = baseColor(colorScheme: colorScheme)
-            return [base, base, base]
-        }
-
-        return sourceColors.map { sourceColor in
-            Self.adaptedColor(sourceColor, colorScheme: colorScheme)
-        }
-    }
-
-    private static func adaptedColor(_ sourceColor: NSColor, colorScheme: ColorScheme) -> NSColor {
-        let color = sourceColor.usingColorSpace(.sRGB) ?? sourceColor
-        switch colorScheme {
-        case .dark:
-            return NSColor(
-                calibratedHue: color.hueComponent,
-                saturation: min(max(color.saturationComponent * 0.48, 0.14), 0.46),
-                brightness: min(max(color.brightnessComponent * 0.32 + 0.12, 0.18), 0.40),
-                alpha: 1
-            )
-        default:
-            return NSColor(
-                calibratedHue: color.hueComponent,
-                saturation: min(max(color.saturationComponent * 0.55, 0.18), 0.48),
-                brightness: min(max(color.brightnessComponent * 0.42 + 0.52, 0.72), 0.94),
-                alpha: 1
-            )
-        }
-    }
-}
-
-private struct PaletteBucketKey: Hashable {
-    var hue: Int
-    var saturation: Int
-    var brightness: Int
-}
-
-private struct PaletteBucket {
-    private(set) var red: CGFloat = 0
-    private(set) var green: CGFloat = 0
-    private(set) var blue: CGFloat = 0
-    private(set) var weight: CGFloat = 0
-
-    mutating func add(color: NSColor, weight: CGFloat) {
-        red += color.redComponent * weight
-        green += color.greenComponent * weight
-        blue += color.blueComponent * weight
-        self.weight += weight
-    }
-
-    var averageColor: NSColor {
-        guard weight > 0 else {
-            return .white
-        }
-        return NSColor(
-            srgbRed: red / weight,
-            green: green / weight,
-            blue: blue / weight,
-            alpha: 1
-        )
-    }
-}
-
-private extension NSColor {
-    func rotatingHue(by amount: CGFloat) -> NSColor {
-        let color = usingColorSpace(.sRGB) ?? self
-        var hue = color.hueComponent + amount
-        while hue > 1 {
-            hue -= 1
-        }
-        return NSColor(
-            calibratedHue: hue,
-            saturation: color.saturationComponent,
-            brightness: color.brightnessComponent,
-            alpha: color.alphaComponent
-        )
+    static func backgroundMeshPalette(palette: ArtworkPalette?, fallbackHex: String?,
+                                      manual: Bool = false) -> WorkDetailBackgroundPalette {
+        if let palette, palette.isValid { return .init(raw: palette) }
+        guard let hex = fallbackHex, NSColor.nyaehColor(hex: hex) != nil else { return .white }
+        return .init(raw: .solid(hex), manual: manual)
     }
 }

@@ -103,7 +103,7 @@ struct TopicHeroCoverWallTests {
         #expect(visit.coverRequest(for: main, work: work, privacy: .off) == nil)
     }
 
-    @MainActor @Test func paletteComesFromAllCoversAndIgnoresGray() throws {
+    @MainActor @Test func palettePrefersColorAndKeepsMonochromeNeutral() throws {
         func sample(_ color: Color, _ width: CGFloat) throws -> LoadedCoverState {
             let image = try #require(ImageRenderer(content: color.frame(width: width, height: 50)).nsImage)
             return .init(image: image, path: "sample-\(width)", pixelBucket: 128)
@@ -116,7 +116,8 @@ struct TopicHeroCoverWallTests {
         let colors = palette.sourceHexColors.compactMap(NSColor.nyaehColor(hex:))
         #expect(colors.contains { $0.redComponent > $0.blueComponent + 0.4 })
         #expect(colors.contains { $0.blueComponent > $0.redComponent + 0.4 })
-        #expect(TagVisualAssetService.coverPalette(from: [gray]) == nil)
+        let neutral = try #require(TagVisualAssetService.coverPalette(from: [gray]))
+        #expect(!neutral.hasColor)
         #expect(TagVisualAssetService.coverPalette(from: [red, blue, gray]) == palette)
     }
 

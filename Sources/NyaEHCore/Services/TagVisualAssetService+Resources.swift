@@ -50,6 +50,7 @@ extension TagVisualAssetService {
             var profile = draft.profile
             let intro = profile.customIntro?.trimmingCharacters(in: .whitespacesAndNewlines)
             profile.customIntro = intro?.isEmpty == false ? intro : nil
+            var storedColors = [String: String]()
             var createdRevision = false
             var committed = false
             defer {
@@ -70,8 +71,11 @@ extension TagVisualAssetService {
                         try fileManager.createDirectory(at: folder, withIntermediateDirectories: false)
                         createdRevision = true
                     }
-                    return try storeEncodedImage(data: encoded, directoryRelativePath: revision, filename: filename,
-                        refreshHeroBlurCache: background, removesBackgroundSiblings: false).relativePath
+                    let stored = try storeEncodedImage(data: encoded, directoryRelativePath: revision, filename: filename,
+                        refreshHeroBlurCache: background, foregroundSource: tag.namespace == "parody" ? .logo : .portrait,
+                        removesBackgroundSiblings: false)
+                    storedColors[stored.relativePath] = stored.themeColorHex
+                    return stored.relativePath
                 }
             }
             profile.foregroundAssetPath = try store(draft.foreground, kind: .foreground, existing: previous?.foregroundAssetPath)
@@ -89,8 +93,13 @@ extension TagVisualAssetService {
             if profile.backgroundColorSource != .manual {
                 let candidates = [tag.namespace == "parody" ? profile.backgroundAssetPath : nil, profile.foregroundAssetPath]
                 let imageColor = candidates.lazy.compactMap { path -> String? in
-                    guard let path, let url = try? checkedURL(relativePath: path), let image = NSImage(contentsOf: url) else { return nil }
-                    return CoverThemeColorExtractor.themeColor(from: image)?.nyaehHexString
+                    guard let path else { return nil }
+                    if let hex = storedColors[path] { return hex }
+                    if path == profile.backgroundAssetPath,
+                       let palette = try? backgroundPalette(relativeBackgroundPath: path) { return palette.primary }
+                    guard let url = try? checkedURL(relativePath: path), let image = try? Data(contentsOf: url) else { return nil }
+                    let source: ArtworkSource = path == profile.backgroundAssetPath ? .background : (tag.namespace == "parody" ? .logo : .portrait)
+                    return ArtworkColorEngine.analyzeAsset(image, source: source)?.primary
                 }.first
                 profile.backgroundColorHex = imageColor ?? Self.generatedBackgroundHex(tagID: tag.id, rawValue: tag.rawValue)
                 profile.backgroundColorSource = imageColor == nil ? .generated : .image

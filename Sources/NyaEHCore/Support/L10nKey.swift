@@ -3,6 +3,37 @@
 import Foundation
 
 enum L10nKey: String, CaseIterable, Sendable {
+    case artStyle
+    case artNatural
+    case artVivid
+    case artImmersive
+    case artHelp
+    case artLab
+    case artOpen
+    case artDrop
+    case artSample
+    case artCover
+    case artWhite
+    case artLogo
+    case artPortrait
+    case artScenery
+    case artGray
+    case artWall
+    case artCandidates
+    case artFinal
+    case artPrevious
+    case artCurrent
+    case artWeight
+    case artChroma
+    case artLightness
+    case artStrength
+    case artCopy
+    case artCopied
+    case artHit
+    case artMiss
+    case artInvalid
+    case artTopic
+    case artTint
     case relPage
     case relCreation
     case relManage

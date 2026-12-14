@@ -47,8 +47,7 @@ actor WorkTopicAvatarCache {
     private func artwork(for request: WorkTopicAvatarRequest) throws -> CharacterTopicArtwork? {
         guard let entry = try entry(for: request) else { return nil }
         if let artwork = entry.artwork { return artwork }
-        let image = NSImage(cgImage: entry.image, size: .zero)
-        let artwork = CharacterTopicArtwork(image: entry.image, palette: TagVisualAssetService.palette(from: image))
+        let artwork = CharacterTopicArtwork(image: entry.image, palette: ArtworkColorEngine.analyze([entry.image], source: .portrait))
         try Task.checkCancellation()
         entry.artwork = artwork
         return artwork

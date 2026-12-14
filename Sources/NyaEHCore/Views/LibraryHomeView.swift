@@ -5,6 +5,7 @@ import SwiftUI
 private let homeContentPadding: CGFloat = 24
 
 struct LibraryHomeView: View {
+    @Environment(\.coverPrivacyRule) private var privacy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: HomeStore
     let pageIsActive: Bool
@@ -62,7 +63,7 @@ struct LibraryHomeView: View {
                     .init(color: .clear, location: 0.18)
                 ], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(.container, edges: .top)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tint)
+                .animation(reduceMotion || privacy.mode == .conceal ? nil : .easeInOut(duration: 0.22), value: tint)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }

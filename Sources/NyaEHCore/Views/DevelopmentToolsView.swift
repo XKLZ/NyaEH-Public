@@ -28,6 +28,8 @@ struct DevelopmentToolsView: View {
     @State private var readerLaunchID: UUID?
     @State private var readerLaunchState: ReaderLaunchState = .idle
 
+    @Environment(\.artworkStyle) private var artworkStyle
+    @State private var showsColors = false
     @State private var gallery: DevelopmentCardSamples?
 
     @State private var shelves: DevelopmentShelfSession?
@@ -61,6 +63,9 @@ struct DevelopmentToolsView: View {
                     if case .failed = readerLaunchState { readerStatus.padding(.horizontal) }
                 }
             } else { tools }
+        }
+        .sheet(isPresented: $showsColors) {
+            DevelopmentColorLab(localizer: localizer, initialStyle: artworkStyle)
         }
         .sheet(item: $topicPicker) { tab in
             UnifiedTopicPicker(tab: tab, store: topicStore, translatesTags: translatesTags, localizer: localizer) { tag in
@@ -109,6 +114,8 @@ struct DevelopmentToolsView: View {
                             .accessibilityIdentifier("unified.entry.character")
                     }
                 }
+                Button(localizer.string(.artLab), systemImage: "paintpalette") { showsColors = true }
+                    .accessibilityIdentifier("development.colors")
                 readerTestCard
             }
             .frame(maxWidth: 760, alignment: .leading)

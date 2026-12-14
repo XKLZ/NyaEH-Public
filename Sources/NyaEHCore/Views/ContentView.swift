@@ -224,6 +224,7 @@ struct ContentView: View {
         .onChange(of: baseDestination) { _, destination in
             if destination != .developmentTools { developmentTopic = nil }
         }
+        .environment(\.artworkStyle, preferences.artworkStyle)
         .environment(\.bookCardCatalog, store)
         .environment(\.bookCardFields, preferences.bookCardFields)
         .toolbar(removing: usesImmersiveToolbar ? .title : nil)

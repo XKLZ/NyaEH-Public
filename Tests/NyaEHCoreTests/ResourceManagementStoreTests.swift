@@ -141,6 +141,44 @@ struct ResourceManagementStoreTests {
         #expect(store.selectedID == f.tags.last?.id && store.character == nil)
     }
 
+    @Test func artworkPreviewAgreesWithCommittedAssetsAndFallsBackWithoutWrites() async throws {
+        let fixture = try Fixture()
+        let service = fixture.service
+        var tag = try #require(fixture.tags.first)
+        func png(_ sample: ColorLabSample) throws -> Data {
+            let image = try #require(sample.input().images.first)
+            return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        }
+        var draft = ResourceDraft(tag: tag)
+        draft.foreground = .replace(try png(.logo))
+        let logoProfile = try service.saveResource(draft)
+        let logoRequest = try #require(ArtworkAssetRequest(logoProfile))
+        let logo = try #require(await logoRequest.load(service: service))
+        #expect(logo.source == .logo)
+        #expect(logo.primary == logoProfile.backgroundColorHex)
+        let logoURL = try service.tagVisualAssetURL(relativePath: #require(logoProfile.foregroundAssetPath))
+        let preview = try ResourceEditorImage(bytes: Data(contentsOf: logoURL), foreground: true, logo: true)
+        #expect(logo == preview.palette)
+        tag.visualProfile = logoProfile
+        var edit = ResourceDraft(tag: tag)
+        edit.background = .replace(try png(.scenery))
+        let updated = try service.saveResource(edit)
+        let request = try #require(ArtworkAssetRequest(updated))
+        let background = try #require(await request.load(service: service))
+        #expect(background.source == .background)
+        #expect(background.primary == updated.backgroundColorHex)
+        let url = try service.tagVisualAssetURL(relativePath: #require(updated.backgroundAssetPath))
+        let displayed = try ResourceEditorImage(bytes: Data(contentsOf: url), foreground: false)
+        #expect(background == displayed.palette)
+        #expect(LoadedAssetPalette(request: logoRequest, palette: logo).value(for: request) == nil)
+        let failed = try #require(ArtworkAssetRequest(updated, failedBackground: true))
+        #expect(await failed.load(service: service) == logo)
+        var manual = updated
+        manual.backgroundColorSource = .manual
+        #expect(ArtworkAssetRequest(manual) == nil)
+        #expect(try fixture.profiles.profile(tagID: tag.id) == updated)
+    }
+
     @Test func imagePreparationNavigationAndUndo() async throws {
         let f = try Fixture()
         let store = try await f.open()
@@ -148,7 +186,8 @@ struct ResourceManagementStoreTests {
         let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        for x in 0..<8 { for y in 0..<8 { bitmap.setColor(.red, atX: x, y: y) } }
+        let red = NSColor(deviceRed: 1, green: 0, blue: 0, alpha: 1)
+        for x in 0..<8 { for y in 0..<8 { bitmap.setColor(red, atX: x, y: y) } }
         let image = try #require(bitmap.representation(using: .png, properties: [:]))
         store.edit { $0.profile.customIntro = "undo this" }
         store.undo()

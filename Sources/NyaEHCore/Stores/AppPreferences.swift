@@ -18,6 +18,10 @@ final class AppPreferences {
         }
     }
 
+    var artworkStyle: ArtworkStyle {
+        didSet { userDefaults.set(artworkStyle.rawValue, forKey: Keys.artworkStyle) }
+    }
+
     var themeMode: ThemeMode {
         didSet {
             userDefaults.set(themeMode.rawValue, forKey: Keys.themeMode)
@@ -593,6 +597,7 @@ final class AppPreferences {
            let data = try? JSONEncoder().encode(retainedSearches) {
             userDefaults.set(data, forKey: Keys.savedSearches)
         }
+        artworkStyle = ArtworkStyle(rawValue: userDefaults.string(forKey: Keys.artworkStyle) ?? "") ?? .vivid
         themeMode = ThemeMode(rawValue: userDefaults.string(forKey: Keys.themeMode) ?? "") ?? .system
         accentColorMode = AppAccentColor(rawValue: userDefaults.string(forKey: Keys.accentColorMode) ?? "") ?? .blue
         customAccentColorHex = NSColor.nyaehColor(hex: userDefaults.string(forKey: Keys.customAccentColorHex) ?? "")?.nyaehHexString ?? "#0A84FFFF"
@@ -737,6 +742,7 @@ final class AppPreferences {
     }
 
     private enum Keys {
+        static let artworkStyle = "NyaEH.artworkStyle"
         static let themeMode = "NyaEH.themeMode"
         static let accentColorMode = "NyaEH.accentColor.mode"
         static let customAccentColorHex = "NyaEH.accentColor.customHex"

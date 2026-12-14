@@ -6816,7 +6816,7 @@ struct SQLiteLibraryBookRepositoryTests {
         #expect(single.meshColors(colorScheme: .light).count == 3)
         #expect(single.meshColors(colorScheme: .light).allSatisfy { $0.brightnessComponent >= 0.72 })
         #expect(single.meshColors(colorScheme: .light).allSatisfy { $0.saturationComponent >= 0.18 })
-        #expect(single.meshColors(colorScheme: .dark).allSatisfy { $0.brightnessComponent < 0.42 })
+        #expect(single.meshColors(colorScheme: .dark).allSatisfy { ArtworkThemeResolver.contrast(.white, $0) >= 4.5 })
 
         let palette = TagVisualBackgroundPalette(sourceHexColors: ["#FF0000FF", "#00FF00FF", "#0000FFFF"])
         let mesh = TagVisualAssetService.backgroundMeshPalette(palette: palette, fallbackHex: nil)
@@ -6825,7 +6825,7 @@ struct SQLiteLibraryBookRepositoryTests {
         #expect(lightColors.count == 3)
         #expect(darkColors.count == 3)
         #expect(lightColors.allSatisfy { $0.brightnessComponent > 0.70 })
-        #expect(darkColors.allSatisfy { $0.brightnessComponent < 0.42 })
+        #expect(darkColors.allSatisfy { ArtworkThemeResolver.contrast(.white, $0) >= 4.5 })
         #expect(Set(darkColors.map { round($0.hueComponent * 100) }).count > 1)
     }
 

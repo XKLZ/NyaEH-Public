@@ -68,6 +68,17 @@ struct ResourcePreviewScene {
     let background: ResourceEditorImage?
     let covers: TopicHeroCoverArtwork?
     let privacy: CoverPrivacyRule
+    var inheritedPalette: ArtworkPalette?
+
+    var workPalette: ArtworkPalette? { isCharacter ? inheritedPalette : (background?.palette ?? foreground?.palette) }
+
+    var automaticHex: String? {
+        if isCharacter, let color = foreground?.palette?.primary { return color }
+        if isCharacter, let work = store.work?.work.visualProfile, work.backgroundColorSource == .manual {
+            return work.backgroundColorHex
+        }
+        return ArtworkColorEngine.workPalette(asset: workPalette, covers: covers?.palette)?.primary
+    }
 
     var isCharacter: Bool { draft.tag.namespace == "character" }
     var layout: TagSummaryCardLayout { isCharacter ? .characterPortrait : .landscape }
@@ -122,7 +133,8 @@ struct ResourceEditorPreview: View {
                 TopicBackground(page: scene.isCharacter ? .character : .overview,
                                 profile: scene.isCharacter ? scene.store.work?.work.visualProfile : profile,
                                 portrait: scene.isCharacter ? scene.foreground?.palette : nil,
-                                covers: scene.covers?.palette, characterProfile: scene.isCharacter ? profile : nil)
+                                covers: scene.covers?.palette, characterProfile: scene.isCharacter ? profile : nil,
+                                workPalette: scene.workPalette)
             } else {
                 Color(nsColor: .windowBackgroundColor)
             }

@@ -34,7 +34,10 @@ struct TopicHeroCoverRequest: Equatable, Sendable {
             if covers.count == Self.limit { break }
         }
         guard !covers.isEmpty, !Task.isCancelled else { return nil }
-        let palette = TagVisualAssetService.coverPalette(from: covers)
+        let ready = covers
+        let palette = await ArtworkColorCache.shared.load(.wall(ready.map(\.path))) {
+            return { TagVisualAssetService.coverPalette(from: ready) }
+        }
         guard !Task.isCancelled else { return nil }
         return TopicHeroCoverArtwork(request: self, covers: covers, palette: palette)
     }
@@ -69,24 +72,30 @@ extension UnifiedTopicVisit {
 struct TopicBackground: View {
     let palette: TagVisualBackgroundPalette?
     let fallback: String?
+    let manual: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.coverPrivacyRule) private var privacy
 
     init(page: UnifiedTopicSubpage, profile: TagVisualProfile?, portrait: TagVisualBackgroundPalette?,
-         covers: TagVisualBackgroundPalette?, characterProfile: TagVisualProfile? = nil) {
+         covers: TagVisualBackgroundPalette?, characterProfile: TagVisualProfile? = nil,
+         workPalette: ArtworkPalette? = nil) {
         if page == .character, characterProfile?.backgroundColorSource == .manual,
            let color = characterProfile?.backgroundColorHex, NSColor.nyaehColor(hex: color) != nil {
+            manual = true
             fallback = color
             palette = nil
             return
         }
         fallback = profile?.backgroundColorHex
         if page == .character, let portrait, portrait.isValid {
+            manual = false
             palette = portrait
         } else if profile?.backgroundColorSource == .manual, let fallback, NSColor.nyaehColor(hex: fallback) != nil {
+            manual = true
             palette = nil
         } else {
-            palette = covers
+            manual = false
+            palette = ArtworkColorEngine.workPalette(asset: workPalette, covers: covers)
         }
     }
 
@@ -94,7 +103,7 @@ struct TopicBackground: View {
         let colors = palette?.sourceHexColors ?? [fallback ?? ""]
         ZStack {
             WorkDetailMeshBackground(palette: TagVisualAssetService.backgroundMeshPalette(
-                palette: palette, fallbackHex: fallback))
+                palette: palette, fallbackHex: fallback, manual: manual))
                 .id(colors)
                 .transition(.opacity)
         }

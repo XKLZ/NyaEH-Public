@@ -34,8 +34,9 @@ struct BookDetailView: View {
     @State private var deleteBookConfirmationCode = DeleteBookConfirmationCode.generate()
     @State private var activeTagExplanation: ActiveTagExplanation?
     @State private var tagPillFrames: [Tag.DatabaseID: CGRect] = [:]
-    @State private var resolvedThemeColors: [LibraryBook.ID: NSColor] = [:]
-    @State private var displayedBackgroundThemeColor = BookDetailThemeColorPolicy.safeFallbackColor
+    @Environment(\.artworkStyle) private var style
+    @Environment(\.colorScheme) private var scheme
+    @State private var displayedPalette = ArtworkPalette.solid(BookDetailThemeColorPolicy.safeFallbackColor.nyaehHexString)
     @State private var heroTitleColumnHeight = BookDetailHeroMotionMetrics.defaultExpandedTitleColumnHeight
     @State private var readerLauncher = BookReaderLauncher()
     // 详情页会在导航转场后再挂载重内容；session token 防止旧异步任务在用户切到另一本书后回写状态。
@@ -95,7 +96,9 @@ struct BookDetailView: View {
     }
 
     private func detailContent(for book: LibraryBook) -> some View {
-        let themeColor = Color(nsColor: themeColor(for: book))
+        let palette = CoverThemeColorCache.shared.cachedPalette(coverPath: book.coverPath) ?? displayedPalette
+        let artwork = ArtworkThemeResolver.theme(palette, style: style, scheme: scheme, usage: .detail)
+        let themeColor = Color(nsColor: artwork.accent)
         let title = BookTitleFormatter.displayTitle(for: book, mode: activeTitleMode)
         let groups = BookDetailTagOrganizer.groups(from: displayTags)
         let readingState = store.catalog.readingState(for: book)
@@ -105,7 +108,7 @@ struct BookDetailView: View {
             book: book,
             title: title,
             titleMode: activeTitleMode,
-            themeColor: themeColor,
+            artwork: artwork,
             localizer: localizer,
             titleColumnHeight: heroTitleColumnHeight,
             readingActionTitleKey: readingActionTitleKey,
@@ -165,16 +168,12 @@ struct BookDetailView: View {
             let session = detailSession
             // 封面主题色解析可能触发图片解码，必须在回写前检查 session，避免旧书的颜色闪到新详情页。
             let resolution = await CoverThemeColorCache.shared.resolveColor(coverPath: book.coverPath)
-            guard isCurrentDetailSession(session, bookID: book.id) else {
+            guard !Task.isCancelled, isCurrentDetailSession(session, bookID: book.id) else {
                 NavigationPerformanceTracer.bookDetailStaleTaskSkipped(bookID: book.id, taskName: "themeColor")
                 return
             }
-            let stableColor = BookDetailThemeColorPolicy.stableResolvedColor(
-                cachedColor: CoverThemeColorCache.shared.cachedColor(coverPath: book.coverPath)
-            )
             withAnimation(BookDetailThemeColorPolicy.backgroundCrossfadeAnimation) {
-                resolvedThemeColors[book.id] = stableColor
-                displayedBackgroundThemeColor = stableColor
+                displayedPalette = resolution.palette ?? .solid(BookDetailThemeColorPolicy.safeFallbackColor.nyaehHexString)
             }
             NavigationPerformanceTracer.themeColorDidResolve(
                 bookID: book.id,
@@ -581,14 +580,6 @@ struct BookDetailView: View {
                 )
             }
         }
-    }
-
-    private func themeColor(for book: LibraryBook) -> NSColor {
-        BookDetailThemeColorPolicy.displayColor(
-            resolvedColor: resolvedThemeColors[book.id],
-            cachedColor: CoverThemeColorCache.shared.cachedColor(coverPath: book.coverPath),
-            currentStableColor: displayedBackgroundThemeColor
-        )
     }
 
     private func metadataFetchControls(for book: LibraryBook) -> some View {
@@ -1193,29 +1184,6 @@ enum DeleteBookConfirmationCode {
     }
 }
 
-private struct BookDetailBackground: View {
-    let themeColor: Color
-
-    var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(.background)
-
-            LinearGradient(
-                colors: [
-                    themeColor.opacity(0.26),
-                    themeColor.opacity(0.08),
-                    Color.clear
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
-        }
-        .ignoresSafeArea(.container, edges: .top)
-    }
-}
-
 enum BookDetailStickyHeaderMetrics {
     static let startOffset: CGFloat = 0
     static let collapseDistance: CGFloat = 220
@@ -1677,7 +1645,8 @@ private struct BookDetailScrollChrome<Content: View, Overlay: View>: View {
     let book: LibraryBook
     let title: String
     let titleMode: BookTitleDisplayMode
-    let themeColor: Color
+    let artwork: ArtworkTheme
+    var themeColor: Color { Color(nsColor: artwork.accent) }
     let localizer: AppLocalizer
     let titleColumnHeight: CGFloat
     let readingActionTitleKey: L10nKey
@@ -1700,7 +1669,7 @@ private struct BookDetailScrollChrome<Content: View, Overlay: View>: View {
         book: LibraryBook,
         title: String,
         titleMode: BookTitleDisplayMode,
-        themeColor: Color,
+        artwork: ArtworkTheme,
         localizer: AppLocalizer,
         titleColumnHeight: CGFloat,
         readingActionTitleKey: L10nKey,
@@ -1718,7 +1687,7 @@ private struct BookDetailScrollChrome<Content: View, Overlay: View>: View {
         self.book = book
         self.title = title
         self.titleMode = titleMode
-        self.themeColor = themeColor
+        self.artwork = artwork
         self.localizer = localizer
         self.titleColumnHeight = titleColumnHeight
         self.readingActionTitleKey = readingActionTitleKey
@@ -1792,7 +1761,8 @@ private struct BookDetailScrollChrome<Content: View, Overlay: View>: View {
                 onTitleColumnHeightChange(height)
             }
             .background {
-                BookDetailBackground(themeColor: themeColor)
+                ArtworkBackdrop(theme: artwork, usage: .detail)
+                    .ignoresSafeArea(.container, edges: .top)
                     .animation(contentReplacementAnimation, value: book.id)
             }
         }

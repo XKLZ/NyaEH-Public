@@ -1,96 +1,132 @@
-// 本文件提供 CoverThemeColorExtractor 支撑工具，承载格式化、环境值、缓存或本地化等横切逻辑。
-
 import AppKit
-import SwiftUI
+import Synchronization
+
+/// Keys use immutable cover paths (content hashes) or revision-specific TagAssets paths.
+/// A style change only re-renders the raw colors.
+final class ArtworkColorCache: Sendable {
+    enum Key: Hashable, Sendable {
+        case cover(String)
+        case wall([String])
+        case asset(String, Int64, ArtworkSource)
+    }
+    private struct Flight {
+        let id = UUID()
+        let task: Task<ArtworkPalette?, Never>
+        var waiters: Set<UUID> = []
+    }
+    private struct State {
+        var values: [Key: ArtworkPalette] = [:]
+        var order: [Key] = []
+        var flights: [Key: Flight] = [:]
+    }
+    static let shared = ArtworkColorCache()
+    private static let workers = CoverDecodeScheduler(maxConcurrentDecodes: 2)
+    private let state = Mutex(State())
+    private let capacity: Int
+
+    init(capacity: Int = 256) { self.capacity = max(1, capacity) }
+
+    func cached(_ key: Key) -> ArtworkPalette? {
+        state.withLock { $0.values[key] }
+    }
+
+    func load(_ key: Key, prepare: @escaping @Sendable () async -> (@Sendable () -> ArtworkPalette?)) async -> ArtworkPalette? {
+        guard !Task.isCancelled else { return nil }
+        let waiter = UUID()
+        let selection: (ArtworkPalette?, Flight?) = state.withLock { state in
+            if let value = state.values[key] { return (value, nil) }
+            if state.flights[key] == nil {
+                state.flights[key] = Flight(task: Task.detached(priority: .utility) {
+                    let operation = await prepare()
+                    guard !Task.isCancelled else { return nil }
+                    return await Self.workers.run(operation) ?? nil
+                })
+            }
+            state.flights[key]?.waiters.insert(waiter)
+            return (nil, state.flights[key])
+        }
+        guard let flight = selection.1 else { return selection.0 }
+        return await withTaskCancellationHandler {
+            let result = await flight.task.value
+            guard !Task.isCancelled, !flight.task.isCancelled else { return nil }
+            state.withLock { state in
+                guard state.flights[key]?.id == flight.id else { return }
+                state.flights[key] = nil
+                if let result {
+                    if state.order.count >= capacity { state.values[state.order.removeFirst()] = nil }
+                    state.values[key] = result
+                    state.order.append(key)
+                }
+            }
+            return result
+        } onCancel: {
+            let orphan = self.state.withLock { state in
+                guard state.flights[key]?.id == flight.id else { return false }
+                state.flights[key]?.waiters.remove(waiter)
+                guard state.flights[key]?.waiters.isEmpty == true else { return false }
+                state.flights[key] = nil
+                return true
+            }
+            if orphan { flight.task.cancel() }
+        }
+    }
+
+    func waiterCount(_ key: Key) -> Int {
+        state.withLock { $0.flights[key]?.waiters.count ?? 0 }
+    }
+
+    func removeAll() {
+        let tasks = state.withLock { state in
+            let tasks = state.flights.values.map(\.task)
+            state = State()
+            return tasks
+        }
+        for task in tasks { task.cancel() }
+    }
+}
 
 enum CoverThemeColorExtractor {
     static let fallbackColor = NSColor.controlAccentColor
 
     static func themeColor(for book: LibraryBook) -> NSColor {
-        guard let coverPath = book.coverPath else {
-            return fallbackColor
-        }
-
-        return themeColor(coverPath: coverPath) ?? fallbackColor
+        book.coverPath.flatMap(themeColor(coverPath:)) ?? fallbackColor
     }
 
     static func themeColor(coverPath: String) -> NSColor? {
-        guard let image = NSImage(contentsOfFile: coverPath) else {
-            return nil
-        }
-
-        return themeColor(from: image)
+        CoverImageLoader.decode(path: coverPath, maximumPixelSize: 128).flatMap { themeColor(from: $0.image) }
     }
 
     static func themeColor(from image: NSImage) -> NSColor? {
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return nil
-        }
-
-        let width = 1
-        let height = 1
-        var pixel = [UInt8](repeating: 0, count: 4)
-        guard let context = CGContext(
-            data: &pixel,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return nil
-        }
-
-        context.interpolationQuality = .medium
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-        let red = CGFloat(pixel[0]) / 255
-        let green = CGFloat(pixel[1]) / 255
-        let blue = CGFloat(pixel[2]) / 255
-        let alpha = CGFloat(pixel[3]) / 255
-        guard alpha > 0.05 else {
-            return nil
-        }
-
-        return NSColor(
-            calibratedHue: NSColor(calibratedRed: red, green: green, blue: blue, alpha: 1).hueComponent,
-            saturation: max(0.28, NSColor(calibratedRed: red, green: green, blue: blue, alpha: 1).saturationComponent),
-            brightness: max(0.38, NSColor(calibratedRed: red, green: green, blue: blue, alpha: 1).brightnessComponent),
-            alpha: 1
-        )
+        ArtworkColorEngine.analyze(image, source: .cover)?.primary.flatMap(NSColor.nyaehColor(hex:))
     }
 }
 
 struct CoverThemeColorResolution: Equatable {
-    let color: NSColor
+    let palette: ArtworkPalette?
     let cacheHit: Bool
     let costMilliseconds: Double
+    var color: NSColor {
+        palette?.primary.flatMap(NSColor.nyaehColor(hex:)) ?? CoverThemeColorExtractor.fallbackColor
+    }
 }
 
-final class CoverThemeColorCache: @unchecked Sendable {
-    static let shared = CoverThemeColorCache()
-
+final class CoverThemeColorCache: Sendable {
+    static let shared = CoverThemeColorCache(cache: .shared)
     typealias Resolver = @Sendable (String) -> String?
+    private let resolver: Resolver?
+    private let cache: ArtworkColorCache
 
-    private let lock = NSLock()
-    private let resolver: Resolver
-    private var colorHexByCoverPath: [String: String] = [:]
-
-    init(resolver: @escaping Resolver = { coverPath in
-        CoverThemeColorExtractor.themeColor(coverPath: coverPath)?.nyaehHexString
-    }) {
+    init(cache: ArtworkColorCache = ArtworkColorCache(), resolver: Resolver? = nil) {
+        self.cache = cache
         self.resolver = resolver
     }
 
+    func cachedPalette(coverPath: String?) -> ArtworkPalette? {
+        coverPath.flatMap { cache.cached(.cover($0)) }
+    }
+
     func cachedColor(coverPath: String?) -> NSColor? {
-        guard let coverPath else {
-            return nil
-        }
-        lock.lock()
-        let hex = colorHexByCoverPath[coverPath]
-        lock.unlock()
-        return hex.flatMap(NSColor.nyaehColor(hex:))
+        cachedPalette(coverPath: coverPath)?.primary.flatMap(NSColor.nyaehColor(hex:))
     }
 
     func fallbackColor(coverPath: String?) -> NSColor {
@@ -98,40 +134,20 @@ final class CoverThemeColorCache: @unchecked Sendable {
     }
 
     func resolveColor(coverPath: String?) async -> CoverThemeColorResolution {
-        guard let coverPath else {
-            return CoverThemeColorResolution(color: CoverThemeColorExtractor.fallbackColor, cacheHit: true, costMilliseconds: 0)
+        let cached = cachedPalette(coverPath: coverPath)
+        guard let coverPath, cached == nil else {
+            return .init(palette: cached, cacheHit: true, costMilliseconds: 0)
         }
-
-        if let cached = cachedColor(coverPath: coverPath) {
-            return CoverThemeColorResolution(color: cached, cacheHit: true, costMilliseconds: 0)
+        let start = ContinuousClock.now
+        let palette = await cache.load(.cover(coverPath)) { [resolver] in
+            if let resolver { return { resolver(coverPath).map(ArtworkPalette.solid) } }
+            let cover = await CoverImageLoader.shared.loadedImage(for: coverPath, targetPixelSize: 128)
+            return { cover.flatMap { ArtworkColorEngine.analyze($0.image, source: .cover) } }
         }
-
-        let startedAt = ContinuousClock.now
-        let resolver = resolver
-        let hex = await Task.detached(priority: .utility) {
-            resolver(coverPath)
-        }.value
-        let components = startedAt.duration(to: .now).components
-        let cost = Double(components.seconds) * 1_000
-            + Double(components.attoseconds) / 1_000_000_000_000_000
-        let color = hex.flatMap(NSColor.nyaehColor(hex:)) ?? CoverThemeColorExtractor.fallbackColor
-
-        if let hex {
-            store(hex: hex, coverPath: coverPath)
-        }
-
-        return CoverThemeColorResolution(color: color, cacheHit: false, costMilliseconds: cost)
+        let elapsed = start.duration(to: .now).components
+        let cost = Double(elapsed.seconds)*1_000 + Double(elapsed.attoseconds)/1e15
+        return .init(palette: palette, cacheHit: false, costMilliseconds: cost)
     }
 
-    func removeAll() {
-        lock.lock()
-        colorHexByCoverPath.removeAll()
-        lock.unlock()
-    }
-
-    private func store(hex: String, coverPath: String) {
-        lock.lock()
-        colorHexByCoverPath[coverPath] = hex
-        lock.unlock()
-    }
+    func removeAll() { cache.removeAll() }
 }

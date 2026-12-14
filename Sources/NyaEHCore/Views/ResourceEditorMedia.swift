@@ -19,7 +19,7 @@ enum ResourceEditorSource: Equatable, Sendable {
     }
 
     @MainActor
-    func load(store: ResourceManagementStore, foreground: Bool) async -> ResourceEditorImage? {
+    func load(store: ResourceManagementStore, foreground: Bool, logo: Bool = false) async -> ResourceEditorImage? {
         let service = store.catalog.resourceService
         return try? await Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
@@ -29,7 +29,7 @@ enum ResourceEditorSource: Equatable, Sendable {
                 bytes = try Data(contentsOf: service.tagVisualAssetURL(relativePath: path))
             case .replacement(let data): bytes = data
             }
-            return try ResourceEditorImage(bytes: bytes, foreground: foreground)
+            return try ResourceEditorImage(bytes: bytes, foreground: foreground, logo: logo)
         }.cancellableValue
     }
 }
@@ -49,17 +49,12 @@ struct ResourceEditorImage: Sendable {
         return "\(original.width) × \(original.height) · \(format) · \(size)"
     }
 
-    init(bytes: Data, foreground: Bool) throws {
+    init(bytes: Data, foreground: Bool, logo: Bool = false) throws {
         try Task.checkCancellation()
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
               let identifier = CGImageSourceGetType(source), let type = UTType(identifier as String),
               type.conforms(to: .image),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceThumbnailMaxPixelSize: 2048,
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true
-              ] as CFDictionary), CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+              let image = ArtworkColorEngine.displayImage(source)
         else { throw NyaEHError.tagVisualAssetInvalid }
         self.bytes = bytes
         self.type = type
@@ -67,10 +62,10 @@ struct ResourceEditorImage: Sendable {
         if foreground {
             guard let cropped = try WorkTopicAvatarCache.croppedPortrait(image) else { throw NyaEHError.tagVisualAssetInvalid }
             display = cropped
-            palette = TagVisualAssetService.palette(from: NSImage(cgImage: cropped, size: .zero))
+            palette = ArtworkColorEngine.analyze([logo ? image : cropped], source: logo ? .logo : .portrait)
         } else {
             display = image
-            palette = nil
+            palette = ArtworkColorEngine.analyze([image], source: .background)
         }
     }
 }

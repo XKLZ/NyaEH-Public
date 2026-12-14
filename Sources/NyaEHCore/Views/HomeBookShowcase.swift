@@ -26,7 +26,10 @@ struct HomeBookShowcase: View {
     @State private var visible = false
     @State private var groupHover = HomeShowcaseHover()
     @State private var tagPreview: LibraryBook.ID?
-    @State private var coverColor: HomeShowcaseResult<String, NSColor>?
+    @Environment(\.coverPrivacyRule) private var privacy
+    @Environment(\.artworkStyle) private var style
+    @Environment(\.colorScheme) private var scheme
+    @State private var coverColor: HomeShowcaseResult<String, ArtworkPalette>?
 
     var body: some View {
         if let current = books.resolve(selected), let book = books.book(for: current) {
@@ -72,9 +75,10 @@ struct HomeBookShowcase: View {
         let inset: CGFloat = width < 800 ? 14 : 24
         let coverWidth = min(width * 0.30, height * 0.77)
         let title = BookTitleFormatter.displayTitle(for: book, mode: titleMode)
-        let path = book.coverPath
-        let cached = path.flatMap { CoverThemeColorCache.shared.cachedColor(coverPath: $0) ?? coverColor?.value(for: $0) }
-        let tint = cached.map { Color(nsColor: $0) } ?? accent
+        let path = ArtworkColorEngine.homeSource(book.coverPath, privacy: privacy.mode)
+        let cached = path.flatMap { CoverThemeColorCache.shared.cachedPalette(coverPath: $0) ?? coverColor?.value(for: $0) }
+        let theme = cached.map { ArtworkThemeResolver.theme($0, style: style, scheme: scheme, usage: .home) }
+        let tint = theme.map { Color(nsColor: $0.accent) } ?? accent
         let controlsWidth = max(1, width - coverWidth - inset * 2)
         let selectorWidth = min(310, controlsWidth * 0.59)
         return HStack(spacing: 0) {
@@ -104,16 +108,16 @@ struct HomeBookShowcase: View {
         }
         .frame(width: width, height: height)
         .background {
-            HomePanelBackground(tint: tint, symbol: selection.group.backgroundSymbol)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: tint)
+            HomePanelBackground(tint: tint, symbol: selection.group.backgroundSymbol, theme: theme)
+                .animation(reduceMotion || privacy.mode == .conceal ? nil : .easeInOut(duration: 0.22), value: tint)
         }
         .modifier(HomePanelSurface())
-        .preference(key: HomeToolbarTint.self, value: tint)
+        .preference(key: HomeToolbarTint.self, value: theme.map { Color(nsColor: $0.primary) } ?? accent)
         .task(id: path) {
             guard let path else { coverColor = nil; return }
             let cache = CoverThemeColorCache.shared
-            if cache.cachedColor(coverPath: path) == nil { _ = await cache.resolveColor(coverPath: path) }
-            guard !Task.isCancelled, let color = cache.cachedColor(coverPath: path) else { return }
+            if cache.cachedPalette(coverPath: path) == nil { _ = await cache.resolveColor(coverPath: path) }
+            guard !Task.isCancelled, let color = cache.cachedPalette(coverPath: path) else { return }
             coverColor = .init(key: path, value: color)
         }
     }

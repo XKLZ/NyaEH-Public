@@ -18,6 +18,9 @@ struct GeneralSettingsPane: View {
             }.setting(.theme)
 
             AccentColorSettingsRows(preferences: preferences, localizer: localizer)
+            ArtworkStyleRow(style: $preferences.artworkStyle, localizer: localizer)
+                .accessibilityElement(children: .contain)
+                .setting(.artStyle)
         }
 
         Section {
@@ -160,5 +163,40 @@ private struct AccentColorButton: View {
         .buttonStyle(.plain)
         .help(title)
         .accessibilityLabel(title)
+    }
+}
+
+private struct ArtworkStyleRow: View {
+    @Binding var style: ArtworkStyle
+    let localizer: AppLocalizer
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let palette = ArtworkPalette(sourceHexColors: ["#146AD9", "#16B8AC", "#9154C8"])
+        VStack(alignment: .leading, spacing: 9) {
+            Text(localizer.string(.artStyle))
+            HStack(spacing: 12) {
+                ForEach(ArtworkStyle.allCases, id: \.self) { option in
+                    Button {
+                        style = option
+                    } label: {
+                        VStack(spacing: 6) {
+                            ArtworkBackdrop(theme: ArtworkThemeResolver.theme(palette, style: option, scheme: scheme, usage: .topic),
+                                            usage: .topic)
+                                .frame(height: 48).clipShape(.rect(cornerRadius: 9))
+                                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(style == option ? Color.accentColor : .secondary.opacity(0.2), lineWidth: style == option ? 2 : 1) }
+                            HStack(spacing: 4) {
+                                if style == option { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
+                                Text(localizer.string(option.title))
+                            }.font(.callout)
+                        }.contentShape(.rect)
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel(localizer.string(option.title))
+                        .accessibilityAddTraits(style == option ? .isSelected : [])
+                        .accessibilityIdentifier("artwork-style-" + option.rawValue)
+                }
+            }
+            Text(localizer.string(.artHelp)).font(.caption).foregroundStyle(.secondary)
+        }.padding(.vertical, 5)
     }
 }

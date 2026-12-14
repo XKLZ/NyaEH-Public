@@ -5,6 +5,21 @@ import Testing
 
 @Suite("Settings navigation and shortcuts")
 struct SettingsNavigationTests {
+    @Test @MainActor func artworkStyleUsesOnlyItsHostPreferences() throws {
+        let domain = TestRunResources.newDefaultsDomain()
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        func preferences() -> AppPreferences {
+            AppPreferences(userDefaults: defaults, credentialStore: SettingsTestCredentials(),
+                           applicationLanguageDefaults: defaults, applicationLanguageDomain: domain)
+        }
+        #expect(preferences().artworkStyle == .vivid)
+        preferences().artworkStyle = .immersive
+        #expect(preferences().artworkStyle == .immersive)
+        defaults.set("unknown", forKey: "NyaEH.artworkStyle")
+        #expect(preferences().artworkStyle == .vivid)
+    }
+
     @Test @MainActor func paneSizesWithoutOpeningAWindow() throws {
         let domain = TestRunResources.newDefaultsDomain()
         let defaults = try #require(UserDefaults(suiteName: domain))
@@ -96,6 +111,10 @@ struct SettingsNavigationTests {
     @Test(arguments: AppLanguage.concreteLanguages)
     func localizedItems(language: AppLanguage) {
         let localizer = AppLocalizer(language: language)
+        for style in ArtworkStyle.allCases {
+            #expect(items().contains { $0.key == .artStyle && $0.matches(localizer.string(style.title), localizer: localizer) })
+        }
+        #expect(!items().contains { $0.key == .artLab })
         for item in items() {
             #expect(item.matches(localizer.string(item.key), localizer: localizer))
             #expect(item.matches(localizer.string(item.page.title), localizer: localizer))
