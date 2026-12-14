@@ -6,6 +6,32 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/XKLZ/NyaEH-Public/releases</link>
     <description>Signed updates for the public edition of NyaEH.</description>
     <item>
+      <title>NyaEH 1.6.7</title>
+      <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.7</link>
+      <description>&lt;p&gt;在首页随机抽一本漫画，也可以为喜欢的作品和角色布置专题页。&lt;/p&gt;
+&lt;h3&gt;新增&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;随便看看&lt;/strong&gt;：点击首页的骰子随机选书。揭晓后按空格再抽一本，按回车开始或继续阅读。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;专题资源&lt;/strong&gt;：在「管理 → 资源」按缺少的素材筛选作品和角色，补充 Logo、背景图、立绘和介绍，保存前可预览构图。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;关系管理&lt;/strong&gt;：核对作者与社团、作品与角色的关联依据，批量确认或排除关系，也可为单个漫画版本指定角色归属。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;改进&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;系列与版本&lt;/strong&gt;：批量调整阅读顺序，并排对比不同版本的封面、语言、页数和标签，确认推荐前可先预览。收藏移至「类别 → 收藏」。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;自动取色&lt;/strong&gt;：在「设置 → 通用」选择自然、鲜明或沉浸风格，首页、漫画详情和专题会同步应用。&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h3&gt;升级提示&lt;/h3&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;书库备份&lt;/strong&gt;：首次启动会将书库数据库升级至 v27。建议更新前在「设置 → 备份与恢复」手动导出备份，请勿用旧版打开升级后的书库。&lt;/li&gt;
+&lt;/ul&gt;</description>
+      <pubDate>Mon, 14 Dec 2026 13:17:37 +0000</pubDate>
+      <sparkle:version>167</sparkle:version>
+      <sparkle:shortVersionString>1.6.7</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/XKLZ/NyaEH-Public/releases/download/1.6.7/NyaEH-Public-1.6.7-167.app.zip" length="12260409" type="application/octet-stream" sparkle:edSignature="v/LYJ6GyqqbIvWbBduNzw5lEfJLOQWTzw2xTXOGj0R2AraId9Efpf0kejYSMVjnxGXyrQ2OLpw0cVY2JVpkFBA=="></enclosure>
+    </item>
+    <item>
       <title>NyaEH 1.6.6</title>
       <link>https://github.com/XKLZ/NyaEH-Public/releases/tag/1.6.6</link>
       <description>&lt;p&gt;现在可以在 NyaEH 里按文件夹浏览漫画、整理原件，也能直接搜索设置和快捷键。&lt;/p&gt;
@@ -141,6 +167,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: bBAJ2kIZPfUdW7Okjs2f7UatTkVszZ80WdsP7lKz/8wfs3h6J/6nJS2R0R0Okfobq53VIl8MhAtvSuoyvyfeDw==
-length: 11754
+edSignature: vV60FUOQamW0KH7HP0pwG3sIxrqzwi3F9KkHzIJzOYAx4EGVF0c7dJ32RdjZRXcm9S+6jPM6+rle23gNLAuRBw==
+length: 13997
 -->
