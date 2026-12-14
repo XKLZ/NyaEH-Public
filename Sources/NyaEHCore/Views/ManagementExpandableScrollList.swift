@@ -12,6 +12,7 @@ struct ManagementExpandableScrollList<Item: Identifiable, Row: View, Preview: Vi
     let items: [Item]
     let context: ManagementExpansionContext
     var usesGlassPreview = false
+    var anchor: Binding<Item.ID?> = .constant(nil)
     @ViewBuilder let row: (Item, ManagementCardExpansionState, ManagementCardExpansionController<Item.ID>) -> Row
 
     @ViewBuilder let preview: (Item) -> Preview
@@ -49,10 +50,12 @@ struct ManagementExpandableScrollList<Item: Identifiable, Row: View, Preview: Vi
                         }
                 }
             }
+            .scrollTargetLayout()
             .padding(.vertical, 2)
             // The list reads the expanded IDs so its layout and row transitions share a transaction.
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expansion.expandedIDs)
         }
+        .scrollPosition(id: anchor)
         .background(ManagementPreviewLifetime(presenter: presenter))
         .onScrollPhaseChange { _, phase in
             expansion.setScrolling(phase != .idle, pointerLocation: NSEvent.mouseLocation)
@@ -65,7 +68,8 @@ struct ManagementExpandableScrollList<Item: Identifiable, Row: View, Preview: Vi
             expansion.retainCards(Set(ids))
             if expansion.previewID != nil { updatePreview() }
         }
-        .onChange(of: context) { _, _ in
+        .onChange(of: context) { previous, current in
+            guard previous.groupID != current.groupID || previous.pageSize != current.pageSize else { return }
             presenter.hideImmediately()
             expansion.reset()
         }

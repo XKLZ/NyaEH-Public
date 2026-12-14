@@ -123,9 +123,12 @@ final class SQLiteCollectionRepository: CollectionRepository, CollectionRecommen
         recommendationID: CollectionRecommendation.DatabaseID,
         bookIDs: [LibraryBook.DatabaseID],
         orderedPrimaryBookIDs: [LibraryBook.DatabaseID],
-        name: String
+        name: String,
+        review: ManagementReviewCheck? = nil
     ) throws -> BookCollection {
         try dbQueue.write { db in
+            if let review, review.orderedIDs != orderedPrimaryBookIDs { throw LibraryDeletionError.staleRecommendation }
+            try review?.validate(db, series: true, id: recommendationID, target: nil)
             try LibraryConsistency.validateAcceptance(db, collection: true, id: recommendationID, bookIDs: bookIDs, target: nil)
             let now = Timestamp.nowMilliseconds()
             try db.execute(
@@ -155,9 +158,12 @@ final class SQLiteCollectionRepository: CollectionRepository, CollectionRecommen
         bookIDs: [LibraryBook.DatabaseID],
         orderedPrimaryBookIDs: [LibraryBook.DatabaseID],
         collectionID: BookCollection.DatabaseID,
-        insertAtStart: Bool
+        insertAtStart: Bool,
+        review: ManagementReviewCheck? = nil
     ) throws {
         try dbQueue.write { db in
+            if let review, review.orderedIDs != orderedPrimaryBookIDs { throw LibraryDeletionError.staleRecommendation }
+            try review?.validate(db, series: true, id: recommendationID, target: collectionID)
             try LibraryConsistency.validateAcceptance(db, collection: true, id: recommendationID, bookIDs: bookIDs, target: collectionID)
             let now = Timestamp.nowMilliseconds()
             let firstOrder: Int
@@ -341,9 +347,11 @@ final class SQLiteVersionGroupRepository: VersionGroupRepository, VersionGroupMu
     func acceptCreateVersionGroupRecommendation(
         recommendationID: VersionRecommendation.DatabaseID,
         bookIDs: [LibraryBook.DatabaseID],
-        automaticLabels: [LibraryBook.DatabaseID: [String]]
+        automaticLabels: [LibraryBook.DatabaseID: [String]],
+        review: ManagementReviewCheck? = nil
     ) throws -> BookVersionGroup {
         try dbQueue.write { db in
+            try review?.validate(db, series: false, id: recommendationID, target: nil)
             try LibraryConsistency.validateAcceptance(db, collection: false, id: recommendationID, bookIDs: bookIDs, target: nil)
             let group = try createVersionGroup(bookIDs: bookIDs, db: db)
             for bookID in bookIDs {
@@ -358,9 +366,11 @@ final class SQLiteVersionGroupRepository: VersionGroupRepository, VersionGroupMu
         recommendationID: VersionRecommendation.DatabaseID,
         bookID: LibraryBook.DatabaseID,
         groupID: BookVersionGroup.DatabaseID,
-        automaticLabels: [String]
+        automaticLabels: [String],
+        review: ManagementReviewCheck? = nil
     ) throws {
         try dbQueue.write { db in
+            try review?.validate(db, series: false, id: recommendationID, target: groupID)
             try LibraryConsistency.validateAcceptance(db, collection: false, id: recommendationID, bookIDs: [bookID], target: groupID)
             try addBooks([bookID], toVersionGroupID: groupID, firstIsPrimary: false, db: db)
             try applyAutomaticLabelsIfNeeded(automaticLabels, toBookID: bookID, db: db)
@@ -598,7 +608,7 @@ final class SQLiteVersionGroupRepository: VersionGroupRepository, VersionGroupMu
         }
         let now = Timestamp.nowMilliseconds()
         for (index, member) in refreshed.enumerated() {
-            let primary = index == 0 && (existing.isEmpty || firstIsPrimary)
+            let primary = VersionRecommendationPreview.isPrimary(index: index, emptyGroup: existing.isEmpty, promoteFirst: firstIsPrimary)
             try db.execute(sql: """
                 UPDATE library_books SET version_group_id = ?, is_primary_version = ?, updated_at = ?
                 WHERE id = ?

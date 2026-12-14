@@ -2,10 +2,45 @@
 
 import Foundation
 
+enum ManagementCreatorSearch {
+    static func matches(_ book: LibraryBook, query: String, translations: [String: String]) -> Bool {
+        TagParser.parseJSON(book.tags).contains { tag in
+            (tag.namespace == "artist" || tag.namespace == "group") &&
+            (tag.rawValue.localizedCaseInsensitiveContains(query) ||
+             translations[tag.rawValue]?.localizedCaseInsensitiveContains(query) == true)
+        }
+    }
+}
+
 actor OrganizationProjectionWorker {
-    func filterCandidates(_ books: [LibraryBook], query: String) -> [LibraryBook] {
+    private var creators: (revision: Int, names: [String: String])?
+
+    func creatorTranslations(service: BookLibraryService, revision: Int) throws -> [String: String] {
+        if let creators, creators.revision == revision { return creators.names }
+        let names = try service.managementCreatorTranslations()
+        try Task.checkCancellation()
+        creators = (revision, names)
+        return names
+    }
+
+    func candidateTags(service: BookLibraryService, books: [LibraryBook], translated: Bool) throws -> [String: [TagDisplaySummary]] {
+        try Task.checkCancellation()
+        do {
+            return try service.candidateDisplayTags(for: books, isTagTranslationEnabled: translated)
+        } catch {
+            try Task.checkCancellation()
+            var fallback = [String: [TagDisplaySummary]]()
+            for book in books {
+                try Task.checkCancellation()
+                fallback[book.id] = service.untranslatedCandidateTags(for: book)
+            }
+            return fallback
+        }
+    }
+
+    func filterCandidates(_ books: [LibraryBook], query: String, translations: [String: String] = [:]) -> [LibraryBook] {
         guard !Task.isCancelled else { return [] }
-        return OrganizationDerivedSnapshot.filterCandidates(books, query: query)
+        return OrganizationDerivedSnapshot.filterCandidates(books, query: query, translations: translations)
     }
 
     func build(
@@ -42,16 +77,22 @@ struct OrganizationDerivedSnapshot: Sendable {
     let filteredDisplayItems: [LibraryDisplayItem]
     let filteredBooks: [LibraryBook]
 
-    static func filterCandidates(_ books: [LibraryBook], query: String) -> [LibraryBook] {
+    static func filterCandidates(_ books: [LibraryBook], query: String, translations: [String: String] = [:]) -> [LibraryBook] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return books }
-        return books.filter { book in
-            book.title.localizedCaseInsensitiveContains(trimmed)
+        var results = [LibraryBook]()
+        for book in books {
+            if Task.isCancelled { return [] }
+            if book.title.localizedCaseInsensitiveContains(trimmed)
                 || (book.titleJpn?.localizedCaseInsensitiveContains(trimmed) ?? false)
                 || book.filepath.localizedCaseInsensitiveContains(trimmed)
                 || book.hash.localizedCaseInsensitiveContains(trimmed)
                 || (book.url?.localizedCaseInsensitiveContains(trimmed) ?? false)
+                || ManagementCreatorSearch.matches(book, query: trimmed, translations: translations) {
+                results.append(book)
+            }
         }
+        return results
     }
 
     static func build(

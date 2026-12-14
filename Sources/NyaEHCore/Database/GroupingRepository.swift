@@ -18,14 +18,16 @@ protocol CollectionRecommendationMutationRepository {
         recommendationID: CollectionRecommendation.DatabaseID,
         bookIDs: [LibraryBook.DatabaseID],
         orderedPrimaryBookIDs: [LibraryBook.DatabaseID],
-        name: String
+        name: String,
+        review: ManagementReviewCheck?
     ) throws -> BookCollection
     func acceptAddToCollectionRecommendation(
         recommendationID: CollectionRecommendation.DatabaseID,
         bookIDs: [LibraryBook.DatabaseID],
         orderedPrimaryBookIDs: [LibraryBook.DatabaseID],
         collectionID: BookCollection.DatabaseID,
-        insertAtStart: Bool
+        insertAtStart: Bool,
+        review: ManagementReviewCheck?
     ) throws
 }
 
@@ -41,13 +43,15 @@ protocol VersionGroupMutationRepository {
     func acceptCreateVersionGroupRecommendation(
         recommendationID: VersionRecommendation.DatabaseID,
         bookIDs: [LibraryBook.DatabaseID],
-        automaticLabels: [LibraryBook.DatabaseID: [String]]
+        automaticLabels: [LibraryBook.DatabaseID: [String]],
+        review: ManagementReviewCheck?
     ) throws -> BookVersionGroup
     func acceptAddToVersionGroupRecommendation(
         recommendationID: VersionRecommendation.DatabaseID,
         bookID: LibraryBook.DatabaseID,
         groupID: BookVersionGroup.DatabaseID,
-        automaticLabels: [String]
+        automaticLabels: [String],
+        review: ManagementReviewCheck?
     ) throws
     func deleteVersionGroup(id: BookVersionGroup.DatabaseID) throws
     func addBook(bookID: LibraryBook.DatabaseID, to groupID: BookVersionGroup.DatabaseID, isPrimary: Bool) throws

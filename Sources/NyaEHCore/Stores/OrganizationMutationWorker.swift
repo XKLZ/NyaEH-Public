@@ -139,7 +139,8 @@ actor OrganizationMutationWorker {
     func execute(
         _ mutation: OrganizationMutation,
         selectedCollectionID: BookCollection.DatabaseID?,
-        selectedVersionGroupID: BookVersionGroup.DatabaseID?
+        selectedVersionGroupID: BookVersionGroup.DatabaseID?,
+        review: ManagementReviewCheck? = nil
     ) async throws -> OrganizationMutationResult {
         await beforeExecute()
         var affectedBookIDs = mutation.bookIDs
@@ -181,12 +182,12 @@ actor OrganizationMutationWorker {
             createdCollectionID = try service.acceptCreateCollectionRecommendation(
                 item.recommendation,
                 books: item.books,
-                fallbackName: fallbackName
+                fallbackName: fallbackName, review: review
             ).databaseID
         case .acceptAddToCollection(let item, let book, let collection):
-            try service.acceptAddToCollectionRecommendation(item.recommendation, book: book, collection: collection)
+            try service.acceptAddToCollectionRecommendation(item.recommendation, book: book, collection: collection, review: review)
         case .dismissCollection(let item):
-            try service.dismissCollectionRecommendation(item.recommendation)
+            try service.dismissCollectionRecommendation(item.recommendation, review: review)
         case .createVersionGroup(let books):
             createdVersionGroupID = try service.createVersionGroup(with: books).databaseID
         case .addToVersionGroup(let books, let group):
@@ -202,12 +203,12 @@ actor OrganizationMutationWorker {
         case .acceptCreateVersionGroup(let item):
             createdVersionGroupID = try service.acceptCreateVersionGroupRecommendation(
                 item.recommendation,
-                books: item.books
+                books: item.books, review: review
             ).databaseID
         case .acceptAddToVersionGroup(let item, let book, let group):
-            try service.acceptAddToVersionGroupRecommendation(item.recommendation, book: book, group: group)
+            try service.acceptAddToVersionGroupRecommendation(item.recommendation, book: book, group: group, review: review)
         case .dismissVersion(let item):
-            try service.dismissVersionRecommendation(item.recommendation)
+            try service.dismissVersionRecommendation(item.recommendation, review: review)
         }
 
         return try makeSnapshot(

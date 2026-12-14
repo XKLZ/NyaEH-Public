@@ -497,45 +497,6 @@ final class CatalogStore: BookCardLibrary {
         }
     }
 
-    func candidateDisplayTags(
-        for book: LibraryBook,
-        isTagTranslationEnabled: Bool
-    ) -> [TagDisplaySummary] {
-        let cacheKey = CandidateDisplayTagCacheKey(
-            bookID: book.id,
-            isTagTranslationEnabled: isTagTranslationEnabled,
-            revision: tagSummaryRevision
-        )
-        if let cached = candidateDisplayTagCache[cacheKey] {
-            return cached
-        }
-
-        do {
-            let tags = try service.candidateDisplayTags(
-                for: book,
-                isTagTranslationEnabled: isTagTranslationEnabled
-            )
-            candidateDisplayTagCache[cacheKey] = tags
-            return tags
-        } catch {
-            let tags = TagParser.parseJSON(book.tags)
-                .enumerated()
-                .filter { Self.candidateTagNamespaces.contains($0.element.namespace.lowercased()) }
-                .map { offset, tag in
-                    TagDisplaySummary(
-                        id: tag.id ?? Int64(offset + 1) * -1,
-                        namespace: tag.namespace,
-                        name: tag.name,
-                        rawValue: tag.rawValue,
-                        displayName: tag.name,
-                        count: 1
-                    )
-                }
-            candidateDisplayTagCache[cacheKey] = tags
-            return tags
-        }
-    }
-
     func searchResultTags(for book: LibraryBook, isTagTranslationEnabled: Bool) async -> [TagDisplaySummary] {
         let service = service
         return (try? await Task.detached(priority: .utility) {
@@ -544,57 +505,21 @@ final class CatalogStore: BookCardLibrary {
         }.cancellableValue) ?? []
     }
 
-    func prepareCandidateDisplayData(
-        for books: [LibraryBook],
-        isTagTranslationEnabled: Bool
-    ) {
-        let missingBooks = books.filter { book in
-            let cacheKey = CandidateDisplayTagCacheKey(
-                bookID: book.id,
-                isTagTranslationEnabled: isTagTranslationEnabled,
-                revision: tagSummaryRevision
-            )
-            return candidateDisplayTagCache[cacheKey] == nil
+    // The view owns the task. Populate the current page in one read before handing it to SwiftUI.
+    func candidatePageTags(_ books: [LibraryBook], translated: Bool) async -> [String: [TagDisplaySummary]] {
+        let revision = tagSummaryRevision
+        func key(_ book: LibraryBook) -> CandidateDisplayTagCacheKey {
+            .init(bookID: book.id, isTagTranslationEnabled: translated, revision: revision)
         }
-        guard !missingBooks.isEmpty else {
-            return
-        }
-
-        do {
-            let summaries = try service.candidateDisplayTags(
-                for: missingBooks,
-                isTagTranslationEnabled: isTagTranslationEnabled
-            )
-            for book in missingBooks {
-                let cacheKey = CandidateDisplayTagCacheKey(
-                    bookID: book.id,
-                    isTagTranslationEnabled: isTagTranslationEnabled,
-                    revision: tagSummaryRevision
-                )
-                candidateDisplayTagCache[cacheKey] = summaries[book.id] ?? []
-            }
-        } catch {
-            for book in missingBooks {
-                let cacheKey = CandidateDisplayTagCacheKey(
-                    bookID: book.id,
-                    isTagTranslationEnabled: isTagTranslationEnabled,
-                    revision: tagSummaryRevision
-                )
-                candidateDisplayTagCache[cacheKey] = TagParser.parseJSON(book.tags)
-                    .enumerated()
-                    .filter { Self.candidateTagNamespaces.contains($0.element.namespace.lowercased()) }
-                    .map { offset, tag in
-                        TagDisplaySummary(
-                            id: tag.id ?? Int64(offset + 1) * -1,
-                            namespace: tag.namespace,
-                            name: tag.name,
-                            rawValue: tag.rawValue,
-                            displayName: tag.name,
-                            count: 1
-                        )
-                    }
+        let missing = books.filter { candidateDisplayTagCache[key($0)] == nil }
+        if !missing.isEmpty {
+            let tags = try? await organizationProjectionWorker.candidateTags(service: service, books: missing, translated: translated)
+            guard !Task.isCancelled, tagSummaryRevision == revision else { return [:] }
+            for book in missing {
+                candidateDisplayTagCache[key(book)] = tags?[book.id] ?? []
             }
         }
+        return Dictionary(uniqueKeysWithValues: books.map { ($0.id, candidateDisplayTagCache[key($0)] ?? []) })
     }
 
     func tagSummaries(
@@ -3117,12 +3042,62 @@ final class CatalogStore: BookCardLibrary {
         enqueueOrganizationMutation(.dismissVersion(item))
     }
 
+    func reviewVersions(
+        _ preview: VersionRecommendationPreview, accept: Bool, completion: @escaping (ManagementReviewResult) -> Void
+    ) {
+        let item = preview.item
+        let target = item.recommendation.targetVersionGroupID
+        guard !isDeletingBook, !isAcceptingVersionRecommendation,
+              let first = item.books.first, target == preview.group?.databaseID,
+              target == nil || selectedVersionGroupID == preview.group?.id,
+              target == nil || item.books.count == 1 else { completion(.stale); return }
+        let check = ManagementReviewCheck(fingerprint: item.recommendation.fingerprint, reasons: item.recommendation.reasons,
+                                          proposed: item.books, existing: preview.existing, targetID: target)
+        let mutation: OrganizationMutation
+        if !accept { mutation = .dismissVersion(item) }
+        else if let group = preview.group { mutation = .acceptAddToVersionGroup(item, first, group) }
+        else { mutation = .acceptCreateVersionGroup(item) }
+        isAcceptingVersionRecommendation = true
+        enqueueOrganizationMutation(mutation, review: check, reviewCompletion: { result in
+            self.isAcceptingVersionRecommendation = false
+            completion(result)
+        })
+    }
+
+    func reviewSeries(
+        _ preview: SeriesRecommendationPreview, accept: Bool, useSemanticSimilarity: Bool,
+        completion: @escaping (ManagementReviewResult) -> Void
+    ) {
+        let item = preview.item
+        let target = item.recommendation.targetCollectionID
+        guard !isDeletingBook, !isAcceptingCollectionRecommendation,
+              let first = item.books.first, target == preview.collection?.databaseID,
+              target == nil || selectedCollectionID == preview.collection?.id,
+              target == nil || item.books.count == 1 else { completion(.stale); return }
+        let check = ManagementReviewCheck(fingerprint: item.recommendation.fingerprint, reasons: item.recommendation.reasons,
+                                          proposed: item.books, existing: preview.existing,
+                                          seriesName: preview.collection?.name, targetID: target, orderedIDs: preview.orderedIDs)
+        let mutation: OrganizationMutation
+        if !accept { mutation = .dismissCollection(item) }
+        else if let group = preview.collection { mutation = .acceptAddToCollection(item, first, group) }
+        else { mutation = .acceptCreateCollection(item, preview.name) }
+        flushCollectionOrder(for: target)
+        isAcceptingCollectionRecommendation = true
+        enqueueOrganizationMutation(mutation, useSemanticSimilarity: useSemanticSimilarity, review: check, reviewCompletion: { result in
+            self.isAcceptingCollectionRecommendation = false
+            completion(result)
+        })
+    }
+
     private func enqueueOrganizationMutation(
         _ mutation: OrganizationMutation,
         useSemanticSimilarity: Bool = false,
-        completion: ((String?) -> Void)? = nil
+        completion: ((String?) -> Void)? = nil,
+        review: ManagementReviewCheck? = nil,
+        reviewCompletion: ((ManagementReviewResult) -> Void)? = nil
     ) {
         guard !isDeletingBook else {
+            reviewCompletion?(.failed(NyaEHError.groupingRepositoryUnavailable.localizedDescription))
             completion?(NyaEHError.groupingRepositoryUnavailable.localizedDescription)
             return
         }
@@ -3149,14 +3124,16 @@ final class CatalogStore: BookCardLibrary {
         let selectedVersionGroup = selectedVersionGroupID.flatMap(versionGroup(id:))?.databaseID
         let task = Task { @MainActor [self] in
             await previous?.value
+            var reviewResult: ManagementReviewResult?
             do {
                 let result = try await worker.execute(
                     mutation,
                     selectedCollectionID: selectedCollection,
-                    selectedVersionGroupID: selectedVersionGroup
+                    selectedVersionGroupID: selectedVersionGroup, review: review
                 )
                 pendingOrganizationMutations.removeAll { $0.0 == token }
-                applyOrganizationResult(result, for: mutation)
+                applyOrganizationResult(result, for: mutation, selectCreated: review == nil)
+                reviewResult = .success(createdID: (result.createdCollectionID ?? result.createdVersionGroupID).map(String.init))
                 loadError = result.failures.isEmpty ? nil : result.failures.joined(separator: "\n")
                 organizationSaveError = loadError
                 if case .acceptCreateCollection = mutation {
@@ -3184,8 +3161,15 @@ final class CatalogStore: BookCardLibrary {
                 ) {
                     applyOrganizationResult(snapshot, for: mutation)
                 }
-                loadError = errorMessage
-                organizationSaveError = errorMessage
+                if review != nil, let issue = error as? LibraryDeletionError,
+                   issue == .staleRecommendation || issue == .bookUnavailable {
+                    reviewResult = .stale
+                    organizationSaveError = nil
+                } else {
+                    reviewResult = .failed(errorMessage)
+                    loadError = errorMessage
+                    organizationSaveError = errorMessage
+                }
             }
             completion?(organizationSaveError)
             for key in keys {
@@ -3203,6 +3187,7 @@ final class CatalogStore: BookCardLibrary {
             default: break
             }
             if organizationQueueRevision == queueRevision { organizationTail = nil }
+            if let reviewResult { reviewCompletion?(reviewResult) }
         }
         organizationTail = task
     }
@@ -3219,7 +3204,7 @@ final class CatalogStore: BookCardLibrary {
         await organizationTail?.value
     }
 
-    private func applyOrganizationResult(_ result: OrganizationMutationResult, for mutation: OrganizationMutation) {
+    private func applyOrganizationResult(_ result: OrganizationMutationResult, for mutation: OrganizationMutation, selectCreated: Bool = true) {
         if let updatedCollections = result.collections {
             collections = updatedCollections
             collectionIndex = Dictionary(uniqueKeysWithValues: updatedCollections.map { ($0.id, $0) })
@@ -3241,8 +3226,8 @@ final class CatalogStore: BookCardLibrary {
         }
         patchOrganizationBooks(result.books)
         if result.books.isEmpty { scheduleOrganizationDerivedRefresh() }
-        if let createdCollectionID = result.createdCollectionID { selectedCollectionID = String(createdCollectionID) }
-        if let createdVersionGroupID = result.createdVersionGroupID { selectedVersionGroupID = String(createdVersionGroupID) }
+        if selectCreated, let createdCollectionID = result.createdCollectionID { selectedCollectionID = String(createdCollectionID) }
+        if selectCreated, let createdVersionGroupID = result.createdVersionGroupID { selectedVersionGroupID = String(createdVersionGroupID) }
         if selectedCollectionID.flatMap(collection(id:)) == nil { selectedCollectionID = nil }
         if selectedVersionGroupID.flatMap(versionGroup(id:)) == nil { selectedVersionGroupID = versionGroups.first?.id }
         for (_, mutation, optimistic) in pendingOrganizationMutations where optimistic { applyOptimisticOrganizationMutation(mutation) }
@@ -3524,9 +3509,26 @@ final class CatalogStore: BookCardLibrary {
             .filter { matchesManagementSearch($0, query: query) }
     }
 
+    private var managementCreators: [String: String] = [:]
+    private var managementCreatorRevision: Int?
+
+    func prepareManagementCreators() async {
+        let revision = tagSummaryRevision
+        guard managementCreatorRevision != revision else { return }
+        guard let names = try? await organizationProjectionWorker.creatorTranslations(service: service, revision: revision),
+              !Task.isCancelled, revision == tagSummaryRevision else { return }
+        managementCreators = names
+        managementCreatorRevision = revision
+    }
+
+    func matchesManagementCreator(_ book: LibraryBook, query: String) -> Bool {
+        ManagementCreatorSearch.matches(book, query: query, translations: managementCreators)
+    }
+
     func collectionCandidateBooksAsync(query: String) async -> [LibraryBook] {
         let candidates = collectionCandidateBaseBooks
-        return await organizationProjectionWorker.filterCandidates(candidates, query: query)
+        if !query.isEmpty { await prepareManagementCreators() }
+        return await organizationProjectionWorker.filterCandidates(candidates, query: query, translations: managementCreators)
     }
 
     func versionCandidateBooks(query: String) -> [LibraryBook] {
@@ -3536,7 +3538,8 @@ final class CatalogStore: BookCardLibrary {
 
     func versionCandidateBooksAsync(query: String) async -> [LibraryBook] {
         let candidates = versionCandidateBaseBooks
-        return await organizationProjectionWorker.filterCandidates(candidates, query: query)
+        if !query.isEmpty { await prepareManagementCreators() }
+        return await organizationProjectionWorker.filterCandidates(candidates, query: query, translations: managementCreators)
     }
 
     func scanLibrary(
@@ -5420,6 +5423,7 @@ final class CatalogStore: BookCardLibrary {
             || book.filepath.localizedCaseInsensitiveContains(trimmed)
             || book.hash.localizedCaseInsensitiveContains(trimmed)
             || (book.url?.localizedCaseInsensitiveContains(trimmed) ?? false)
+            || matchesManagementCreator(book, query: trimmed)
     }
 
     private func recommendationScore(for book: LibraryBook) -> UInt64 {
@@ -5530,13 +5534,6 @@ final class CatalogStore: BookCardLibrary {
         "\(namespace)|translated:\(isTagTranslationEnabled)"
     }
 
-    private static let candidateTagNamespaces: Set<String> = [
-        "female",
-        "male",
-        "mixed",
-        "location",
-        "other"
-    ]
 
     private func invalidateTagSummaries() {
         tagSummaryCache.removeAll()

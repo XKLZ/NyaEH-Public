@@ -46,8 +46,16 @@ struct ContentView: View {
     @State private var compactCategory = false
     @State private var categorySort: TagSortStrategy = .count
     @State private var categoryDirection: SortDirection = .descending
-    @State private var compactCandidates = false
-    @State private var compactManagement = false
+    @State private var seriesBrowser: ManagementBrowserState
+    @State private var versionsBrowser: ManagementBrowserState
+    private var managementBrowser: ManagementBrowserState? {
+        guard detailPath.isEmpty else { return nil }
+        return switch baseDestination {
+        case .collectionManagement: seriesBrowser
+        case .versionManagement: versionsBrowser
+        default: nil
+        }
+    }
     @State private var importHistory = false
     @State private var rootToolbarGlass = RootToolbarGlass()
     @State private var metadataEditor = BookMetadataEditorWindowPresenter()
@@ -72,6 +80,7 @@ struct ContentView: View {
     @State private var expandsTopicLayout = true
     @State private var isSearchSyntaxHelpPresented = false
     @State private var routeStateResetToken = 0
+    @State private var sidebarNavigationRequest = 0
     @State private var isTaskCenterPresented = false
 
     init(
@@ -80,6 +89,8 @@ struct ContentView: View {
         developmentConfiguration: NyaEHDevelopmentConfiguration?,
         environmentTitle: String? = nil
     ) {
+        _seriesBrowser = State(initialValue: ManagementBrowserState(series: true, preferences: preferences))
+        _versionsBrowser = State(initialValue: ManagementBrowserState(series: false, preferences: preferences))
         _cardActions = State(initialValue: BookCardActions(store: appModel.catalog, preferences: preferences))
         // Selection, draft and scroll memories belong to this main window, including visits away from it.
         _relations = State(initialValue: RelationshipManagementStore(catalog: appModel.catalog))
@@ -110,7 +121,7 @@ struct ContentView: View {
                 selection: sidebarSelection,
                 localizer: localizer,
                 showsDevelopmentTools: developmentConfiguration != nil,
-                navigationRequest: routeStateResetToken
+                navigationRequest: sidebarNavigationRequest
             )
             .background { MainSidebarWidthObserver(preferences: preferences).allowsHitTesting(false) }
             .navigationSplitViewColumnWidth(
@@ -125,7 +136,8 @@ struct ContentView: View {
                 baseDestination: baseDestination,
                 navigateToRoot: navigate,
                 categorySort: $categorySort, categoryDirection: $categoryDirection,
-                compactCandidates: $compactCandidates, importHistory: $importHistory,
+                seriesBrowser: seriesBrowser, versionsBrowser: versionsBrowser,
+                importHistory: $importHistory,
                 detailPath: Binding(get: { detailPath }, set: setDetailPath),
                 onOpenFavorites: { navigate(.favoriteManagement) },
                 developmentTopic: Binding(get: { developmentTopic }, set: setDevelopmentTopic),
@@ -173,7 +185,6 @@ struct ContentView: View {
             .onGeometryChange(for: Bool.self) { SearchToolbarSpace(detailWidth: $0.size.width) != .compact } action: {
                 expandsTopicLayout = $0
             }
-            .onGeometryChange(for: Bool.self) { $0.size.width < 1_120 } action: { compactManagement = $0 }
 
         } actions: {
             mainWindowActions(background: itemBackground)
@@ -233,6 +244,7 @@ struct ContentView: View {
         .focusedSceneValue(\.resourceEditing, browsingResources ? resources : nil)
         .resourceWindowProtection(store: resources)
         .onExitCommand {
+            if managementBrowser?.dismissOverlay() == true { return }
             if browsingRelations, relations.escape() { return }
             if browsingResources {
                 if appCommandContext.canGoBack, !(NSApp.keyWindow?.firstResponder is NSTextView) {
@@ -344,6 +356,10 @@ struct ContentView: View {
             ResultLayoutToolbarControl(selection: Bindable(store).advancedSearchResultLayout, scope: .search,
                                       localizer: localizer, backgroundVisibility: background, expanded: group.items.count > 1)
         }
+        if group.id == .favoritesLayout {
+            ResultLayoutToolbarControl(selection: Bindable(store).favoriteToolbarLayout, scope: .favorites,
+                                       localizer: localizer, backgroundVisibility: background, expanded: group.items.count > 1)
+        }
         otherRootGroupActions(group, background: background, topic: topic)
     }
 
@@ -384,13 +400,12 @@ struct ContentView: View {
                 if detailPath.last == .bookDetail(id), let book = store.book(id: id) { actions.rescanCover(for: book) }
             }
         }
-        if group.id == .management || group.id == .candidates {
+        if managementBrowser != nil, group.id == .management || group.id == .managementMore || group.id == .candidates {
             ForEach(group.items, id: \.self) { item in
                 ToolbarItem(id: item, placement: MainWindowToolbarLayout.actionPlacement) {
                     if let action = ManagementToolbarButton.Action(rawValue: item) {
                         ManagementToolbarButton(action: action, destination: $baseDestination, store: store,
-                                                preferences: preferences, compact: $compactManagement,
-                                                compactCandidates: $compactCandidates, localizer: localizer)
+                                                seriesBrowser: seriesBrowser, versionsBrowser: versionsBrowser, localizer: localizer)
                     }
                 }
                 .sharedBackgroundVisibility(background)
@@ -532,7 +547,9 @@ struct ContentView: View {
                                  fileSpace: destination == .fileManagement ? fileSpace : .init(width: 1000),
                                  fileSearchOpen: destination == .fileManagement && appModel.files.searchExpanded,
                                  resourceSpace: destination == .resourceManagement || destination == .relationshipManagement || route == .relationships ? resourceSpace : .init(width: 1000),
-                                 resourceBack: destination == .resourceManagement && resources.canGoBack)
+                                 resourceBack: destination == .resourceManagement && resources.canGoBack,
+                                 managementListHidden: destination == .collectionManagement ? !seriesBrowser.layout.leftPinned :
+                                    (destination == .versionManagement && !versionsBrowser.layout.leftPinned))
     }
 
     private var bookMaintenance: BookDetailMaintenanceActions {
@@ -585,6 +602,11 @@ struct ContentView: View {
     }
     private var browsingResources: Bool { baseDestination == .resourceManagement && detailPath.isEmpty }
 
+    private var candidateSearchCommand: (@MainActor () -> Void)? {
+        guard let browser = managementBrowser, !browser.hideCandidatesForReview else { return nil }
+        return { browser.focusSearch(candidates: true) }
+    }
+
     private var appCommandContext: NyaEHAppCommandContext {
         let browsing = browsingFiles
         let editing = browsingResources
@@ -609,13 +631,19 @@ struct ContentView: View {
                 if browsing { appModel.files.requestSearch() }
                 else if browsingRelations { relations.browser.requestSearch(compact: resourceSpace.compact) }
                 else if editing { resourceBrowser.requestSearch(compact: resourceSpace.compact) }
+                else if let browser = managementBrowser { browser.focusSearch() }
                 else { focusAdvancedSearch() }
-            }
+            },
+            focusCandidates: candidateSearchCommand
         )
     }
 
     private func navigate(_ nextDestination: LibraryDestination) {
-        guard nextDestination != baseDestination || !detailPath.isEmpty else { return }
+        guard nextDestination != baseDestination || !detailPath.isEmpty else {
+            // A menu can reveal the current destination after its section was collapsed.
+            sidebarNavigationRequest += 1
+            return
+        }
         if browsingResources {
             resources.leave { showRoot(nextDestination) }
         } else {
@@ -629,7 +657,13 @@ struct ContentView: View {
         transaction[RootCrossfadeTransactionKey.self] = !reduceMotion
         withTransaction(transaction) {
             rootToolbarGlass.navigate(to: toolbarLayout(for: nextDestination), reduceMotion: reduceMotion)
-            compactCandidates = false
+            for browser in [seriesBrowser, versionsBrowser] {
+                browser.overlay = nil
+                browser.hideCandidatesForReview = false
+                browser.reviewing = false
+                browser.lastSide = nil
+                browser.searchRequest = nil
+            }
             importHistory = false
             if !showsTagCategoryToolbar {
                 categorySort = .count
@@ -641,6 +675,7 @@ struct ContentView: View {
             baseDestination = nextDestination
             detailPath = LibraryNavigationPathReducer.pathAfterSelectingBaseDestination()
             routeStateResetToken += 1
+            sidebarNavigationRequest += 1
         }
 
         if case .collection(let filter) = nextDestination {
@@ -773,7 +808,8 @@ private struct LibraryContentView: View {
     let navigateToRoot: (LibraryDestination) -> Void
     @Binding var categorySort: TagSortStrategy
     @Binding var categoryDirection: SortDirection
-    @Binding var compactCandidates: Bool
+    let seriesBrowser: ManagementBrowserState
+    let versionsBrowser: ManagementBrowserState
     @Binding var importHistory: Bool
     @Binding var detailPath: [LibraryRoute]
     let onOpenFavorites: () -> Void
@@ -999,10 +1035,11 @@ private struct LibraryContentView: View {
                 isTagTranslationEnabled: isTagTranslationEnabled,
                 isSemanticSeriesRecommendationEnabled: preferences.isSemanticSeriesRecommendationEnabled,
                 candidatePageSize: $collectionCandidatePageSize,
-                isCandidateAreaVisible: $preferences.isCollectionCandidateAreaVisible,
-                isCompactCandidatePresented: $compactCandidates,
                 localizer: localizer,
-                onSelect: { book in openBook(book, source: .management) }
+                onSelect: { book in openBook(book, source: .management) },
+                browser: seriesBrowser,
+                onOpenSeries: { navigateCardGroup(.series($0.id)) },
+                onOpenVersions: { navigateCardGroup(.manageVersions($0)) }
             )
         case .fileManagement:
             LibraryFileManagementView(store: appModel.files, preferences: preferences, isVisible: detailPath.isEmpty,
@@ -1030,14 +1067,13 @@ private struct LibraryContentView: View {
                 titleDisplayMode: titleDisplayMode,
                 isTagTranslationEnabled: isTagTranslationEnabled,
                 candidatePageSize: $versionCandidatePageSize,
-                isCandidateAreaVisible: $preferences.isVersionCandidateAreaVisible,
-                isCompactCandidatePresented: $compactCandidates,
                 localizer: localizer,
                 onSelect: { book in openBook(book, source: .management) },
                 onOpenReader: { book in
                     pendingReaderBookID = book.id
                     openBook(book, source: .management)
-                }
+                },
+                browser: versionsBrowser
             )
         case .importLibrary:
             ImportLibraryView(
@@ -1330,7 +1366,7 @@ private struct LibraryContentView: View {
         case .resourceManagement:
             return localizer.string(.resourceUIPage)
         case .favoriteManagement:
-            return localizer.string(.favoriteManagement)
+            return localizer.string(.favorites)
         case .collectionManagement:
             return localizer.string(.collectionManagement)
         case .versionManagement:

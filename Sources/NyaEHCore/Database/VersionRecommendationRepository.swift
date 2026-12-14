@@ -14,6 +14,6 @@ protocol VersionRecommendationRepository {
         affectedBookIDs: Set<LibraryBook.DatabaseID>,
         affectedVersionGroupIDs: Set<BookVersionGroup.DatabaseID>
     ) throws
-    func updateStatus(recommendationID: VersionRecommendation.DatabaseID, status: VersionRecommendationStatus) throws
+    func updateStatus(recommendationID: VersionRecommendation.DatabaseID, status: VersionRecommendationStatus, review: ManagementReviewCheck?) throws
     func latestRefreshCompletedAt() throws -> Int64?
 }

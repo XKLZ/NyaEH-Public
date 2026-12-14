@@ -177,9 +177,11 @@ final class SQLiteVersionRecommendationRepository: VersionRecommendationReposito
 
     func updateStatus(
         recommendationID: VersionRecommendation.DatabaseID,
-        status: VersionRecommendationStatus
+        status: VersionRecommendationStatus,
+        review: ManagementReviewCheck? = nil
     ) throws {
         try dbQueue.write { db in
+            try review?.validate(db, series: false, id: recommendationID, target: review?.targetID)
             try db.execute(
                 sql: "UPDATE version_recommendations SET status = ?, updated_at = ? WHERE id = ?",
                 arguments: [status.rawValue, Timestamp.nowMilliseconds(), recommendationID]

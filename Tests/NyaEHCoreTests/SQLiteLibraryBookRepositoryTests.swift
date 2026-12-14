@@ -6306,7 +6306,7 @@ struct SQLiteLibraryBookRepositoryTests {
 
     @MainActor
     @Test("candidate display tags are cached after page preparation")
-    func candidateDisplayTagsAreCachedAfterPagePreparation() throws {
+    func candidateDisplayTagsAreCachedAfterPagePreparation() async throws {
         let context = try makeContext()
         let firstTags = #"["female:sleeping","other:uncensored","language:chinese"]"#
         let secondTags = #"["female:schoolgirl","location:school","parody:sample"]"#
@@ -6324,18 +6324,18 @@ struct SQLiteLibraryBookRepositoryTests {
         )
         store.refresh()
 
-        store.prepareCandidateDisplayData(for: [first, second], isTagTranslationEnabled: false)
+        _ = await store.candidatePageTags([first, second], translated: false)
         let firstFetchCount = countingTags.fetchAllTagsCallCount
-        _ = store.candidateDisplayTags(for: first, isTagTranslationEnabled: false)
-        _ = store.candidateDisplayTags(for: second, isTagTranslationEnabled: false)
-        _ = store.candidateDisplayTags(for: first, isTagTranslationEnabled: false)
+        _ = await store.candidatePageTags([first], translated: false)
+        _ = await store.candidatePageTags([second], translated: false)
+        _ = await store.candidatePageTags([first], translated: false)
 
         #expect(firstFetchCount == 1)
         #expect(countingTags.fetchAllTagsCallCount == firstFetchCount)
 
-        store.prepareCandidateDisplayData(for: [first, second], isTagTranslationEnabled: true)
+        _ = await store.candidatePageTags([first, second], translated: true)
         let translatedFetchCount = countingTags.fetchAllTagsCallCount
-        _ = store.candidateDisplayTags(for: first, isTagTranslationEnabled: true)
+        _ = await store.candidatePageTags([first], translated: true)
 
         #expect(translatedFetchCount == firstFetchCount + 1)
         #expect(countingTags.fetchAllTagsCallCount == translatedFetchCount)

@@ -427,11 +427,11 @@ struct BookLibraryService: @unchecked Sendable {
         try versionRecommendationService.markAccepted(recommendation)
     }
 
-    func dismissVersionRecommendation(_ recommendation: VersionRecommendation) throws {
+    func dismissVersionRecommendation(_ recommendation: VersionRecommendation, review: ManagementReviewCheck? = nil) throws {
         guard let versionRecommendationService else {
             throw NyaEHError.groupingRepositoryUnavailable
         }
-        try versionRecommendationService.dismiss(recommendation)
+        try versionRecommendationService.dismiss(recommendation, review: review)
     }
 
     func refreshCollectionRecommendations(
@@ -599,11 +599,11 @@ struct BookLibraryService: @unchecked Sendable {
         try workDetailRepository.setAutomaticClaimSuppressed(isSuppressed, bookID: bookID, pair: pair)
     }
 
-    func dismissCollectionRecommendation(_ recommendation: CollectionRecommendation) throws {
+    func dismissCollectionRecommendation(_ recommendation: CollectionRecommendation, review: ManagementReviewCheck? = nil) throws {
         guard let collectionRecommendationService else {
             throw NyaEHError.groupingRepositoryUnavailable
         }
-        try collectionRecommendationService.dismiss(recommendation)
+        try collectionRecommendationService.dismiss(recommendation, review: review)
     }
 
     func coverVectorStats() throws -> CoverVectorIndexStats {
@@ -1031,7 +1031,8 @@ struct BookLibraryService: @unchecked Sendable {
     func acceptCreateCollectionRecommendation(
         _ recommendation: CollectionRecommendation,
         books: [LibraryBook],
-        fallbackName: String
+        fallbackName: String,
+        review: ManagementReviewCheck? = nil
     ) throws -> BookCollection {
         // 合集推荐接受后才会修改 library_books.collection_id；
         // 推荐缓存本身只是辅助建议，不能在刷新阶段改变用户组织状态。
@@ -1044,20 +1045,23 @@ struct BookLibraryService: @unchecked Sendable {
         let targetIDs = try databaseIDs(for: targets).filter {
             seenTargetIDs.insert($0).inserted
         }
-        let primaryBooks = books.filter(\.isPrimaryVersion)
-        let orderedPrimaryBookIDs = automaticSeriesOrder(for: primaryBooks)
+        let preview = SeriesRecommendationPreview(
+            item: .init(recommendation: recommendation, books: books),
+            collection: nil, existing: [], fallbackName: fallbackName
+        )
         return try collectionRecommendationMutationRepository.acceptCreateCollectionRecommendation(
             recommendationID: recommendationID,
             bookIDs: targetIDs,
-            orderedPrimaryBookIDs: orderedPrimaryBookIDs,
-            name: inferredCollectionName(for: books) ?? fallbackName
+            orderedPrimaryBookIDs: preview.orderedIDs,
+            name: preview.name, review: review
         )
     }
 
     func acceptAddToCollectionRecommendation(
         _ recommendation: CollectionRecommendation,
         book: LibraryBook,
-        collection: BookCollection
+        collection: BookCollection,
+        review: ManagementReviewCheck? = nil
     ) throws {
         guard let recommendationID = recommendation.databaseID,
               let collectionID = collection.databaseID,
@@ -1068,21 +1072,16 @@ struct BookLibraryService: @unchecked Sendable {
         let existingPrimaryMembers = try bookRepository.fetchByCollectionID(collectionID)
             .filter(\.isPrimaryVersion)
             .sorted(by: collectionSort)
-        let logicalMembers = existingPrimaryMembers.filter { $0.id != book.id } + [book]
-        let insertAtStart = recommendation.reasons.contains("implicitFirstVolume")
-            && SeriesTitleAnalysis(title: book.titleJpn ?? book.title)?.isCleanUnnumbered == true
-        let fallbackOrder = insertAtStart
-            ? [book] + existingPrimaryMembers.filter { $0.id != book.id }
-            : logicalMembers
+        let preview = SeriesRecommendationPreview(
+            item: .init(recommendation: recommendation, books: [book]),
+            collection: collection, existing: existingPrimaryMembers, fallbackName: collection.name
+        )
         try collectionRecommendationMutationRepository.acceptAddToCollectionRecommendation(
             recommendationID: recommendationID,
             bookIDs: try databaseIDs(for: targets),
-            orderedPrimaryBookIDs: automaticSeriesOrder(
-                for: logicalMembers,
-                fallback: fallbackOrder
-            ),
+            orderedPrimaryBookIDs: preview.orderedIDs,
             collectionID: collectionID,
-            insertAtStart: insertAtStart
+            insertAtStart: preview.insertAtStart, review: review
         )
     }
 
@@ -1183,7 +1182,8 @@ struct BookLibraryService: @unchecked Sendable {
 
     func acceptCreateVersionGroupRecommendation(
         _ recommendation: VersionRecommendation,
-        books: [LibraryBook]
+        books: [LibraryBook],
+        review: ManagementReviewCheck? = nil
     ) throws -> BookVersionGroup {
         // 版本组推荐接受必须走 mutation repository 的事务路径：
         // 创建/加入组、自动标签、组级收藏同步和推荐状态要么一起成功，要么一起回滚。
@@ -1193,19 +1193,20 @@ struct BookLibraryService: @unchecked Sendable {
         }
         let bookIDs = try databaseIDs(for: books)
         let automaticLabels = Dictionary(uniqueKeysWithValues: zip(bookIDs, books).map { bookID, book in
-            (bookID, VersionLabelClassifier.labels(for: book))
+            (bookID, VersionRecommendationPreview.automaticLabels(for: book))
         })
         return try versionGroupMutationRepository.acceptCreateVersionGroupRecommendation(
             recommendationID: recommendationID,
             bookIDs: bookIDs,
-            automaticLabels: automaticLabels
+            automaticLabels: automaticLabels, review: review
         )
     }
 
     func acceptAddToVersionGroupRecommendation(
         _ recommendation: VersionRecommendation,
         book: LibraryBook,
-        group: BookVersionGroup
+        group: BookVersionGroup,
+        review: ManagementReviewCheck? = nil
     ) throws {
         guard let recommendationID = recommendation.databaseID,
               let bookID = book.databaseID,
@@ -1217,7 +1218,7 @@ struct BookLibraryService: @unchecked Sendable {
             recommendationID: recommendationID,
             bookID: bookID,
             groupID: groupID,
-            automaticLabels: VersionLabelClassifier.labels(for: book)
+            automaticLabels: VersionRecommendationPreview.automaticLabels(for: book), review: review
         )
     }
 
@@ -1350,6 +1351,18 @@ struct BookLibraryService: @unchecked Sendable {
         try tagRepository.rebuildAllTags(from: books)
         try? materializeCachedTagTranslations()
         return true
+    }
+
+    func managementCreatorTranslations() throws -> [String: String] {
+        guard let tagRepository else { return [:] }
+        var translations: [String: String] = [:]
+        for namespace in ["artist", "group"] {
+            try Task.checkCancellation()
+            for tag in try tagRepository.summaries(namespace: namespace, languageCode: EhTagTranslationCache.languageCode) {
+                if let translated = tag.translatedName { translations[tag.rawValue.lowercased()] = translated }
+            }
+        }
+        return translations
     }
 
     func tagSummaries(
@@ -1527,10 +1540,7 @@ struct BookLibraryService: @unchecked Sendable {
         isTagTranslationEnabled: Bool
     ) throws -> [TagDisplaySummary] {
         guard let tagRepository else {
-            let parsedTags = candidateTags(for: book)
-            return parsedTags.enumerated().map { offset, tag in
-                candidateSummary(for: tag, offset: offset, displayName: tag.name)
-            }
+            return untranslatedCandidateTags(for: book)
         }
 
         let tagIndex = Dictionary(
@@ -1588,6 +1598,12 @@ struct BookLibraryService: @unchecked Sendable {
                 isEnabled: isTagTranslationEnabled
             )
             return candidateSummary(for: indexedTag, offset: offset, displayName: displayName)
+        }
+    }
+
+    func untranslatedCandidateTags(for book: LibraryBook) -> [TagDisplaySummary] {
+        candidateTags(for: book).enumerated().map { offset, tag in
+            candidateSummary(for: tag, offset: offset, displayName: tag.name)
         }
     }
 
@@ -1697,37 +1713,9 @@ struct BookLibraryService: @unchecked Sendable {
             .sorted(by: collectionSort)
     }
 
-    private func automaticSeriesOrder(
-        for primaryBooks: [LibraryBook],
-        fallback: [LibraryBook]? = nil
-    ) -> [LibraryBook.DatabaseID] {
-        if let plan = SeriesOrdinalResolver.sortPlan(
-            for: primaryBooks,
-            policy: .confirmedCollection
-        ) {
-            return plan.orderedPrimaryBookIDs
-        }
-        return (fallback ?? primaryBooks).compactMap(\.databaseID)
-    }
-
     private func normalizedName(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Untitled Collection" : trimmed
-    }
-
-    private func inferredCollectionName(for books: [LibraryBook]) -> String? {
-        let titles = books.map { BookTitleFormatter.compactTitle($0.titleJpn ?? $0.title) }
-            .filter { !$0.isEmpty }
-        guard let first = titles.first else {
-            return nil
-        }
-        let prefix = titles.dropFirst().reduce(first) { partial, title in
-            String(partial.commonPrefix(with: title, options: [.caseInsensitive, .widthInsensitive]))
-        }
-        let cleaned = prefix
-            .replacingOccurrences(of: #"[0-9０-９一二三四五六七八九十百零〇]+$"#, with: "", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? nil : cleaned
     }
 
     private static func fallbackTitle(for book: LibraryBook) -> String {

@@ -404,6 +404,37 @@ enum L10nKey: String, CaseIterable, Sendable {
     case category
     case candidateArea
     case candidates
+    case managementLocateCurrent
+    case managementSearchSuggestions
+    case managementClearSearch
+    case managementFocusCandidates
+    case managementGroupList
+    case managementListOrder
+    case managementOriginal
+    case managementMemberCount
+    case managementPinSuggestions
+    case managementResetWidths
+    case managementReviewPrevious
+    case managementReviewNext
+    case managementReviewDone
+    case managementReviewOpen
+    case managementReviewRemaining
+    case managementReviewChanged
+    case managementReviewCreate
+    case managementReviewAdd
+    case managementReviewProposed
+    case managementReviewCancel
+    case managementReviewReasons
+    case managementCompare
+    case managementDifferencesOnly
+    case managementCover
+    case managementLocalPages
+    case managementGalleryPages
+    case managementEditionNumber
+    case managementMonochrome
+    case managementColor
+    case managementNoDifferences
+    case managementReviewSeriesConflict
     case managementCollectionTab
     case managementVersionTab
     case managementNewRecommendationsTab

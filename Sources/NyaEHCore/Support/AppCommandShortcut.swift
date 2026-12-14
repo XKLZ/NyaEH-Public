@@ -73,6 +73,7 @@ enum AppCommandID: String, CaseIterable {
     case navigateCollections
     case navigateVersions
     case focusSearch
+    case focusCandidates
     case refreshLibrary
     case goBack
     case previousPage
@@ -134,10 +135,11 @@ enum AppShortcutPreset {
         AppCommandShortcut(id: .navigateWorkTags, menu: .navigate, titleKey: .worksAndCharacters, key: nil, modifiers: []),
         AppCommandShortcut(id: .navigateCreatorTags, menu: .navigate, titleKey: .authorsAndGroups, key: nil, modifiers: []),
         AppCommandShortcut(id: .navigateContentTags, menu: .navigate, titleKey: .contentTags, key: nil, modifiers: []),
-        AppCommandShortcut(id: .navigateFavorites, menu: .navigate, titleKey: .favoriteManagement, key: nil, modifiers: []),
+        AppCommandShortcut(id: .navigateFavorites, menu: .navigate, titleKey: .favorites, key: nil, modifiers: []),
         AppCommandShortcut(id: .navigateCollections, menu: .navigate, titleKey: .collectionManagement, key: nil, modifiers: []),
         AppCommandShortcut(id: .navigateVersions, menu: .navigate, titleKey: .versionManagement, key: nil, modifiers: []),
         AppCommandShortcut(id: .focusSearch, menu: .action, titleKey: .focusSearch, key: .character("f"), modifiers: [.command]),
+        AppCommandShortcut(id: .focusCandidates, menu: .action, titleKey: .managementFocusCandidates, key: .character("f"), modifiers: [.option, .command]),
         AppCommandShortcut(id: .refreshLibrary, menu: .action, titleKey: .refresh, key: .character("r"), modifiers: [.command]),
         AppCommandShortcut(id: .goBack, menu: .action, titleKey: .back, key: .escape, modifiers: []),
         AppCommandShortcut(id: .previousPage, menu: .action, titleKey: .previousPage, key: .leftArrow, modifiers: [.command]),

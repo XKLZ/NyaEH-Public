@@ -155,14 +155,14 @@ struct VersionRecommendationService {
         guard let recommendationID = recommendation.databaseID else {
             throw NyaEHError.groupingRepositoryUnavailable
         }
-        try recommendationRepository.updateStatus(recommendationID: recommendationID, status: .accepted)
+        try recommendationRepository.updateStatus(recommendationID: recommendationID, status: .accepted, review: nil)
     }
 
-    func dismiss(_ recommendation: VersionRecommendation) throws {
+    func dismiss(_ recommendation: VersionRecommendation, review: ManagementReviewCheck? = nil) throws {
         guard let recommendationID = recommendation.databaseID else {
             throw NyaEHError.groupingRepositoryUnavailable
         }
-        try recommendationRepository.updateStatus(recommendationID: recommendationID, status: .dismissed)
+        try recommendationRepository.updateStatus(recommendationID: recommendationID, status: .dismissed, review: review)
     }
 
     private func displayItems(

@@ -314,6 +314,16 @@ final class AppPreferences {
         didSet { userDefaults.set(resourceGrid, forKey: Keys.resourceGrid) }
     }
 
+    var seriesDisplay: ManagementDisplayOptions {
+        didSet { userDefaults.set(try? JSONEncoder().encode(seriesDisplay), forKey: Keys.seriesDisplay) }
+    }
+    var versionsDisplay: ManagementDisplayOptions {
+        didSet { userDefaults.set(try? JSONEncoder().encode(versionsDisplay), forKey: Keys.versionsDisplay) }
+    }
+    var versionComparisonVisible: Bool {
+        didSet { userDefaults.set(versionComparisonVisible, forKey: Keys.versionComparisonVisible) }
+    }
+
     var isCollectionCandidateAreaVisible: Bool {
         didSet {
             userDefaults.set(isCollectionCandidateAreaVisible, forKey: Keys.collectionCandidateAreaVisible)
@@ -618,6 +628,9 @@ final class AppPreferences {
         relationshipListWidth = ResourcePaneLayout.normalized(userDefaults.object(forKey: Keys.relationshipListWidth) as? Double ?? 0)
         resourceListWidth = ResourcePaneLayout.normalized(userDefaults.object(forKey: Keys.resourceListWidth) as? Double ?? 0)
         resourceGrid = userDefaults.object(forKey: Keys.resourceGrid) as? Bool ?? false
+        seriesDisplay = .load(userDefaults.data(forKey: Keys.seriesDisplay))
+        versionsDisplay = .load(userDefaults.data(forKey: Keys.versionsDisplay))
+        versionComparisonVisible = userDefaults.bool(forKey: Keys.versionComparisonVisible)
         isCollectionCandidateAreaVisible = userDefaults.object(forKey: Keys.collectionCandidateAreaVisible) as? Bool ?? true
         isVersionCandidateAreaVisible = userDefaults.object(forKey: Keys.versionCandidateAreaVisible) as? Bool ?? true
         isAdvancedSearchHeaderPinned = userDefaults.object(forKey: Keys.advancedSearchHeaderPinned) as? Bool ?? true
@@ -779,6 +792,9 @@ final class AppPreferences {
         static let relationshipListWidth = "NyaEH.management.relationships.listWidth"
         static let resourceListWidth = "NyaEH.management.resources.listWidth"
         static let resourceGrid = "NyaEH.management.resources.grid"
+        static let seriesDisplay = "NyaEH.management.series.display"
+        static let versionsDisplay = "NyaEH.management.versions.display"
+        static let versionComparisonVisible = "NyaEH.management.versions.comparison"
         static let collectionCandidateAreaVisible = "NyaEH.management.collection.candidateAreaVisible"
         static let versionCandidateAreaVisible = "NyaEH.management.version.candidateAreaVisible"
         static let advancedSearchHeaderPinned = "NyaEH.advancedSearch.headerPinned"

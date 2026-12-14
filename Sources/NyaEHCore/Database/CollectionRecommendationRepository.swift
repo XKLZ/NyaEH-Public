@@ -18,6 +18,6 @@ protocol CollectionRecommendationRepository {
         affectedBookIDs: Set<LibraryBook.DatabaseID>,
         affectedCollectionIDs: Set<BookCollection.DatabaseID>
     ) throws
-    func updateStatus(recommendationID: CollectionRecommendation.DatabaseID, status: CollectionRecommendationStatus) throws
+    func updateStatus(recommendationID: CollectionRecommendation.DatabaseID, status: CollectionRecommendationStatus, review: ManagementReviewCheck?) throws
     func latestRefreshCompletedAt() throws -> Int64?
 }

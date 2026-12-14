@@ -21,6 +21,7 @@ struct LibrarySidebarView: View {
                     destinationRow(.tagCategory(.work), title: .worksAndCharacters, systemImage: TagCategory.work.systemImage, isChild: true)
                     destinationRow(.tagCategory(.creator), title: .authorsAndGroups, systemImage: TagCategory.creator.systemImage, isChild: true)
                     destinationRow(.tagCategory(.tags), title: .contentTags, systemImage: TagCategory.tags.systemImage, isChild: true)
+                    destinationRow(.favoriteManagement, title: .favorites, systemImage: "heart.square", isChild: true)
                 }
 
                 disclosureRow(.libraryManagement, systemImage: "slider.horizontal.3", isExpanded: $isManagementExpanded)
@@ -28,7 +29,6 @@ struct LibrarySidebarView: View {
                     destinationRow(.fileManagement, title: .filesManager, systemImage: "folder", isChild: true)
                     destinationRow(.resourceManagement, title: .resourceUIPage, systemImage: "photo.on.rectangle.angled", isChild: true)
                     destinationRow(.relationshipManagement, title: .relPage, systemImage: "point.3.connected.trianglepath.dotted", isChild: true)
-                    destinationRow(.favoriteManagement, title: .favorites, systemImage: "heart.square", isChild: true)
                     destinationRow(.collectionManagement, title: .series, systemImage: "rectangle.stack.badge.plus", isChild: true)
                     destinationRow(.versionManagement, title: .versions, systemImage: "square.2.layers.3d", isChild: true)
                 }
@@ -70,9 +70,9 @@ struct LibrarySidebarView: View {
 
     private func revealSelectedChild() {
         switch selection {
-        case .tagCategory:
+        case .tagCategory, .favoriteManagement:
             isCategoryExpanded = true
-        case .fileManagement, .resourceManagement, .relationshipManagement, .favoriteManagement, .collectionManagement, .versionManagement:
+        case .fileManagement, .resourceManagement, .relationshipManagement, .collectionManagement, .versionManagement:
             isManagementExpanded = true
         default:
             break

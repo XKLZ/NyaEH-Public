@@ -3235,7 +3235,7 @@ struct AppPreferencesTests {
     }
 }
 
-private final class InMemoryCredentialStore: CredentialStore {
+final class InMemoryCredentialStore: CredentialStore {
     private var values: [String: String] = [:]
 
     func string(forKey key: String) -> String {

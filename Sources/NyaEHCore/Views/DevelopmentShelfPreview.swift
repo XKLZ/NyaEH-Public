@@ -92,7 +92,7 @@ struct DevelopmentShelfPreview: View {
         .sheet(isPresented: $managing) {
             VStack(alignment: .leading) {
                 HStack {
-                    Text(localizer.string(.favoriteManagement)).font(.title2.bold())
+                    Text(localizer.string(.favorites)).font(.title2.bold())
                     Spacer()
                     Button(localizer.string(.back)) { managing = false }.keyboardShortcut(.cancelAction)
                 }
@@ -126,7 +126,7 @@ struct DevelopmentShelfPreview: View {
         HomeShelfSection(title: localizer.string(key), books: books, titleDisplayMode: titleMode,
                          metrics: .init(width: width), leadingBleed: 0, localizer: localizer,
                          onSelect: { inspected = $0 }, action: key == .myFavorites
-                            ? .init(title: localizer.string(.favoriteManagement), systemImage: "arrow.forward.circle",
+                            ? .init(title: localizer.string(.favorites), systemImage: "arrow.forward.circle",
                                     perform: { managing = true }) : nil,
                          position: positions.position(for: key), exhibitGutter: gutter)
     }

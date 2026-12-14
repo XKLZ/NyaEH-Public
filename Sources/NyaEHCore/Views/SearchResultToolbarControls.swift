@@ -137,7 +137,7 @@ struct ResultLayoutToolbarControl: ToolbarContent {
 
     var body: some ToolbarContent {
         if expanded {
-            ForEach(SearchResultLayout.allCases) { layout in
+            ForEach(scope.choices) { layout in
                 ToolbarItem(id: scope.buttonID(layout), placement: MainWindowToolbarLayout.actionPlacement) {
                     ResultLayoutButton(selection: $selection, layout: layout, itemID: scope.buttonID(layout), localizer: localizer)
                 }
@@ -145,7 +145,7 @@ struct ResultLayoutToolbarControl: ToolbarContent {
             }
         } else {
             ToolbarItem(id: scope.menuID, placement: MainWindowToolbarLayout.actionPlacement) {
-                ResultLayoutMenu(selection: $selection, itemID: scope.menuID, localizer: localizer)
+                ResultLayoutMenu(selection: $selection, choices: scope.choices, itemID: scope.menuID, localizer: localizer)
             }
             .sharedBackgroundVisibility(backgroundVisibility)
         }
@@ -174,13 +174,14 @@ private struct ResultLayoutButton: View {
 
 private struct ResultLayoutMenu: View {
     @Binding var selection: SearchResultLayout
+    let choices: [SearchResultLayout]
     let itemID: String
     let localizer: AppLocalizer
 
     var body: some View {
         Menu {
             Picker(localizer.string(.advancedSearchLayout), selection: $selection) {
-                ForEach(SearchResultLayout.allCases) { layout in
+                ForEach(choices) { layout in
                     Label(localizer.string(layout.titleKey), systemImage: layout.searchToolbarSymbol)
                         .tag(layout)
                 }
@@ -259,6 +260,10 @@ struct SearchToolbarOverflowMenus {
         case ResultLayoutToolbarScope.search.menuID:
             repair(item, title: .advancedSearchLayout, choices: SearchResultLayout.allCases,
                    selection: Bindable(store.catalog).advancedSearchResultLayout,
+                   label: \.titleKey, symbol: \.searchToolbarSymbol)
+        case ResultLayoutToolbarScope.favorites.menuID:
+            repair(item, title: .advancedSearchLayout, choices: ResultLayoutToolbarScope.favorites.choices,
+                   selection: Bindable(store.catalog).favoriteToolbarLayout,
                    label: \.titleKey, symbol: \.searchToolbarSymbol)
         case ResultLayoutToolbarScope.topic.menuID:
             guard let topicVisit else { return }

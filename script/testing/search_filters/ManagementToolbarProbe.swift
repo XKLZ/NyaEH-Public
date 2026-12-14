@@ -5,9 +5,9 @@ import SwiftUI
 @MainActor
 extension SearchToolbarProbe {
     func checkManagement() async throws {
-        let management = [["management-create", "management-update"], ["root-task-center"], ["management-candidates"]]
+        let management = [["management-create", "management-update"], ["management-more"], ["root-task-center"], ["management-candidates"]]
         let detail = [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["root-task-center"]]
-        let favorites = [["root-task-center"]]
+        let favorites = [["favorites-layout-card", "favorites-layout-row"], ["root-task-center"]]
         let environmentName = try TestRuntime.current.get()?.name ?? ""
         let allActions = Set((management + detail + favorites).flatMap { $0 })
 
@@ -81,8 +81,8 @@ extension SearchToolbarProbe {
             input.click(at: window.convertPoint(fromScreen: .init(x: box.midX, y: box.midY)))
             try await Task.sleep(for: .milliseconds(230))
         }
-        for (row, name) in [(5, "series"), (6, "versions")] {
-            let series = row == 5
+        for (row, name) in [(7, "series"), (8, "versions")] {
+            let series = row == 7
             try await visit(row)
             try layout(management)
             try await photo(name)
@@ -132,16 +132,21 @@ extension SearchToolbarProbe {
             try await resize(920)
             try await photo(name + "-dark-compact")
             try await press("management-candidates")
-            try await waitFor("compact candidate sheet") { window.attachedSheet != nil }
-            try require(paneVisible() != series, "Temporary sheet changed wide preference")
+            try await waitFor("compact candidate overlay") { input.find("management-candidate-search") != nil }
+            try require(paneVisible() != series, "Temporary overlay changed wide preference")
             try await resize(1440)
-            try await waitFor("compact sheet automatically dismissed") { window.attachedSheet == nil }
+            try await waitFor("wide layout restored after overlay") {
+                input.find("management-group-search") != nil && (input.find("management-candidate-search") != nil) == paneVisible()
+            }
             try await appearance(false)
         }
-        try await visit(5)
+        try await visit(7)
         try require(!preferences.isCollectionCandidateAreaVisible && preferences.isVersionCandidateAreaVisible,
                     "Page changes mixed independent candidate preferences")
-        try await visit(4)
+        let category = sidebar.rect(ofRow: 2)
+        input.click(at: sidebar.convert(.init(x: category.midX, y: category.midY), to: nil))
+        try await waitFor("category and management rows") { sidebar.numberOfRows == 13 }
+        try await visit(6)
         try layout(favorites)
         try await taskCenter()
         try await verifyHover(targetID: "root-task-center", neighborID: "environment-title", prefix: "favorite-tasks-")
@@ -149,9 +154,9 @@ extension SearchToolbarProbe {
         try await appearance(true)
         try await photo("favorites-dark")
         try checkDarkTaskIcon(in: "favorites-dark", id: "root-task-center")
-        try await clickFirstRow(.advancedSearchRows)
+        try await press("favorites-layout-row")
         try require(catalog.favoriteManagementLayout == .row, "Favorites layout picker did not switch to rows")
-        try await clickFirstRow(.advancedSearchCards)
+        try await press("favorites-layout-card")
         try require(catalog.favoriteManagementLayout == .card, "Favorites layout picker did not restore cards")
         guard let details = input.find(localizer.string(.details), role: "AXButton") else {
             throw TestRuntime.failure("Missing favorite book detail button")
@@ -191,7 +196,7 @@ extension SearchToolbarProbe {
         try await waitFor("favorites restored") { input.find("book-edit-metadata") == nil }
         try layout(favorites)
 
-        try await visit(5)
+        try await visit(11)
         for width: CGFloat in [620, 460, 340] {
             try await resize(width)
             if overflowButton() != nil && window.toolbar?.visibleItems?.contains(where: { $0.itemIdentifier.rawValue == "management-candidates" }) == false { break }
@@ -199,9 +204,9 @@ extension SearchToolbarProbe {
         guard let overflow = overflowButton() else { throw TestRuntime.failure("Missing native management overflow") }
         try await photo("management-overflow")
         try await select(localizer.string(.showCandidateArea), from: overflow)
-        try await waitFor("sheet from overflow menu") { window.attachedSheet != nil }
+        try await waitFor("overlay from overflow menu") { input.find("management-candidate-search") != nil }
         try await resize(1440)
-        try await waitFor("return from overflow") { window.attachedSheet == nil }
+        try await waitFor("return from overflow") { input.find("management-candidate-search") == nil }
         try require(!preferences.isCollectionCandidateAreaVisible, "Overflow changed saved series preference")
         try layout(management)
 

@@ -1,4 +1,4 @@
-// 本文件实现收藏管理页，复用搜索结果布局来批量查看和整理已标记书籍。
+// 收藏页沿用已标记书籍的展示顺序和版本组同步行为。
 
 import SwiftUI
 
@@ -14,15 +14,6 @@ struct FavoriteManagementView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FavoriteManagementToolbar(
-                layout: $store.favoriteManagementLayout,
-                count: books.count,
-                localizer: localizer
-            )
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-
             if books.isEmpty {
                 ContentUnavailableView(
                     localizer.string(.noBooks),
@@ -44,7 +35,17 @@ struct FavoriteManagementView: View {
             }
         }
         .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
-        .navigationTitle(localizer.string(.favoriteManagement))
+        .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
+            Text(localizer.collectionBookCount(books.count))
+                .font(.callout).monospacedDigit()
+                .padding(.horizontal, 13)
+                .frame(height: 34)
+                .glassEffect(.regular, in: .capsule)
+                .accessibilityIdentifier("favorites-count")
+                .padding(.leading, 18)
+                .padding(.bottom, 14)
+        }
+        .navigationTitle(localizer.string(.favorites))
         .focusedSceneValue(\.nyaehViewCommands, viewCommandContext)
     }
 
@@ -66,37 +67,11 @@ struct FavoriteManagementView: View {
     }
 }
 
-private struct FavoriteManagementToolbar: View {
-    @Binding var layout: SearchResultLayout
-    let count: Int
-    let localizer: AppLocalizer
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Label(localizer.string(.favoriteManagement), systemImage: "heart.fill")
-                .font(.headline)
-
-            Text(localizer.collectionBookCount(count))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-
-            Spacer(minLength: 16)
-
-            Picker(localizer.string(.advancedSearchLayout), selection: $layout) {
-                Label(localizer.string(.advancedSearchCards), systemImage: "square.grid.3x3")
-                    .tag(SearchResultLayout.card)
-                Label(localizer.string(.advancedSearchRows), systemImage: "list.bullet")
-                    .tag(SearchResultLayout.row)
-                Label(localizer.string(.advancedSearchExpanded), systemImage: "list.bullet.rectangle")
-                    .tag(SearchResultLayout.expandedRow)
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 328)
-            .controlSize(.small)
-        }
-        .padding(14)
-        .favoriteGlassPanel(cornerRadius: 22, material: .regularMaterial, interactive: true)
+extension CatalogStore {
+    // The View menu still offers expanded rows. They share the toolbar’s list state.
+    var favoriteToolbarLayout: SearchResultLayout {
+        get { favoriteManagementLayout.isGrid ? .card : .row }
+        set { favoriteManagementLayout = newValue }
     }
 }
 

@@ -65,11 +65,11 @@ private struct FavoriteShowcase: View {
                 let coverWidth = min(w * 0.30, contentHeight * 0.78)
                 let selectorWidth = min(300, (w - coverWidth - 3 * inset) * 0.50)
                 VStack(alignment: .leading, spacing: headingGap) {
-                    Button(localizer.string(.myFavorites), action: onManage)
+                    Button(localizer.string(.favorites), action: onManage)
                         .font(HomeShowcaseTypography.heading(width: w))
                         .foregroundStyle(rose)
                         .buttonStyle(.plain)
-                        .help(localizer.string(.favoriteManagement))
+                        .help(localizer.string(.favorites))
                         .accessibilityIdentifier("home.favorites.heading")
                         .frame(height: headingHeight, alignment: .topLeading)
                     HStack(spacing: inset) {
@@ -111,7 +111,7 @@ private struct FavoriteShowcase: View {
             HStack(spacing: 6) {
                 ForEach(preview.books) { candidate in
                     let more = preview.hasMore && candidate.id == preview.books.last?.id
-                    let name = more ? localizer.string(.favoriteManagement)
+                    let name = more ? localizer.string(.favorites)
                         : BookTitleFormatter.displayTitle(for: candidate, mode: titleMode)
                     Button {
                         if more { onManage() } else { selection = candidate.id }

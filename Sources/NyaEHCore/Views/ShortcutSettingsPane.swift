@@ -48,7 +48,7 @@ struct SettingsShortcut: Identifiable {
             case .escape: caps.append("Esc")
             }
             let group: L10nKey = switch command.id {
-            case .goBack, .refreshLibrary, .focusSearch: .settingsNavigation
+            case .goBack, .refreshLibrary, .focusSearch, .focusCandidates: .settingsNavigation
             default: command.menu == .file ? .settingsBookDetail : .settingsPaging
             }
             result.append(Self(command.menu == .file ? .cards : .main, group, command.titleKey, [caps]))

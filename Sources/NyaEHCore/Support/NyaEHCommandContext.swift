@@ -8,6 +8,7 @@ struct NyaEHAppCommandContext {
     let navigate: @MainActor (LibraryDestination) -> Void
     let refreshLibrary: @MainActor () -> Void
     let focusSearch: @MainActor () -> Void
+    let focusCandidates: (@MainActor () -> Void)?
 }
 
 struct NyaEHBookCommandContext {

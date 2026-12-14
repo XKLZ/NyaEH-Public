@@ -159,6 +159,9 @@ struct NyaEHCommands: Commands {
             commandButton(.focusSearch, isEnabled: appCommands != nil) {
                 appCommands?.focusSearch()
             }
+            commandButton(.focusCandidates, isEnabled: appCommands?.focusCandidates != nil) {
+                appCommands?.focusCandidates?()
+            }
             commandButton(.refreshLibrary, isEnabled: appCommands != nil) {
                 appCommands?.refreshLibrary()
             }

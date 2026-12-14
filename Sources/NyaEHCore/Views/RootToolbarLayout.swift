@@ -29,7 +29,7 @@ struct LibraryToolbarSpace: Equatable {
 }
 
 enum RootToolbarCapsule: Hashable, CaseIterable {
-    case shuffle, mode, sorting, layout, task, categoryPages, categorySort, management, candidates, history, topic, book, nativeSearch
+    case shuffle, mode, sorting, layout, favoritesLayout, task, categoryPages, categorySort, management, managementMore, candidates, history, topic, book, nativeSearch
 
     case fileHistory, filePath, fileSearch, fileView, fileSort, fileMore, filePreview
     case relationSection, relationSearch, relationSort, relationMore, relationPicker
@@ -58,13 +58,22 @@ struct RootToolbarGroup: Identifiable, Hashable {
 enum ResultLayoutToolbarScope: String {
     case search = "search-layout"
     case topic = "topic-layout"
+    case favorites = "favorites-layout"
+
+    var choices: [SearchResultLayout] {
+        self == .favorites ? [.card, .row] : SearchResultLayout.allCases
+    }
 
     var menuID: String { rawValue + "-menu" }
     func buttonID(_ layout: SearchResultLayout) -> String { rawValue + "-" + layout.rawValue }
 
     func group(expanded: Bool) -> RootToolbarGroup {
-        RootToolbarGroup(self == .search ? .layout : .topic,
-                         expanded ? SearchResultLayout.allCases.map(buttonID) : [menuID])
+        let capsule: RootToolbarCapsule = switch self {
+        case .search: .layout
+        case .topic: .topic
+        case .favorites: .favoritesLayout
+        }
+        return RootToolbarGroup(capsule, expanded ? choices.map(buttonID) : [menuID])
     }
 }
 
@@ -74,7 +83,7 @@ struct RootToolbarLayout: Equatable {
 
     init(_ page: LibraryDestination, route: LibraryRoute? = nil, coverSearch: Bool = false, expanded: Bool = true, topic: Bool = false, reservesQuerySpace: Bool = false,
          fileSpace: LibraryToolbarSpace = .init(width: 1000), fileSearchOpen: Bool = false,
-         resourceSpace: ResourceToolbarSpace = .init(width: 1000), resourceBack: Bool = false) {
+         resourceSpace: ResourceToolbarSpace = .init(width: 1000), resourceBack: Bool = false, managementListHidden: Bool = false) {
         self.reservesQuerySpace = route == nil && page == .search && reservesQuerySpace
         let task = RootToolbarGroup(.task, ["root-task-center"])
         let settings = RootToolbarGroup(.task, ["root-settings", "root-task-center"])
@@ -103,7 +112,9 @@ struct RootToolbarLayout: Equatable {
             groups = [.init(.categoryPages, ["category-pages"]), .init(.categorySort, ["category-sort", "category-direction"]),
                       task, .init(.nativeSearch, [])]
         case .collectionManagement, .versionManagement:
-            groups = [.init(.management, ["management-create", "management-update"]), task,
+            let list = managementListHidden ? ["management-list"] : []
+            groups = [.init(.management, list + ["management-create", "management-update"]),
+                      .init(.managementMore, ["management-more"]), task,
                       .init(.candidates, ["management-candidates"])]
         case .fileManagement:
             groups = [
@@ -118,7 +129,7 @@ struct RootToolbarLayout: Equatable {
         case .resourceManagement:
             groups = resourceSpace.groups(back: resourceBack) + [task]
         case .favoriteManagement:
-            groups = [task]
+            groups = [ResultLayoutToolbarScope.favorites.group(expanded: expanded), task]
         case .importLibrary:
             groups = [.init(.history, ["import-history"]), settings]
         case .developmentTools:

@@ -177,6 +177,15 @@ struct MainWindowToolbarLayoutTests {
         #expect(RootToolbarLayout(.tagCategory(.work)) == RootToolbarLayout(.tagCategory(.creator)))
     }
 
+    @Test func favoritesOwnLayoutAndNavigationTitle() {
+        let wide = RootToolbarLayout(.favoriteManagement)
+        #expect(wide.trailing.map(\.items) == Page.favorites.groups)
+        let compact = RootToolbarLayout(.favoriteManagement, expanded: false)
+        #expect(compact.trailing.map(\.items) == [["favorites-layout-menu"], ["root-task-center"]])
+        #expect(wide.items.isDisjoint(with: RootToolbarLayout(.search).items.subtracting(["root-task-center"])))
+        #expect(AppShortcutPreset.shortcut(.navigateFavorites).titleKey == .favorites)
+    }
+
     @Test func resourceToolbarAndPaneBreakpoints() {
         #expect(ResourcePaneLayout.normalized(.nan) == 260)
         #expect(ResourcePaneLayout.normalized(0) == 260)
@@ -305,7 +314,11 @@ struct MainWindowToolbarLayoutTests {
         glass.updateFrames([id: start, "management-candidates": end])
         glass.recordNativeTrailingCenter(end.midX)
         glass.select(favorites, animated: true)
-        glass.updateFrames([id: end.offsetBy(dx: 4, dy: 0)])
+        // Favorites now supplies two layout controls. Glass resolves its offset
+        // only once the entire destination has reported its final frames.
+        glass.updateFrames([id: end.offsetBy(dx: 4, dy: 0),
+                            "favorites-layout-card": start.offsetBy(dx: -36, dy: 0),
+                            "favorites-layout-row": start])
         #expect(glass.targetOffsetX == -4)
         glass.sample(at: 1, ready: true)
         glass.sample(at: 1.12, ready: true)
@@ -427,8 +440,8 @@ private enum Page {
         switch self {
         case .home: [["home-shuffle"], ["root-task-center"]]
         case .detail: [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["root-task-center"]]
-        case .management: [["management-create", "management-update"], ["root-task-center"], ["management-candidates"]]
-        case .favorites: [["root-task-center"]]
+        case .management: [["management-create", "management-update"], ["management-more"], ["root-task-center"], ["management-candidates"]]
+        case .favorites: [["favorites-layout-card", "favorites-layout-row"], ["root-task-center"]]
         case .search: [["search-mode-broad", "search-mode-exact"],
                        ["search-sort-menu", "search-sort-direction", "search-grouping"],
                        ["search-layout-card", "search-layout-cover", "search-layout-row", "search-layout-expandedRow"],

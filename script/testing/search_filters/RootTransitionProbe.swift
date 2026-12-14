@@ -125,14 +125,17 @@ extension SearchToolbarProbe {
             try checkRenderedToolbar(in: capture, taskCrop: taskCrop, glassStrip: checkTravel ? glassStrip : nil,
                                      gapCenters: gapCenters, reduced: name == "reduced-favorites-search")
         }
-        try await selectRow(4)
+        let categoryDisclosure = sidebar.rect(ofRow: 2)
+        input.click(at: sidebar.convert(.init(x: categoryDisclosure.midX, y: categoryDisclosure.midY), to: nil))
+        try await Task.sleep(for: .milliseconds(350))
+        try await selectRow(6)
         for (page, row) in [("home", 1), ("search", 0)] {
             for scheme in [ColorScheme.light, .dark] {
                 setAppearance(scheme, false)
                 window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 try await Task.sleep(for: .milliseconds(550))
                 let appearance = scheme == .dark ? "dark" : "light"
-                try await roundTrip("favorites-" + page + "-" + appearance, outward: row, returning: 4)
+                try await roundTrip("favorites-" + page + "-" + appearance, outward: row, returning: 6)
             }
         }
         let taskButton = try responder()
@@ -169,7 +172,7 @@ extension SearchToolbarProbe {
         }
         try await selectRow(0)
         try await waitForGlass(distanceFromTask: 205, covered: true)
-        try await selectRow(4)
+        try await selectRow(6)
         try await waitForGlass(distanceFromTask: 125, covered: false)
         try await selectRow(0)
         func queryField() -> NSSearchField? {
@@ -203,9 +206,9 @@ extension SearchToolbarProbe {
         let initiallyPinned = preferences.isAdvancedSearchHeaderPinned
         if initiallyPinned { try await togglePin() }
         for _ in 0..<2 {
-            try await command(.commandMenuNavigate, .favoriteManagement)
-            for _ in 0..<20 where sidebar.selectedRow != 4 { try await Task.sleep(for: .milliseconds(10)) }
-            try require(sidebar.selectedRow == 4, "Application menu did not select favorites")
+            try await command(.commandMenuNavigate, .favorites)
+            for _ in 0..<20 where sidebar.selectedRow != 6 { try await Task.sleep(for: .milliseconds(10)) }
+            try require(sidebar.selectedRow == 6, "Application menu did not select favorites")
             try await command(.commandMenuAction, .focusSearch)
             for _ in 0..<40 where activeEditor()?.string != "QA 12" || sidebar.selectedRow != 0 {
                 try await Task.sleep(for: .milliseconds(12))
@@ -218,7 +221,7 @@ extension SearchToolbarProbe {
         for id in menuIDs {
             try require(input.isEnabled(try control(id)) == true, "Search menu was unavailable before leaving: " + id)
         }
-        try await selectRow(4)
+        try await selectRow(6)
         try await Task.sleep(for: .milliseconds(22))
         for id in menuIDs {
             if let outgoing = input.find(id) {
@@ -235,13 +238,13 @@ extension SearchToolbarProbe {
         try await select(localizer.string(.advancedSearchRows), from: control("search-layout-menu"))
         try require(catalog.advancedSearchResultLayout == .row, "Interrupted resize lost the native layout menu")
         try await select(localizer.string(.advancedSearchCards), from: control("search-layout-menu"))
-        try await selectRow(4)
+        try await selectRow(6)
         try await resize(1160)
         setAppearance(.dark, true)
         try await Task.sleep(for: .milliseconds(250))
         // Preserve independent route recordings if the reduced-motion pixel check fails.
         var reducedMotionFailure: Error?
-        do { try await roundTrip("reduced-favorites-search", outward: 0, returning: 4) }
+        do { try await roundTrip("reduced-favorites-search", outward: 0, returning: 6) }
         catch { reducedMotionFailure = error }
         try await selectRow(0)
         try await Task.sleep(for: .milliseconds(120))
@@ -255,16 +258,13 @@ extension SearchToolbarProbe {
 
         setAppearance(.dark, false)
         try await resize(1280)
-        let categoryDisclosure = sidebar.rect(ofRow: 2)
-        input.click(at: sidebar.convert(.init(x: categoryDisclosure.midX, y: categoryDisclosure.midY), to: nil))
-        try await Task.sleep(for: .milliseconds(350))
         try require(sidebar.numberOfRows >= 10, "Category and management sections must both be open")
         func visit(_ row: Int) async throws {
             if row >= 0 { try await selectRow(row) }
             else { try await press("sidebar-import") }
         }
         let routes = [("home-search", 1, 0), ("search-category", 0, 3), ("category-category", 3, 4),
-                      ("series-versions", 8, 9), ("management-import", 9, -1)]
+                      ("series-versions", 11, 12), ("management-import", 12, -1)]
         for (name, a, b) in routes {
             try await visit(a)
             try await Task.sleep(for: .milliseconds(420))
@@ -279,9 +279,9 @@ extension SearchToolbarProbe {
                 }
                 if row >= 0 { try require(sidebar.selectedRow == row, "Unexpected destination in " + name) }
                 if row == -1 { _ = try control("import-history") }
-                if row == 8 || row == 9 {
+                if row == 11 || row == 12 {
                     let item = try control("management-create")
-                    try require(input.strings(item).contains(localizer.string(row == 8 ? .newCollection : .newVersionGroup)),
+                    try require(input.strings(item).contains(localizer.string(row == 11 ? .newCollection : .newVersionGroup)),
                                 "Create action still belongs to outgoing page")
                 }
             }
@@ -291,15 +291,15 @@ extension SearchToolbarProbe {
         try await Task.sleep(for: .milliseconds(70))
         try await visit(3)
         try await Task.sleep(for: .milliseconds(60))
-        try await visit(8)
+        try await visit(11)
         try await Task.sleep(for: .milliseconds(420))
         try require(try responder() === originalButton && input.find("category-pages") == nil && input.find("search-grouping") == nil,
                     "Obsolete controls survived three-page navigation")
         // Walk every directed pair in a single tour, including repeated selection.
         // Each stop checks the real AppKit items after the target page has settled.
         let destinations: [Int: LibraryDestination] = [0: .search, 1: .home, 3: .tagCategory(.work),
-            4: .tagCategory(.creator), 5: .tagCategory(.tags), 7: .favoriteManagement,
-            8: .collectionManagement, 9: .versionManagement, -1: .importLibrary, sidebar.numberOfRows - 1: .developmentTools]
+            4: .tagCategory(.creator), 5: .tagCategory(.tags), 6: .favoriteManagement,
+            11: .collectionManagement, 12: .versionManagement, -1: .importLibrary, sidebar.numberOfRows - 1: .developmentTools]
         let allIDs = Set(destinations.values.flatMap { RootToolbarLayout($0).items })
         var remaining = destinations.mapValues { _ in destinations.keys.sorted() }
         var path = [1]
@@ -325,7 +325,7 @@ extension SearchToolbarProbe {
             try require(actual == expected && sameTask, "Root toolbar mismatch at row " + String(row)
                         + ": expected " + expected.sorted().description + ", got " + actual.sorted().description)
         }
-        try await visit(7)
+        try await visit(6)
         try await Task.sleep(for: .milliseconds(450))
         _ = input.press(try control(localizer.string(.details)))
         for _ in 0..<50 where input.find("detail.back") == nil { try await Task.sleep(for: .milliseconds(30)) }

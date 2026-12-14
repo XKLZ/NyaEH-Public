@@ -145,6 +145,7 @@ struct SettingsNavigationTests {
         for query in ["⌘F", "Cmd+F", "command + f"] {
             #expect(results(query).map(\.title) == [focus, .relSearch, .resourceUISearch])
         }
+        #expect(results("Option+Cmd+F").map(\.title) == [.managementFocusCandidates])
         #expect(results("Cmd+Shift+G").map(\.title) == [.fetchMetadata])
         #expect(results("⇧⌘R").map(\.title) == [.rescanCover])
         #expect(results("Cmd++").map(\.title) == [.increaseCardSize])
