@@ -569,7 +569,13 @@ enum L10nKey: String, CaseIterable, Sendable {
     case hash
     case home
     case homeShuffle
-    case homeShufflePreview
+    case homeShuffleReveal
+    case homeShuffleAgain
+    case homeShuffleEmpty
+    case homeShuffleSkip
+    case homeShuffleRead
+    case homeShuffleClose
+    case homeShufflePicking
     case homeInsights
     case homeInsightAuthors
     case homeInsightCharacters

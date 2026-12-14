@@ -150,7 +150,7 @@ struct HomeShowcaseInformation<Selector: View>: View {
     }
 }
 
-private struct HomeShowcaseDetails: View {
+struct HomeShowcaseDetails: View {
     let book: LibraryBook
     let catalog: CatalogStore?
     let translates: Bool

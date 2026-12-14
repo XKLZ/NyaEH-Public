@@ -105,6 +105,7 @@ struct NativeRootToolbarButtonStyle: ButtonStyle {
     let title: String
     let symbol: String
     let geometry: ToolbarButtonGeometry?
+    var symbolRotation: Angle = .zero
     let trigger: () -> Void
     @Environment(\.rootToolbarGlass) private var glass
     @State private var pressed = false
@@ -126,6 +127,7 @@ struct NativeRootToolbarButtonStyle: ButtonStyle {
                             // A toolbar NSButton scales its own image up. Keep
                             // the native bezel and use the same glyph as Search.
                             Image(systemName: symbol)
+                                .rotationEffect(symbolRotation)
                                 .modifier(ToolbarButtonFace(geometry: .standalone))
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)

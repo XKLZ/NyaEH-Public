@@ -54,6 +54,10 @@ struct SettingsShortcut: Identifiable {
             result.append(Self(command.menu == .file ? .cards : .main, group, command.titleKey, [caps]))
         }
         result += [
+            Self(.main, .homeShuffle, .homeShuffleSkip, [["Space"]]),
+            Self(.main, .homeShuffle, .homeShuffleAgain, [["Space"]]),
+            Self(.main, .homeShuffle, .homeShuffleRead, [["↩"]]),
+            Self(.main, .homeShuffle, .homeShuffleClose, [["Esc"]]),
             Self(.files, .filesManager, .filesUp, [["⌘", "↑"]]),
             Self(.files, .filesManager, .filesOpen, [["⌘", "↓"]]),
             Self(.files, .filesManager, .filesInspector, [["Space"]]),
@@ -188,7 +192,7 @@ struct ShortcutSettingsPane: View {
         .labelsHidden()
         .pickerStyle(.segmented)
 
-        ForEach([L10nKey.settingsNavigation, .settingsPaging, .settingsBookDetail, .cardDisplay, .filesManager, .resourceUIPage, .relPage], id: \.self) { group in
+        ForEach([L10nKey.settingsNavigation, .settingsPaging, .homeShuffle, .settingsBookDetail, .cardDisplay, .filesManager, .resourceUIPage, .relPage], id: \.self) { group in
             let members = rows.filter { $0.group == group }
             if !members.isEmpty {
                 Section(localizer.string(group)) {

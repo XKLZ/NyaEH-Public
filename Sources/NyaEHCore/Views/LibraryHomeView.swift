@@ -8,6 +8,7 @@ struct LibraryHomeView: View {
     @Environment(\.coverPrivacyRule) private var privacy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: HomeStore
+    let shuffle: HomeShuffleSession
     let pageIsActive: Bool
     let isTagTranslationEnabled: Bool
     let titleDisplayMode: BookTitleDisplayMode
@@ -18,6 +19,26 @@ struct LibraryHomeView: View {
     let onImport: () -> Void
 
     var body: some View {
+        ZStack {
+            homeContent
+                .disabled(shuffle.isPresented)
+                .allowsHitTesting(!shuffle.isPresented)
+                .accessibilityHidden(shuffle.isPresented)
+                .environment(\.coverPrivacyRevealAllowed, pageIsActive && !shuffle.isPresented)
+                .blur(radius: shuffle.isPresented ? 16 : 0)
+            if shuffle.isPresented {
+                HomeShuffleOverlay(session: shuffle, store: store, pageIsActive: pageIsActive,
+                                   translates: isTagTranslationEnabled, titleMode: titleDisplayMode,
+                                   localizer: localizer, onSelect: onSelect)
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: shuffle.isPresented)
+        .navigationTitle(localizer.string(.home))
+    }
+
+    private var homeContent: some View {
         GeometryReader { proxy in
             let catalog = store.catalog
             let books = HomeShowcaseBooks(continuing: catalog.continueReadingBooks, recent: catalog.recentlyViewedBooks,
@@ -39,7 +60,7 @@ struct LibraryHomeView: View {
                         .frame(maxWidth: .infinity, minHeight: 240)
                     } else {
                         if hasLead {
-                            HomeBookShowcase(books: books, catalog: catalog, pageIsActive: pageIsActive,
+                            HomeBookShowcase(books: books, catalog: catalog, pageIsActive: pageIsActive && !shuffle.isPresented,
                                              titleMode: titleDisplayMode, localizer: localizer,
                                              translatesTags: isTagTranslationEnabled, onSelect: onSelect)
                                 .frame(height: cardHeight)
@@ -68,7 +89,6 @@ struct LibraryHomeView: View {
                 .accessibilityHidden(true)
             }
         }
-        .navigationTitle(localizer.string(.home))
     }
 }
 

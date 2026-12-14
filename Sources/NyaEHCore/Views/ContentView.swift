@@ -57,6 +57,7 @@ struct ContentView: View {
         }
     }
     @State private var importHistory = false
+    @State private var homeShuffle = HomeShuffleSession()
     @State private var rootToolbarGlass = RootToolbarGlass()
     @State private var metadataEditor = BookMetadataEditorWindowPresenter()
     @State private var searchDockEditing = SearchDockEditing()
@@ -138,6 +139,7 @@ struct ContentView: View {
                 categorySort: $categorySort, categoryDirection: $categoryDirection,
                 seriesBrowser: seriesBrowser, versionsBrowser: versionsBrowser,
                 importHistory: $importHistory,
+                homeShuffle: homeShuffle,
                 detailPath: Binding(get: { detailPath }, set: setDetailPath),
                 onOpenFavorites: { navigate(.favoriteManagement) },
                 developmentTopic: Binding(get: { developmentTopic }, set: setDevelopmentTopic),
@@ -244,6 +246,7 @@ struct ContentView: View {
         .focusedSceneValue(\.resourceEditing, browsingResources ? resources : nil)
         .resourceWindowProtection(store: resources)
         .onExitCommand {
+            if shuffleVisible { homeShuffle.dismiss(); return }
             if managementBrowser?.dismissOverlay() == true { return }
             if browsingRelations, relations.escape() { return }
             if browsingResources {
@@ -441,14 +444,19 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private func rootShuffleActions(background: Visibility) -> some ToolbarContent {
         ToolbarItem(id: "home-shuffle", placement: MainWindowToolbarLayout.actionPlacement) {
-            Button {} label: { Label(localizer.string(.homeShuffle), systemImage: "shuffle") }
-                .buttonStyle(NativeRootToolbarButtonStyle(button: rootToolbarGlass.shuffleButton, item: "home-shuffle",
-                    title: localizer.string(.homeShufflePreview), symbol: "shuffle", geometry: .standalone, trigger: {}))
-                .help(localizer.string(.homeShufflePreview))
-                .accessibilityLabel(localizer.string(.homeShufflePreview))
-                .accessibilityIdentifier("home-shuffle")
+            HomeShuffleButton(button: rootToolbarGlass.shuffleButton, title: localizer.string(.homeShuffle),
+                              action: toggleShuffle)
         }
         .sharedBackgroundVisibility(background)
+    }
+
+    private var shuffleVisible: Bool {
+        baseDestination == .home && detailPath.isEmpty && homeShuffle.isPresented
+    }
+
+    private func toggleShuffle() {
+        guard baseDestination == .home, detailPath.isEmpty else { return }
+        homeShuffle.toggle()
     }
 
     @ToolbarContentBuilder
@@ -611,10 +619,11 @@ struct ContentView: View {
         let browsing = browsingFiles
         let editing = browsingResources
         return NyaEHAppCommandContext(
-            canGoBack: !detailPath.isEmpty || (browsing && !appModel.files.editingName && !appModel.files.searchExpanded && !appModel.files.back.isEmpty)
+            canGoBack: !detailPath.isEmpty || shuffleVisible || (browsing && !appModel.files.editingName && !appModel.files.searchExpanded && !appModel.files.back.isEmpty)
                 || (editing && !resourceBrowser.searchExpanded && (resourceBrowser.listOpen || resources.canGoBack) && !resources.busyEditing),
             goBack: {
-                if browsing { appModel.files.travel(backwards: true) }
+                if shuffleVisible { homeShuffle.dismiss() }
+                else if browsing { appModel.files.travel(backwards: true) }
                 else if editing {
                     if resourceBrowser.listOpen { resourceBrowser.listOpen = false }
                     else { resources.goBack() }
@@ -652,6 +661,7 @@ struct ContentView: View {
     }
 
     private func showRoot(_ nextDestination: LibraryDestination) {
+        homeShuffle.dismiss()
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = reduceMotion
         transaction[RootCrossfadeTransactionKey.self] = !reduceMotion
@@ -811,6 +821,7 @@ private struct LibraryContentView: View {
     let seriesBrowser: ManagementBrowserState
     let versionsBrowser: ManagementBrowserState
     @Binding var importHistory: Bool
+    let homeShuffle: HomeShuffleSession
     @Binding var detailPath: [LibraryRoute]
     let onOpenFavorites: () -> Void
     @Binding var developmentTopic: UnifiedTopicVisit?
@@ -965,6 +976,7 @@ private struct LibraryContentView: View {
         case .home:
             LibraryHomeView(
                 store: appModel.home,
+                shuffle: homeShuffle,
                 pageIsActive: detailPath.isEmpty,
                 isTagTranslationEnabled: isTagTranslationEnabled,
                 titleDisplayMode: titleDisplayMode,

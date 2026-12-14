@@ -404,11 +404,13 @@ struct SearchToolbarProbe {
         }
         let book = input.strings(try featuredCover())
         let button = try control("home-shuffle")
-        try require(input.strings(button).contains(localizer.string(.homeShufflePreview)) && input.isEnabled(button) == true,
-                    "Shuffle should expose its preview status and stay enabled")
+        try require(input.strings(button).contains(localizer.string(.homeShuffle)) && input.isEnabled(button) == true,
+                    "Shuffle should announce its action and stay enabled")
         let frame = input.frame(button)
         input.click(at: window.convertPoint(fromScreen: .init(x: frame.midX, y: frame.midY)))
         try await Task.sleep(for: .milliseconds(220))
+        _ = try control("home.shuffle.close")
+        try await press("home.shuffle.close")
         try require(input.strings(try featuredCover()) == book, "Shuffle changed the featured book")
         try await press("task-center-button")
         let panels = NSApp.windows.filter(\.isVisible).map(WindowInput.init(window:))
