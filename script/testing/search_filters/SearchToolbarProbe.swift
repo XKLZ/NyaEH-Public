@@ -366,7 +366,7 @@ struct SearchToolbarProbe {
         guard let cover = input.find("unified.cover.", prefix: true) else { throw TestRuntime.failure("Missing topic edition") }
         _ = input.press(cover)
         try await Task.sleep(for: .milliseconds(400))
-        _ = try control("book-edit-metadata")
+        _ = try control("detail.toolbar.more")
         try require(input.find("topic-layout-", prefix: true) == nil, "Covered topic still owns a toolbar action")
         try await press("detail.back")
         try require(input.find("unified.cover.", prefix: true) != nil,

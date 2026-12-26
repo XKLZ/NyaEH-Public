@@ -5,6 +5,29 @@ import Testing
 
 @Suite("First frame of a cached cover")
 struct CachedCoverPrivacyTests {
+    @MainActor @Test(arguments: [ColorScheme.light, .dark])
+    func detailHeroLeavesTransparentCoverAreasClear(scheme: ColorScheme) throws {
+        let path = UUID().uuidString
+        let book = LibraryBook(title: "Hero", coverPath: path, hash: path, filepath: path)
+        let source = try #require(ImageRenderer(content: HStack(spacing: 0) {
+            Color.red
+            Color.clear
+        }.frame(width: 140, height: 200)).nsImage)
+        CoverImageCache.shared.store(source, for: path, pixelBucket: 512, cost: 140 * 200 * 4)
+        defer { CoverImageCache.shared.removeImage(for: path) }
+
+        let layout = BookDetailHeroMotionMetrics.layout(containerWidth: 840, progress: 0)
+        let hero = BookDetailHeroCover(book: book, editions: nil, layout: layout, localizer: AppLocalizer(language: .en))
+            .frame(width: 840, height: layout.cardFrame.maxY)
+            .environment(\.colorScheme, scheme)
+        let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: hero).cgImage))
+        let frame = layout.coverFrame
+        let y = Int(frame.midY)
+        let offset = frame.width / 4
+        #expect(try #require(bitmap.colorAt(x: Int(frame.midX - offset), y: y)).alphaComponent > 0.9)
+        #expect(try #require(bitmap.colorAt(x: Int(frame.midX + offset), y: y)).alphaComponent < 0.05)
+    }
+
     @MainActor @Test(arguments: [CoverPrivacyMode.blur, .conceal, .off])
     func fittedCoverLeavesSideMarginClear(mode: CoverPrivacyMode) throws {
         let path = UUID().uuidString

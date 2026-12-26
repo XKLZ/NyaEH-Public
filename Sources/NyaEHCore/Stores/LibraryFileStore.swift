@@ -46,6 +46,8 @@ final class LibraryFileStore {
     }
     var error: String?
     var selection = Set<String>()
+    private var pendingReveal: LibraryFileEntry?
+    private(set) var detailRevealID: String?
     private(set) var searchingSubfolders = false
     var query = "" {
         didSet {
@@ -158,6 +160,8 @@ final class LibraryFileStore {
     }
 
     private func resetConnection(_ issue: LibraryConnectionError? = nil) {
+        pendingReveal = nil
+        detailRevealID = nil
         remounted = false
         connectionIssue = issue
         rootURL = nil
@@ -298,6 +302,15 @@ final class LibraryFileStore {
             entries = rows
             tree = snapshot.tree
             selection.formIntersection(rows.map(\.id))
+            if let target = pendingReveal {
+                pendingReveal = nil
+                if rows.contains(where: { $0.id == target.id && $0.identity == target.identity }) {
+                    selection = [target.id]
+                    detailRevealID = target.id
+                } else {
+                    error = localizer.string(.filesChanged)
+                }
+            }
             displayedRevision = key
             if !changes.parents.isEmpty { previewRevision = UUID() }
             changes = .init()
@@ -640,6 +653,62 @@ final class LibraryFileStore {
                 review = nil
                 report(error)
             }
+        }
+    }
+}
+
+extension LibraryFileStore {
+    struct DetailLocation: Sendable {
+        let entry: LibraryFileEntry
+        let ancestors: Set<String>
+        let includesHidden: Bool
+        let access: LibraryRootAccess
+
+        static func resolve(path: String, access: LibraryRootAccess) throws -> Self {
+            try Task.checkCancellation()
+            let connection: LibraryRootAccess.Connection
+            do { connection = try access.resolve() }
+            catch { throw LibraryConnectionError.classify(error, path: access.path, mount: access.device?.mount) }
+            return try LibraryFileDisk.scoped(connection.url) {
+                let root = connection.url.path
+                _ = try BookDetailArchive.validatedFile(path, root: connection.url)
+                let entry = try LibraryFileDisk.entry(path)
+                var parent = FilePath.parent(path)
+                var ancestors: Set<String> = [root]
+                var includesHidden = entry.hidden
+                while FilePath.inside(parent, root) {
+                    try Task.checkCancellation()
+                    ancestors.insert(parent)
+                    let folder = try LibraryFileDisk.entry(parent)
+                    guard folder.kind == .folder else { throw LibraryFileIssue.unsafe }
+                    includesHidden = includesHidden || folder.hidden
+                    parent = FilePath.parent(parent)
+                }
+                guard parent == root, entry.kind == .archive else { throw LibraryFileIssue.unsafe }
+                return Self(entry: entry, ancestors: ancestors, includesHidden: includesHidden, access: access)
+            }
+        }
+    }
+
+    func locate(_ target: DetailLocation, preferences: AppPreferences) throws -> @MainActor () -> Void {
+        guard !working, !editingName, review == nil else { throw LibraryFileIssue.busy }
+        guard target.access == preferences.libraryAccess else { throw LibraryFileIssue.changed }
+        configure(preferences)
+        let saved = (directory, expanded, selection, back, forward, query, filter, hidden, searchingSubfolders, searchExpanded)
+        resetConnection()
+        directory = FilePath.parent(target.entry.path)
+        expanded = target.ancestors
+        back = []
+        forward = []
+        query = ""
+        filter = .all
+        if target.includesHidden { hidden = true }
+        searchExpanded = false
+        pendingReveal = target.entry
+        return { [weak self] in
+            guard let self, access?.path == target.access.path, !working else { return }
+            resetConnection()
+            (directory, expanded, selection, back, forward, query, filter, hidden, searchingSubfolders, searchExpanded) = saved
         }
     }
 }

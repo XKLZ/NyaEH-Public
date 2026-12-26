@@ -3,6 +3,7 @@ import SwiftUI
 
 struct VersionManagementView: View {
     @Binding var requestedGroupID: String?
+    var detailMemberID: LibraryBook.ID? = nil
     @Environment(\.undoManager) private var undoManager
     @Bindable var store: OrganizationStore
     let titleDisplayMode: BookTitleDisplayMode
@@ -69,7 +70,12 @@ struct VersionManagementView: View {
                 if !comparing, let selectedMemberID { memberAnchor = selectedMemberID }
             }
             .onAppear {
-                if review.side == nil, store.catalog.selectedVersionGroupID == nil {
+                if let detailMemberID, selectedGroupMemberBooks.contains(where: { $0.id == detailMemberID }) {
+                    listPanel.regular.anchor = selectedGroup?.id
+                    memberAnchor = detailMemberID
+                    selectedMemberID = detailMemberID
+                }
+                if detailMemberID == nil, review.side == nil, store.catalog.selectedVersionGroupID == nil {
                     store.catalog.selectedVersionGroupID = filteredVersionGroups.first?.id ?? store.catalog.versionGroups.first?.id
                 } else if let selectedGroup, let id = selectedGroup.databaseID,
                           recommendationCount(selectedGroup) != store.catalog.addToSelectedVersionGroupRecommendations.filter({

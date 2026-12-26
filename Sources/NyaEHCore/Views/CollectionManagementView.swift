@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CollectionManagementView: View {
     @Binding var requestedGroupID: String?
+    var detailMemberID: LibraryBook.ID? = nil
     @Bindable var store: OrganizationStore
     let titleDisplayMode: BookTitleDisplayMode
     let isTagTranslationEnabled: Bool
@@ -111,7 +112,15 @@ struct CollectionManagementView: View {
         .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea(.container, edges: .top) }
         .navigationTitle(localizer.string(.collectionManagement))
         .onAppear {
-            if review.side == nil, store.catalog.selectedCollectionID == nil {
+            if let detailMemberID, let source = store.catalog.book(id: detailMemberID),
+               let member = selectedCollectionMemberBooks.first(where: {
+                   $0.id == detailMemberID || (source.versionGroupID != nil && source.versionGroupID == $0.versionGroupID)
+               }) {
+                listPanel.regular.anchor = selectedCollection?.id
+                memberAnchor = member.id
+                memberSelection.select(member.id, orderedIDs: selectedCollectionMemberBooks.map(\.id))
+            }
+            if detailMemberID == nil, review.side == nil, store.catalog.selectedCollectionID == nil {
                 store.catalog.selectedCollectionID = filteredCollections.first?.id ?? store.catalog.collections.first?.id
             } else if let selectedCollection, let id = selectedCollection.databaseID,
                       recommendationCount(selectedCollection) != store.catalog.addToSelectedCollectionRecommendations.filter({

@@ -9,6 +9,7 @@ enum UnifiedTopicEntry: Hashable {
 /// One visit lives as long as its navigation entry, including while a book covers the page.
 @MainActor @Observable final class UnifiedTopicVisit {
     let entry: UnifiedTopicEntry
+    var preferredWorkID: Tag.DatabaseID?
     var layout = SearchResultLayout.card
     var location: UnifiedTopicLocation?
     var creatorDetail: CreatorTopicDetail?
@@ -72,8 +73,9 @@ enum UnifiedWorkScope: Hashable {
         return nil
     }
 
-    static func initial(for sections: [CharacterWorkBookSection]) -> Self {
+    static func initial(for sections: [CharacterWorkBookSection], preferred: Tag.DatabaseID? = nil) -> Self {
         let works = sections.compactMap(\.work)
+        if let preferred, works.contains(where: { $0.id == preferred }) { return .work(preferred) }
         if works.count == 1 { return .work(works[0].id) }
         return works.isEmpty ? .unmatched : .choose
     }
@@ -533,7 +535,7 @@ struct UnifiedTopicPage: View {
         case .character(let id):
             guard let detail = await catalog.characterDetailForSwitch(tagID: id, translatesTags: language)
             else { fail(next); return }
-            let scope = next.scope ?? .initial(for: detail.sections)
+            let scope = next.scope ?? .initial(for: detail.sections, preferred: visit.preferredWorkID)
             if let id = scope.workID, !detail.sections.contains(where: { $0.work?.id == id }) { fail(next); return }
             nextCharacter = detail
             nextLocation = .character(id, scope)

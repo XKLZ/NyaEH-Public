@@ -39,6 +39,7 @@ struct RelationshipRows: View {
                     VStack(alignment: .leading) {
                         HStack {
                             Text(l.string(.relEdition)).font(.headline)
+                                .accessibilityIdentifier("detail.management.edition.\(id)")
                             Spacer()
                             Button { store.focusedBook = nil } label: { Image(systemName: "xmark.circle") }.help(l.string(.close))
                         }

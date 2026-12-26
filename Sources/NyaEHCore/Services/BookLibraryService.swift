@@ -1493,6 +1493,21 @@ struct BookLibraryService: @unchecked Sendable {
         try tagRepository.setFollowed(tagID: tag.id, isFollowed: isFollowed)
     }
 
+    func detailArtwork(for book: LibraryBook, translated: Bool) throws -> BookDetailArtworkSnapshot {
+        if let id = book.databaseID, let workDetailRepository {
+            let snapshot = try workDetailRepository.fetchBookArtwork(
+                bookID: id, languageCode: translated ? EhTagTranslationCache.languageCode : nil
+            )
+            if !snapshot.tags.isEmpty { return snapshot }
+        }
+        // Unmaterialized tags have no trustworthy database identities or edition claims.
+        let tags = TagParser.parseJSON(book.tags).enumerated().map { offset, tag in
+            TagDisplaySummary(id: -Int64(offset + 1), namespace: tag.namespace, name: tag.name,
+                              rawValue: tag.rawValue, displayName: tag.name, count: 1)
+        }
+        return BookDetailArtworkSnapshot(bookID: book.id, tags: tags)
+    }
+
     func displayTags(
         for book: LibraryBook,
         isTagTranslationEnabled: Bool

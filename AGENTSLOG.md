@@ -48,3 +48,5 @@
 - Artwork palettes v3 are derived, style-independent data. Rebuild outdated background sidecars on demand, without rewriting tag profiles during browsing. Home, details, topics and resource previews share the renderer. Cover privacy gates cover inputs independently from custom artwork.
 
 - Management review pins a read-only proposal per visit. Share the prediction rules with acceptance. Pass the original snapshot to the organization queue and validate it within the same SQLite write as acceptance or dismissal. Only advance on a confirmed outcome. Reviewed creations return a group ID without changing selection, while manual creations still open their group.
+- Book details keep a visit across peer changes and preserve its scroll state below topics or management destinations. Reader ownership lives at the main window. A successful new reading session is the only event that updates read counts and last-read times. A replacement waits for the old progress commit.
+- Persistent development launches use a separate workspace lock and skip QA history. Manual QA retains its existing lock for session cleanup and unit-test recovery.

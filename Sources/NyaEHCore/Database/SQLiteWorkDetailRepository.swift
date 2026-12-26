@@ -128,6 +128,23 @@ final class SQLiteWorkDetailRepository: WorkDetailRepository {
         return ClaimContext(claims: claims, indexed: indexed)
     }
 
+    func fetchBookArtwork(bookID: LibraryBook.DatabaseID, languageCode: String?) throws -> BookDetailArtworkSnapshot {
+        try dbQueue.read { db in
+            let sql = Self.tagSummarySQL(includesTranslations: languageCode != nil, predicate: """
+                tags.id IN (SELECT tag_id FROM book_tags WHERE book_id = ?)
+                ORDER BY tags.namespace COLLATE NOCASE, tags.name COLLATE NOCASE
+                """)
+            let args = Self.tagSummaryArguments(tagID: bookID, languageCode: languageCode)
+            let tags = try Row.fetchAll(db, sql: sql, arguments: args).map { Self.displaySummary(row: $0, prefix: "") }
+            try Task.checkCancellation()
+            var claims: [WorkCharacterPair: WorkCharacterClaim] = [:]
+            if tags.contains(where: { $0.namespace == "character" }) && tags.contains(where: { $0.namespace == "parody" }) {
+                claims = try Self.claimContext(db: db, books: .single(bookID)).claims[bookID] ?? [:]
+            }
+            return BookDetailArtworkSnapshot(bookID: String(bookID), tags: tags, claims: claims)
+        }
+    }
+
     func fetchWorkCharacterCandidates(parodyTagID: Tag.DatabaseID, languageCode: String?) throws -> [WorkCharacterCandidate] {
         try dbQueue.read { db in
             let context = try Self.claimContext(db: db, books: .withTag(parodyTagID))

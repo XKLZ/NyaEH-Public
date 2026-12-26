@@ -67,13 +67,18 @@ struct VersionComparison {
     }
 
     let primary: LibraryBook?
+    let pinned: LibraryBook?
     let others: [LibraryBook]
     let rows: [Row]
 
-    init(books: [LibraryBook], mode: BookTitleDisplayMode, localizer: AppLocalizer) {
+    init(books: [LibraryBook], mode: BookTitleDisplayMode, localizer: AppLocalizer,
+         detailBookID: LibraryBook.ID? = nil) {
         let main = books.first(where: \.isPrimaryVersion)
         primary = main
-        others = books.filter { $0.id != main?.id }
+        // A hidden primary must neither leak into the sheet nor transfer its badge.
+        let fixed = main ?? books.first { $0.id == detailBookID }
+        pinned = fixed
+        others = books.filter { $0.id != fixed?.id }
         rows = VersionComparisonField.allCases.map { field in
             var values: [String: String] = [:]
             for book in books { values[book.id] = field.value(book, mode: mode, localizer: localizer) }
@@ -93,6 +98,7 @@ struct VersionComparisonView: View {
     let titleDisplayMode: BookTitleDisplayMode
     let localizer: AppLocalizer
     let onSelect: (LibraryBook) -> Void
+    var detailBookID: LibraryBook.ID?
     var proposedID: LibraryBook.ID?
     var selectedID: LibraryBook.ID?
     var onSelectMember: ((LibraryBook.ID) -> Void)?
@@ -102,7 +108,8 @@ struct VersionComparisonView: View {
     @State private var differencesOnly = false
 
     var body: some View {
-        let model = VersionComparison(books: books, mode: titleDisplayMode, localizer: localizer)
+        let model = VersionComparison(books: books, mode: titleDisplayMode, localizer: localizer,
+                                      detailBookID: detailBookID)
         let rows = model.rows.filter { !differencesOnly || $0.different }
         VStack(spacing: 8) {
             HStack {
@@ -125,8 +132,8 @@ struct VersionComparisonView: View {
                     HStack(alignment: .top, spacing: 0) {
                         labels(rows)
                             .frame(width: labelWidth)
-                        if let primary = model.primary {
-                            column(primary, position: 1, rows: rows, width: width)
+                        if let pinned = model.pinned {
+                            column(pinned, position: 1, rows: rows, width: width)
                                 .background(accentColor.opacity(0.045))
                         }
                         Divider()
@@ -153,7 +160,7 @@ struct VersionComparisonView: View {
                     }
                 }
             }
-            .onChange(of: model.primary?.id, initial: true) { previous, current in
+            .onChange(of: model.pinned?.id, initial: true) { previous, current in
                 // A newly promoted selection moves into the fixed column. Keep
                 // its previous counterpart alongside it, even after reordering.
                 let wanted = selectedID == current ? previous : selectedID
@@ -190,9 +197,16 @@ struct VersionComparisonView: View {
             : String(format: localizer.string(.managementEditionNumber), position)
         return VStack(spacing: 0) {
             VStack(spacing: 7) {
-                Text(name)
-                    .foregroundStyle(primary || proposed ? accentColor : .primary)
-                    .font(.callout.weight(.semibold))
+                HStack(spacing: 4) {
+                    if detailBookID == book.id {
+                        Image(systemName: "eye.fill")
+                            .accessibilityLabel(localizer.string(.cardCurrentVersion))
+                            .help(localizer.string(.cardCurrentVersion))
+                    }
+                    Text(name).lineLimit(1)
+                }
+                .foregroundStyle(primary || proposed || detailBookID == book.id ? accentColor : Color.primary)
+                .font(.callout.weight(.semibold))
                 ManagementCoverButton(book: book, width: 70, height: 98, cornerRadius: 7, onSelect: onSelect)
                     .help(BookTitleFormatter.displayTitle(for: book, mode: titleDisplayMode))
             }
@@ -217,11 +231,13 @@ struct VersionComparisonView: View {
                     Label(localizer.string(.details), systemImage: "info.circle")
                 }
                 .help(localizer.string(.details))
+                .accessibilityIdentifier("version-compare-detail-\(book.id)")
                 if let onOpenReader {
                     Button { onOpenReader(book) } label: {
                         Label(localizer.string(.readerOpen), systemImage: "book.pages")
                     }
                     .help(localizer.string(.readerOpen))
+                    .accessibilityIdentifier("version-compare-read-\(book.id)")
                 }
                 if !primary, let onSetPrimary {
                     Button {

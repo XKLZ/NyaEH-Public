@@ -46,10 +46,21 @@ struct ContentView: View {
     @State private var compactCategory = false
     @State private var categorySort: TagSortStrategy = .count
     @State private var categoryDirection: SortDirection = .descending
-    @State private var seriesBrowser: ManagementBrowserState
-    @State private var versionsBrowser: ManagementBrowserState
+    @State private var rootSeriesBrowser: ManagementBrowserState
+    @State private var rootVersionsBrowser: ManagementBrowserState
+    private var managementVisit: BookDetailManagementVisit? { detailPath.last?.managementVisit }
+    private var managementDestination: LibraryDestination? { detailPath.isEmpty ? baseDestination : managementVisit?.destination }
+    private var seriesBrowser: ManagementBrowserState {
+        managementDestination == .collectionManagement ? managementVisit?.browser ?? rootSeriesBrowser : rootSeriesBrowser
+    }
+    private var versionsBrowser: ManagementBrowserState {
+        managementDestination == .versionManagement ? managementVisit?.browser ?? rootVersionsBrowser : rootVersionsBrowser
+    }
+    private var resources: ResourceManagementStore { managementVisit?.resources ?? rootResources }
+    private var resourceBrowser: ResourceBrowserState { managementVisit?.resourceBrowser ?? rootResourceBrowser }
+    private var relations: RelationshipManagementStore { managementVisit?.relations ?? rootRelations }
     private var managementBrowser: ManagementBrowserState? {
-        guard detailPath.isEmpty else { return nil }
+        if !detailPath.isEmpty { return managementVisit?.browser }
         return switch baseDestination {
         case .collectionManagement: seriesBrowser
         case .versionManagement: versionsBrowser
@@ -62,18 +73,18 @@ struct ContentView: View {
     @State private var metadataEditor = BookMetadataEditorWindowPresenter()
     @State private var searchDockEditing = SearchDockEditing()
     @State private var fileDrag = LibraryFileDragSession()
-    @State private var relations: RelationshipManagementStore
-    @State private var resources: ResourceManagementStore
-    @State private var resourceBrowser = ResourceBrowserState()
+    @State private var rootRelations: RelationshipManagementStore
+    @State private var rootResources: ResourceManagementStore
+    @State private var rootResourceBrowser = ResourceBrowserState()
     @State private var fileWindowWidth: CGFloat = 0
     @State private var fileDetailWidth: CGFloat = 1000
     private var fileSpace: LibraryToolbarSpace {
-        LibraryToolbarSpace(width: fileDetailWidth, title: environmentTitle != nil,
+        LibraryToolbarSpace(width: max(0, fileDetailWidth - (managementVisit == nil ? 0 : 52)), title: environmentTitle != nil,
                             fullWindow: abs(fileWindowWidth - fileDetailWidth) < 12,
                             searching: appModel.files.searchExpanded)
     }
     private var resourceSpace: ResourceToolbarSpace {
-        ResourceToolbarSpace(width: fileDetailWidth, title: environmentTitle != nil,
+        ResourceToolbarSpace(width: max(0, fileDetailWidth - (managementVisit == nil ? 0 : 52)), title: environmentTitle != nil,
                              fullWindow: abs(fileWindowWidth - fileDetailWidth) < 12,
                              searching: browsingRelations ? relations.browser.searchExpanded : resourceBrowser.searchExpanded)
     }
@@ -90,12 +101,12 @@ struct ContentView: View {
         developmentConfiguration: NyaEHDevelopmentConfiguration?,
         environmentTitle: String? = nil
     ) {
-        _seriesBrowser = State(initialValue: ManagementBrowserState(series: true, preferences: preferences))
-        _versionsBrowser = State(initialValue: ManagementBrowserState(series: false, preferences: preferences))
+        _rootSeriesBrowser = State(initialValue: ManagementBrowserState(series: true, preferences: preferences))
+        _rootVersionsBrowser = State(initialValue: ManagementBrowserState(series: false, preferences: preferences))
         _cardActions = State(initialValue: BookCardActions(store: appModel.catalog, preferences: preferences))
         // Selection, draft and scroll memories belong to this main window, including visits away from it.
-        _relations = State(initialValue: RelationshipManagementStore(catalog: appModel.catalog))
-        _resources = State(initialValue: ResourceManagementStore(catalog: appModel.catalog))
+        _rootRelations = State(initialValue: RelationshipManagementStore(catalog: appModel.catalog))
+        _rootResources = State(initialValue: ResourceManagementStore(catalog: appModel.catalog))
         self.appModel = appModel
         self.preferences = preferences
         self.environmentTitle = environmentTitle
@@ -132,12 +143,13 @@ struct ContentView: View {
             )
         } detail: {
             LibraryContentView(
+                readerLauncher: cardActions.launcher,
                 categorySelection: categorySelection,
-                resources: resources, resourceBrowser: resourceBrowser, relations: relations,
+                resources: rootResources, resourceBrowser: rootResourceBrowser, relations: rootRelations,
                 baseDestination: baseDestination,
-                navigateToRoot: navigate,
+                navigateToRoot: navigate, backFromManagement: navigateBack,
                 categorySort: $categorySort, categoryDirection: $categoryDirection,
-                seriesBrowser: seriesBrowser, versionsBrowser: versionsBrowser,
+                seriesBrowser: rootSeriesBrowser, versionsBrowser: rootVersionsBrowser,
                 importHistory: $importHistory,
                 homeShuffle: homeShuffle,
                 detailPath: Binding(get: { detailPath }, set: setDetailPath),
@@ -231,7 +243,7 @@ struct ContentView: View {
             navigate(.fileManagement)
         }
         .onChange(of: store.deletingBookIDs) { _, ids in
-            if let id = cardActions.readerBookID, ids.contains(id) { cardActions.closeReader() }
+            cardActions.launcher.closeForDeletion(ids)
         }
         .onDisappear { cardActions.closeReader() }
         .onChange(of: baseDestination) { _, destination in
@@ -387,27 +399,17 @@ struct ContentView: View {
             ResultLayoutToolbarControl(selection: Bindable(visit).layout, scope: .topic,
                                        localizer: localizer, backgroundVisibility: background, expanded: group.items.count > 1)
         }
-        if group.id == .book, case let .bookDetail(id) = detailPath.last {
-            let book = store.book(id: id)
-            let actions = bookMaintenance
-            MainWindowActionItem(id: "book-edit-metadata", title: localizer.string(.editMetadata), systemImage: "square.and.pencil",
-                                 isEnabled: book != nil, background: background) {
-                if detailPath.last == .bookDetail(id), let book = store.book(id: id) { actions.editMetadata(for: book) }
+        if group.id == .book {
+            ToolbarItem(id: "book-more", placement: MainWindowToolbarLayout.actionPlacement) {
+                BookDetailToolbarMenu(path: $detailPath, visits: routeScrollOffsetStore, maintenance: bookMaintenance)
             }
-            MainWindowActionItem(id: "book-fetch-metadata", title: localizer.string(.fetchMetadata), systemImage: "arrow.down.doc",
-                                 isEnabled: book.map(actions.canFetchMetadataCommand(for:)) == true, background: background) {
-                if detailPath.last == .bookDetail(id), let book = store.book(id: id) { actions.fetchMetadata(for: book) }
-            }
-            MainWindowActionItem(id: "book-rescan-cover", title: localizer.string(.rescanCover), systemImage: "photo.badge.arrow.down",
-                                 isEnabled: book != nil && actions.canRescanCoverCommand, background: background) {
-                if detailPath.last == .bookDetail(id), let book = store.book(id: id) { actions.rescanCover(for: book) }
-            }
+            .sharedBackgroundVisibility(background)
         }
         if managementBrowser != nil, group.id == .management || group.id == .managementMore || group.id == .candidates {
             ForEach(group.items, id: \.self) { item in
                 ToolbarItem(id: item, placement: MainWindowToolbarLayout.actionPlacement) {
                     if let action = ManagementToolbarButton.Action(rawValue: item) {
-                        ManagementToolbarButton(action: action, destination: $baseDestination, store: store,
+                        ManagementToolbarButton(action: action, destination: Binding(get: { managementDestination ?? baseDestination }, set: navigate), store: store,
                                                 seriesBrowser: seriesBrowser, versionsBrowser: versionsBrowser, localizer: localizer)
                     }
                 }
@@ -527,7 +529,7 @@ struct ContentView: View {
     }
 
     private var visibleTopicVisit: UnifiedTopicVisit? {
-        if let route = detailPath.last { return routeScrollOffsetStore.topicVisit(for: route) }
+        if !detailPath.isEmpty { return routeScrollOffsetStore.topicVisit(in: detailPath, at: detailPath.count - 1) }
         return baseDestination == .developmentTools ? developmentTopic : nil
     }
 
@@ -539,7 +541,7 @@ struct ContentView: View {
             }
         }
         switch route {
-        case .workDetail, .characterDetail, .creatorDetail, .bookDetail, .relationships:
+        case .workDetail, .characterDetail, .creatorDetail, .bookDetail, .relationships, .management:
             return true
         case .collectionDetail:
             return false
@@ -547,6 +549,7 @@ struct ContentView: View {
     }
 
     private func toolbarLayout(for destination: LibraryDestination, route: LibraryRoute? = nil) -> RootToolbarLayout {
+        let destination = route?.managementVisit?.destination ?? destination
         let cover = store.isCoverImageSearchActive
         let expanded = destination == .search && route == nil ? searchToolbarSpace.expandsLayout(coverSearch: cover) : expandsTopicLayout
         return RootToolbarLayout(destination, route: route, coverSearch: cover, expanded: expanded,
@@ -577,7 +580,15 @@ struct ContentView: View {
         if detailPath.last != path.last {
             rootToolbarGlass.navigate(to: toolbarLayout(for: baseDestination, route: path.last), reduceMotion: reduceMotion)
         }
+        finishRemovedVisits(keeping: path)
         detailPath = path
+        if case .bookDetail(let id) = path.last, store.selectedBookID != id { store.selectedBookID = id }
+    }
+
+    private func finishRemovedVisits(keeping path: [LibraryRoute]) {
+        for route in detailPath.reversed() where !path.contains(route) {
+            route.managementVisit?.finish()
+        }
     }
 
     private var searchDockVisit: Int? {
@@ -604,11 +615,11 @@ struct ContentView: View {
         }
     }
 
-    private var browsingFiles: Bool { baseDestination == .fileManagement && detailPath.isEmpty }
+    private var browsingFiles: Bool { managementDestination == .fileManagement }
     private var browsingRelations: Bool {
-        detailPath.last == .relationships || (baseDestination == .relationshipManagement && detailPath.isEmpty)
+        detailPath.last == .relationships || managementDestination == .relationshipManagement
     }
-    private var browsingResources: Bool { baseDestination == .resourceManagement && detailPath.isEmpty }
+    private var browsingResources: Bool { managementDestination == .resourceManagement }
 
     private var candidateSearchCommand: (@MainActor () -> Void)? {
         guard let browser = managementBrowser, !browser.hideCandidatesForReview else { return nil }
@@ -623,10 +634,11 @@ struct ContentView: View {
                 || (editing && !resourceBrowser.searchExpanded && (resourceBrowser.listOpen || resources.canGoBack) && !resources.busyEditing),
             goBack: {
                 if shuffleVisible { homeShuffle.dismiss() }
-                else if browsing { appModel.files.travel(backwards: true) }
+                else if browsing, !appModel.files.back.isEmpty { appModel.files.travel(backwards: true) }
                 else if editing {
                     if resourceBrowser.listOpen { resourceBrowser.listOpen = false }
-                    else { resources.goBack() }
+                    else if resources.canGoBack { resources.goBack() }
+                    else { navigateBack() }
                 } else { navigateBack() }
             },
             navigate: navigate,
@@ -653,11 +665,15 @@ struct ContentView: View {
             sidebarNavigationRequest += 1
             return
         }
-        if browsingResources {
-            resources.leave { showRoot(nextDestination) }
-        } else {
-            showRoot(nextDestination)
-        }
+        leaveCurrentPage { showRoot(nextDestination) }
+    }
+
+    private func leaveCurrentPage(_ action: @escaping @MainActor () -> Void) {
+        if browsingFiles, appModel.files.working || appModel.files.review != nil || appModel.files.editingName { return }
+        if browsingRelations, relations.saving { return }
+        if managementDestination == .collectionManagement { store.flushAllCollectionOrders() }
+        if browsingResources { resources.leave(action) }
+        else { action() }
     }
 
     private func showRoot(_ nextDestination: LibraryDestination) {
@@ -683,6 +699,7 @@ struct ContentView: View {
                 categorySelection = CategoryToolbarSelection(category: category)
             }
             baseDestination = nextDestination
+            finishRemovedVisits(keeping: [])
             detailPath = LibraryNavigationPathReducer.pathAfterSelectingBaseDestination()
             routeStateResetToken += 1
             sidebarNavigationRequest += 1
@@ -698,8 +715,18 @@ struct ContentView: View {
             return
         }
 
-        withAnimation(.snappy(duration: 0.28)) {
-            setDetailPath(LibraryNavigationPathReducer.pathAfterGoingBack(from: detailPath))
+        let source = detailPath
+        leaveCurrentPage {
+            guard source == detailPath else { return }
+            var path = LibraryNavigationPathReducer.pathAfterGoingBack(from: source)
+            if let lost = path.firstIndex(where: { route in
+                if case .bookDetail(let id) = route { return store.book(id: id) == nil }
+                return false
+            }) {
+                path = Array(path.prefix(lost))
+                store.loadError = localizer.string(.detailBookRemoved)
+            }
+            withAnimation(.snappy(duration: 0.28)) { setDetailPath(path) }
         }
     }
 
@@ -810,12 +837,14 @@ private struct LibraryContentFeedbackPill: View {
 }
 
 private struct LibraryContentView: View {
+    let readerLauncher: BookReaderLauncher
     let categorySelection: CategoryToolbarSelection
     let resources: ResourceManagementStore
     let resourceBrowser: ResourceBrowserState
     let relations: RelationshipManagementStore
     let baseDestination: LibraryDestination
     let navigateToRoot: (LibraryDestination) -> Void
+    let backFromManagement: () -> Void
     @Binding var categorySort: TagSortStrategy
     @Binding var categoryDirection: SortDirection
     let seriesBrowser: ManagementBrowserState
@@ -860,6 +889,7 @@ private struct LibraryContentView: View {
     @State private var transientFeedback: LibraryContentTransientFeedback?
     @State private var transientFeedbackTask: Task<Void, Never>?
     @State private var pendingReaderBookID: LibraryBook.ID?
+    @State private var managementRequest: BookDetailManagementRequest?
 
     private let routeTransitionDuration: TimeInterval = 0.35
 
@@ -880,6 +910,10 @@ private struct LibraryContentView: View {
             )
             .padding()
         }
+        .environment(\.bookDetailManagement, BookDetailManagementNavigation(open: requestManagement))
+        .task(id: managementRequest?.id) {
+            if let request = managementRequest { await openManagement(request) }
+        }
         .environment(\.relationNavigation, RelationshipNavigation(open: showRelationships))
         .environment(\.navigateCardGroup, CardGroupNavigation(open: navigateCardGroup))
         .editionDeckHost(page: [baseDestination.id] + detailPath.map(\.id))
@@ -888,6 +922,7 @@ private struct LibraryContentView: View {
             #if DEBUG
             reportQANavigation("pathChanged", path: newPath)
             #endif
+            if managementRequest?.path != newPath { managementRequest = nil }
             retainTransitionBackingRoutes(from: oldPath, to: newPath)
             deferRouteMountIfNeeded(from: oldPath, to: newPath)
             pruneRouteScrollOffsets(from: oldPath, to: newPath)
@@ -907,6 +942,9 @@ private struct LibraryContentView: View {
                 default: return false
                 }
             }) {
+                // Keep a live draft attached until its ordinary leave guard succeeds.
+                if detailPath.last?.managementVisit != nil { return }
+                if case .bookDetail = detailPath[invalidIndex] { store.loadError = localizer.string(.detailBookRemoved) }
                 updateDetailPath(Array(detailPath.prefix(invalidIndex)))
             }
         }
@@ -938,7 +976,7 @@ private struct LibraryContentView: View {
     }
 
     private var currentNavigationTitle: String {
-        detailPath.last.map { title(for: $0) } ?? title(for: baseDestination)
+        detailPath.last.map { title(for: $0, at: detailPath.count - 1) } ?? title(for: baseDestination)
     }
 
     private func routeLayer(for route: LibraryRoute, index: Int) -> some View {
@@ -950,7 +988,7 @@ private struct LibraryContentView: View {
         )
         let isTopRoute = layerState == .active
 
-        return routeContent(for: route, layerState: layerState)
+        return routeContent(for: route, at: index, layerState: layerState)
             .environment(\.coverPrivacyRule, route.coverPrivacyPage.map { preferences.coverPrivacy.rule(for: $0) } ?? CoverPrivacyRule())
             .environment(\.characterTopicRouteIsActive, isTopRoute)
             .environment(\.coverPrivacyRevealAllowed, isTopRoute)
@@ -959,7 +997,16 @@ private struct LibraryContentView: View {
             .accessibilityHidden(!isTopRoute)
             .transition(routeTransition(for: route))
             .toolbar {
-                if isTopRoute {
+                if isTopRoute, route.managementVisit != nil {
+                    ToolbarItem(id: "detail-management-back", placement: .navigation) {
+                        Button(action: backFromManagement) {
+                            Label(localizer.string(.detailBackToBook), systemImage: "chevron.left")
+                        }
+                        .labelStyle(.iconOnly)
+                        .help(localizer.string(.detailBackToBook))
+                        .accessibilityIdentifier("detail.management.back")
+                    }
+                } else if isTopRoute {
                     ToolbarItem(id: "detail-navigation-back", placement: .navigation) {
                         Button { closeTopRoute(route) } label: {
                             Label(backTitle(forRouteAt: index), systemImage: "chevron.left")
@@ -971,7 +1018,8 @@ private struct LibraryContentView: View {
     }
 
     @ViewBuilder
-    private func content(for destination: LibraryDestination) -> some View {
+    private func content(for destination: LibraryDestination, visit: BookDetailManagementVisit? = nil) -> some View {
+        let active = visit.map { detailPath.last == .management($0) } ?? detailPath.isEmpty
         switch destination {
         case .home:
             LibraryHomeView(
@@ -1041,7 +1089,8 @@ private struct LibraryContentView: View {
             )
         case .collectionManagement:
             CollectionManagementView(
-                requestedGroupID: $requestedGroupID,
+                requestedGroupID: visit == nil ? $requestedGroupID : .constant(nil),
+                detailMemberID: visit?.bookID,
                 store: appModel.organization,
                 titleDisplayMode: titleDisplayMode,
                 isTagTranslationEnabled: isTagTranslationEnabled,
@@ -1049,22 +1098,28 @@ private struct LibraryContentView: View {
                 candidatePageSize: $collectionCandidatePageSize,
                 localizer: localizer,
                 onSelect: { book in openBook(book, source: .management) },
-                browser: seriesBrowser,
+                browser: visit?.browser ?? seriesBrowser,
                 onOpenSeries: { navigateCardGroup(.series($0.id)) },
                 onOpenVersions: { navigateCardGroup(.manageVersions($0)) }
             )
         case .fileManagement:
-            LibraryFileManagementView(store: appModel.files, preferences: preferences, isVisible: detailPath.isEmpty,
+            LibraryFileManagementView(store: appModel.files, preferences: preferences, isVisible: active,
                 onSelect: { openBook($0, source: .management) },
                 onRead: { book in
                     pendingReaderBookID = book.id
                     openBook(book, source: .management)
                 }, onImport: { navigateToRoot(.importLibrary) })
         case .relationshipManagement:
-            relationshipPage(active: detailPath.isEmpty)
+            relationshipPage(active: active, visit: visit)
         case .resourceManagement:
-            ResourceManagementView(store: resources, browser: resourceBrowser, preferences: preferences,
-                                   isVisible: detailPath.isEmpty, openTopic: { tag in resources.leave { openTag(tag) } })
+            let editor = visit?.resources ?? resources
+            ResourceManagementView(store: editor, browser: visit?.resourceBrowser ?? resourceBrowser, preferences: preferences,
+                                   isVisible: active, openTopic: { tag in
+                editor.leave {
+                    if visit != nil { openDetailTag(tag, workID: nil) }
+                    else { openTag(tag) }
+                }
+            })
         case .favoriteManagement:
             FavoriteManagementView(
                 store: store,
@@ -1074,7 +1129,8 @@ private struct LibraryContentView: View {
             )
         case .versionManagement:
             VersionManagementView(
-                requestedGroupID: $requestedGroupID,
+                requestedGroupID: visit == nil ? $requestedGroupID : .constant(nil),
+                detailMemberID: visit?.bookID,
                 store: appModel.organization,
                 titleDisplayMode: titleDisplayMode,
                 isTagTranslationEnabled: isTagTranslationEnabled,
@@ -1085,7 +1141,7 @@ private struct LibraryContentView: View {
                     pendingReaderBookID = book.id
                     openBook(book, source: .management)
                 },
-                browser: versionsBrowser
+                browser: visit?.browser ?? versionsBrowser
             )
         case .importLibrary:
             ImportLibraryView(
@@ -1136,22 +1192,22 @@ private struct LibraryContentView: View {
     }
 
     @ViewBuilder
-    private func routeContent(for route: LibraryRoute, layerState: LibraryRouteLayerState) -> some View {
+    private func routeContent(for route: LibraryRoute, at index: Int, layerState: LibraryRouteLayerState) -> some View {
         switch LibraryRoutePresentation.contentWeight(for: layerState) {
         case .full:
-            routeMountedContent(for: route)
+            routeMountedContent(for: route, at: index)
         case .frozenPlaceholder:
-            frozenRouteContent(for: route)
+            frozenRouteContent(for: route, at: index)
         }
     }
 
     @ViewBuilder
-    private func routeMountedContent(for route: LibraryRoute) -> some View {
+    private func routeMountedContent(for route: LibraryRoute, at index: Int) -> some View {
         switch LibraryRouteMountDeferralPolicy.content(for: route, deferredRouteIDs: routeMountDeferralIDs) {
         case .transitionShell:
             switch route {
             case .workDetail, .characterDetail, .creatorDetail:
-                topicTransitionShell(for: route)
+                topicTransitionShell(at: index)
             case .bookDetail(let bookID):
                 BookDetailTransitionShell(
                     book: store.book(id: bookID),
@@ -1159,45 +1215,62 @@ private struct LibraryContentView: View {
                     localizer: localizer
                 )
                 .background(.background)
-            case .relationships, .collectionDetail:
-                routeContent(for: route)
+            case .management, .relationships, .collectionDetail:
+                routeContent(for: route, at: index)
             }
         case .full:
-            routeContent(for: route)
+            routeContent(for: route, at: index)
         }
     }
 
     @ViewBuilder
-    private func routeContent(for route: LibraryRoute) -> some View {
+    private func routeContent(for route: LibraryRoute, at index: Int) -> some View {
         switch route {
+        case .management(let visit):
+            content(for: visit.destination, visit: visit).background(.background)
         case .relationships:
             relationshipPage(active: detailPath.last == .relationships)
         case .bookDetail(let bookID):
+            let active = index == detailPath.count - 1 && detailPath.last == route
             BookDetailView(
                 store: appModel.reading,
-                isActive: detailPath.last == route,
+                visit: routeScrollOffsetStore.bookVisit(in: detailPath, at: index),
+                isActive: active,
                 maintenance: maintenance,
                 book: store.book(id: bookID),
                 isTagTranslationEnabled: isTagTranslationEnabled,
                 titleDisplayMode: titleDisplayMode,
                 readerInitialLoadLimit: readerInitialLoadLimit,
                 readerHoverPreviewDelayMilliseconds: readerHoverPreviewDelayMilliseconds,
-                readerDisplayPreferences: preferences.readerDisplayPreferences,
-                onReaderDisplayPreferencesChange: {
-                    preferences.readerDisplayPreferences = $0
-                },
-                savedReaderWindowFrame: preferences.savedReaderWindowFrame(),
-                onReaderWindowFrameChange: preferences.saveReaderWindowFrame,
+                readerLauncher: readerLauncher,
                 usesExternalTransitionShell: true,
-                readerLaunchRequestBookID: pendingReaderBookID == bookID ? bookID : nil,
+                readerLaunchRequestBookID: active && pendingReaderBookID == bookID ? bookID : nil,
                 onReaderLaunchRequestHandled: { pendingReaderBookID = nil },
                 localizer: localizer,
                 resolveLibraryRootURL: resolveLibraryRootURL,
-                onSelectRelatedBook: { book in openBook(book, source: .bookDetail) },
-                onSelectTag: { tag in
-                    if WorkCreatorKind(rawValue: tag.namespace) != nil { openTag(tag) }
-                    else { openSearch(for: tag) }
+                onSelectRelatedBook: { book, read in
+                    guard index == detailPath.count - 1, detailPath.last == route,
+                          let source = store.book(id: bookID), let current = store.book(id: book.id),
+                          current.isUserHidden == source.isUserHidden else { return }
+                    if read { pendingReaderBookID = current.id }
+                    if current.id != bookID { openBook(current, source: .bookDetail) }
                 },
+                onOpenSeries: {
+                    guard index == detailPath.count - 1, detailPath.last == route,
+                          let id = store.book(id: bookID)?.collectionID, store.collection(id: String(id)) != nil else { return }
+                    withAnimation(.snappy(duration: 0.28)) {
+                        updateDetailPath(detailPath + [.collectionDetail(String(id))])
+                    }
+                },
+                onSelectTag: { tag in
+                    guard active, detailPath.last == route else { return }
+                    openDetailTag(tag, workID: nil)
+                },
+                onSelectArtwork: { tag, workID in
+                    guard active, detailPath.last == route else { return }
+                    openDetailTag(tag, workID: workID)
+                },
+                onSearchTag: openSearch,
                 onTitleModeFeedback: showTransientFeedback
             )
             .background(.background)
@@ -1205,6 +1278,7 @@ private struct LibraryContentView: View {
             CollectionDetailView(
                 store: appModel.organization,
                 collection: store.collection(id: collectionID),
+                sourceBookID: seriesSource(at: index),
                 titleDisplayMode: titleDisplayMode,
                 pageSize: $libraryCollectionPageSize,
                 localizer: localizer,
@@ -1212,11 +1286,11 @@ private struct LibraryContentView: View {
             )
             .background(.background)
         case .workDetail, .characterDetail, .creatorDetail:
-            if let visit = routeScrollOffsetStore.topicVisit(for: route) {
+            if let visit = routeScrollOffsetStore.topicVisit(in: detailPath, at: index) {
                 UnifiedTopicPage(visit: visit, store: appModel.tagDiscovery, translatesTags: isTagTranslationEnabled,
-                                 titleMode: titleDisplayMode, localizer: localizer, isActive: detailPath.last == route,
+                                 titleMode: titleDisplayMode, localizer: localizer, isActive: index == detailPath.count - 1 && detailPath.last == route,
                                  onBook: { book in
-                                     guard detailPath.last == route else { return }
+                                     guard index == detailPath.count - 1, detailPath.last == route else { return }
                                      openBook(book, source: visit.bookOpenSource)
                                  }, onSearch: openSearch, onDestination: openTag)
                     .background(.background)
@@ -1225,17 +1299,17 @@ private struct LibraryContentView: View {
     }
 
     @ViewBuilder
-    private func topicTransitionShell(for route: LibraryRoute) -> some View {
-        if let visit = routeScrollOffsetStore.topicVisit(for: route) {
+    private func topicTransitionShell(at index: Int) -> some View {
+        if let visit = routeScrollOffsetStore.topicVisit(in: detailPath, at: index) {
             UnifiedTopicTransitionShell(visit: visit, catalog: store, localizer: localizer)
                 .background(.background)
         }
     }
 
     @ViewBuilder
-    private func frozenRouteContent(for route: LibraryRoute) -> some View {
+    private func frozenRouteContent(for route: LibraryRoute, at index: Int) -> some View {
         switch route {
-        case .relationships: Color(nsColor: .windowBackgroundColor)
+        case .management, .relationships: Color(nsColor: .windowBackgroundColor)
         case .bookDetail(let bookID):
             FrozenBookRouteView(
                 book: store.book(id: bookID),
@@ -1250,7 +1324,7 @@ private struct LibraryContentView: View {
                 localizer: localizer
             )
         case .workDetail, .characterDetail, .creatorDetail:
-            topicTransitionShell(for: route)
+            topicTransitionShell(at: index)
         }
     }
 
@@ -1281,7 +1355,7 @@ private struct LibraryContentView: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            transitionBackingRouteIDs.formUnion(backingIDs)
+            transitionBackingRouteIDs = backingIDs
         }
         transitionBackingClearTask?.cancel()
         transitionBackingClearTask = Task { @MainActor in
@@ -1302,7 +1376,7 @@ private struct LibraryContentView: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            routeMountDeferralIDs.formUnion(deferredIDs)
+            routeMountDeferralIDs = deferredIDs
         }
         routeMountDeferralClearTask?.cancel()
         routeMountDeferralClearTask = Task { @MainActor in
@@ -1325,8 +1399,14 @@ private struct LibraryContentView: View {
         )
     }
 
+    private func seriesSource(at index: Int) -> LibraryBook.ID? {
+        guard case .bookDetail(let id) = detailPath.prefix(index).last else { return nil }
+        return id
+    }
+
     private func closeTopRoute(_ route: LibraryRoute) {
         guard detailPath.last == route else { return }
+        if route == .relationships, relations.saving { return }
         #if DEBUG
         reportQANavigation("closeTopRoute", path: detailPath)
         #endif
@@ -1357,7 +1437,7 @@ private struct LibraryContentView: View {
         guard index > 0 else {
             return title(for: baseDestination)
         }
-        return title(for: detailPath[index - 1])
+        return title(for: detailPath[index - 1], at: index - 1)
     }
 
     private func title(for destination: LibraryDestination) -> String {
@@ -1390,10 +1470,11 @@ private struct LibraryContentView: View {
         }
     }
 
-    private func title(for route: LibraryRoute) -> String {
-        if let visit = routeScrollOffsetStore.topicVisit(for: route),
+    private func title(for route: LibraryRoute, at index: Int) -> String {
+        if let visit = routeScrollOffsetStore.topicVisit(in: detailPath, at: index),
            let title = visit.displayTitle(in: store) { return title }
         switch route {
+        case .management(let visit): return title(for: visit.destination)
         case .relationships: return localizer.string(.relPage)
         case .bookDetail(let bookID):
             let book = store.book(id: bookID)
@@ -1410,26 +1491,98 @@ private struct LibraryContentView: View {
         }
     }
 
+    private func requestManagement(_ bookID: LibraryBook.ID, _ target: BookDetailManagementTarget) {
+        guard detailPath.last == .bookDetail(bookID) else { return }
+        managementRequest = .init(bookID: bookID, target: target, path: detailPath)
+    }
+
+    private func openManagement(_ request: BookDetailManagementRequest) async {
+        func current() -> Bool {
+            !Task.isCancelled && managementRequest?.id == request.id && detailPath == request.path
+        }
+        guard current(), let book = store.book(id: request.bookID) else { return }
+        defer { if managementRequest?.id == request.id { managementRequest = nil } }
+        let target = request.target
+        do {
+            var restore: @MainActor () -> Void = {}
+            var tag: TagDisplaySummary?
+            var peer: Tag.DatabaseID?
+            switch target {
+            case .file:
+                let access = preferences.libraryAccess
+                let location = try await Task.detached(priority: .userInitiated) {
+                    try LibraryFileStore.DetailLocation.resolve(path: book.filepath, access: access)
+                }.cancellableValue
+                guard current() else { return }
+                guard store.book(id: book.id)?.filepath == book.filepath else { throw LibraryFileIssue.changed }
+                restore = try appModel.files.locate(location, preferences: preferences)
+            case .resource(let id), .relationship(let id, _):
+                let revision = store.tagSummaryRevision
+                let snapshot = try await store.detailArtwork(for: book, translated: isTagTranslationEnabled)
+                guard current() else { return }
+                guard store.book(id: book.id) != nil, revision == store.tagSummaryRevision,
+                      let matching = snapshot.tags.first(where: { $0.id == id }) else {
+                    showTransientFeedback(localizer.string(.detailTargetUnavailable))
+                    return
+                }
+                tag = matching
+                if case .relationship(_, let requestedPeer) = target {
+                    peer = requestedPeer
+                    if peer == nil {
+                        let opposite = ["artist": "group", "group": "artist", "parody": "character", "character": "parody"]
+                        let other = snapshot.tags.filter { $0.namespace == opposite[matching.namespace] }
+                        if other.count == 1 { peer = other.first?.id }
+                    }
+                    if let peer, !snapshot.tags.contains(where: { $0.id == peer }) {
+                        showTransientFeedback(localizer.string(.detailTargetUnavailable))
+                        return
+                    }
+                }
+            case .series(let id):
+                guard target.matchesGroup(of: book), store.collection(id: id) != nil else {
+                    showTransientFeedback(localizer.string(.detailTargetUnavailable))
+                    return
+                }
+            case .versions(let id):
+                guard target.matchesGroup(of: book), store.versionGroup(id: id) != nil else {
+                    showTransientFeedback(localizer.string(.detailTargetUnavailable))
+                    return
+                }
+            }
+            let visit = BookDetailManagementVisit(bookID: book.id, target: target, catalog: store,
+                                                  preferences: preferences, restoreFiles: restore)
+            if let tag {
+                visit.resources?.locateFromDetail(tag)
+                visit.relations?.locate(tag, book: book.databaseID, peer: peer)
+            }
+            withAnimation(.snappy(duration: 0.28)) { updateDetailPath(detailPath + [.management(visit)]) }
+        } catch {
+            guard current() else { return }
+            showTransientFeedback(LibraryFileIssue.message(error, localizer))
+        }
+    }
+
     private func showRelationships(_ tag: TagDisplaySummary, _ book: Int64?, _ peer: Int64?) {
         guard !relations.saving else { return }
         let present: @MainActor () -> Void = {
             relations.locate(tag, book: book, peer: peer)
-            if baseDestination == .relationshipManagement { updateDetailPath([]) }
+            if baseDestination == .relationshipManagement, detailPath.isEmpty { updateDetailPath([]) }
             else { pushRelationshipRoute(.relationships) }
         }
-        if baseDestination == .resourceManagement, detailPath.isEmpty { resources.leave(present) }
+        if let editor = detailPath.last?.managementVisit?.resources { editor.leave(present) }
+        else if baseDestination == .resourceManagement, detailPath.isEmpty { resources.leave(present) }
         else { present() }
     }
 
     private func pushRelationshipRoute(_ route: LibraryRoute) {
         withAnimation(.snappy(duration: 0.35)) {
-            if let i = detailPath.firstIndex(of: route) { updateDetailPath(Array(detailPath.prefix(through: i))) }
+            if detailPath.last?.managementVisit == nil, let i = detailPath.firstIndex(of: route) { updateDetailPath(Array(detailPath.prefix(through: i))) }
             else { updateDetailPath(detailPath + [route]) }
         }
     }
 
-    private func relationshipPage(active: Bool) -> some View {
-        RelationshipManagementView(store: relations, preferences: preferences, active: active,
+    private func relationshipPage(active: Bool, visit: BookDetailManagementVisit? = nil) -> some View {
+        RelationshipManagementView(store: visit?.relations ?? relations, preferences: preferences, active: active,
             openBook: { pushRelationshipRoute(.bookDetail($0.id)) }, openTopic: { tag in
                 switch TagOpenDestinationResolver.destination(for: tag) {
                 case .workDetail: pushRelationshipRoute(.workDetail(tag.id))
@@ -1439,6 +1592,20 @@ private struct LibraryContentView: View {
                 }
             })
             .background(.background)
+    }
+
+    private func openDetailTag(_ tag: TagDisplaySummary, workID: Tag.DatabaseID?) {
+        let target: LibraryRoute
+        guard tag.id > 0 else { openSearch(for: tag); return }
+        switch TagOpenDestinationResolver.destination(for: tag) {
+        case .search: openSearch(for: tag); return
+        case .workDetail: target = .workDetail(tag.id)
+        case .characterDetail: target = .characterDetail(tag.id)
+        case .creatorDetail(let kind): target = .creatorDetail(kind, tag.id)
+        }
+        let path = detailPath + [target]
+        routeScrollOffsetStore.topicVisit(in: path, at: path.count - 1)?.preferredWorkID = workID
+        withAnimation(.snappy(duration: 0.28)) { updateDetailPath(path) }
     }
 
     private func openTag(_ tag: TagDisplaySummary) {
@@ -1505,8 +1672,9 @@ private struct LibraryContentView: View {
     }
 
     private func applyBookRoute(_ route: LibraryRoute, source: BookOpenSource) {
-        var transaction = Transaction(animation: source.usesAnimatedBookDetailTransition ? .snappy(duration: 0.22) : nil)
-        transaction.disablesAnimations = !source.usesAnimatedBookDetailTransition
+        // A replacement has no route animation, but the existing detail still
+        // supplies its own short content and palette transitions.
+        let transaction = Transaction(animation: source.usesAnimatedBookDetailTransition ? .snappy(duration: 0.22) : nil)
         withTransaction(transaction) {
             if case .bookDetail(let bookID) = route {
                 updateDetailPath(LibraryNavigationPathReducer.pathAfterOpeningBook(

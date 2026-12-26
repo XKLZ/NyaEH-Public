@@ -97,6 +97,8 @@ final class CatalogStore: BookCardLibrary {
     var isUpdatingWorkCharacterIndex = false
     var isManagingBackup = false
     var isRunningDataHealthCheck = false
+    private(set) var metadataFetchBookID: LibraryBook.ID?
+    private(set) var coverRescanBookID: LibraryBook.ID?
     var metadataFetchMessage: String?
     var coverRescanMessage: String?
     var tagTranslationMessage: String?
@@ -253,6 +255,7 @@ final class CatalogStore: BookCardLibrary {
     @ObservationIgnored private var workCharacterIndexTask: Task<Void, Never>?
     @ObservationIgnored private var workDetailLoadTasks: [Tag.DatabaseID: Task<Void, Never>] = [:]
     @ObservationIgnored private var characterDetailLoadTasks: [Tag.DatabaseID: Task<Void, Never>] = [:]
+    @ObservationIgnored private let progressWriter = ReaderProgressWriter()
     @ObservationIgnored private var readingProgressTasks: [LibraryBook.DatabaseID: Task<Void, Never>] = [:]
     @ObservationIgnored private var pendingReadingProgress: [LibraryBook.DatabaseID: PendingReadingProgress] = [:]
     @ObservationIgnored private var readingProgressRevisions: [LibraryBook.DatabaseID: Int] = [:]
@@ -436,48 +439,34 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func detailCollectionRelatedBooks(for book: LibraryBook) -> [LibraryBook] {
-        guard let collectionID = book.collectionID else {
-            return []
-        }
-        let collectionBooks = displayBooksByCollectionID[collectionID] ?? []
-        guard let groupID = book.versionGroupID else {
-            if collectionBooks.contains(where: { $0.id == book.id }) {
-                return collectionBooks
-            }
-            return [book] + collectionBooks
-        }
-
-        var hasInsertedCurrent = false
-        var relatedBooks: [LibraryBook] = []
-        for candidate in collectionBooks {
-            if candidate.id == book.id {
-                relatedBooks.append(book)
-                hasInsertedCurrent = true
-            } else if candidate.versionGroupID == groupID {
-                if !hasInsertedCurrent {
-                    relatedBooks.append(book)
-                    hasInsertedCurrent = true
-                }
-            } else {
-                relatedBooks.append(candidate)
-            }
-        }
-
-        if !hasInsertedCurrent {
-            relatedBooks.insert(book, at: 0)
-        }
-        return relatedBooks
+        _ = derivedDataRevision
+        guard let current = self.book(id: book.id), let collectionID = current.collectionID else { return [] }
+        // Group indexes carry the ordering. Resolve flags and timestamps from
+        // the identity cache, including edits made since those indexes were built.
+        return BookDetailRelatedResolver.series(
+            of: current,
+            ordered: (booksByCollectionID[collectionID] ?? []).compactMap { bookIndex[$0.id] },
+            versions: { groupID in
+                (booksByVersionGroupID[groupID] ?? []).compactMap { bookIndex[$0.id] }
+            },
+            progress: { readingState(for: $0) }
+        )
     }
 
     func detailVersionRelatedBooks(for book: LibraryBook) -> [LibraryBook] {
-        guard let groupID = book.versionGroupID else {
-            return []
-        }
-        let versionBooks = booksByVersionGroupID[groupID] ?? []
-        if versionBooks.contains(where: { $0.id == book.id }) {
-            return versionBooks
-        }
-        return [book] + versionBooks
+        _ = derivedDataRevision
+        guard let current = self.book(id: book.id), let groupID = current.versionGroupID else { return [] }
+        return BookDetailRelatedResolver.versions(
+            of: current, ordered: (booksByVersionGroupID[groupID] ?? []).compactMap { bookIndex[$0.id] }
+        )
+    }
+
+    func detailArtwork(for book: LibraryBook, translated: Bool) async throws -> BookDetailArtworkSnapshot {
+        let service = service
+        return try await Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try service.detailArtwork(for: book, translated: translated)
+        }.cancellableValue
     }
 
     func displayTags(
@@ -1859,7 +1848,7 @@ final class CatalogStore: BookCardLibrary {
         totalPages: Int,
         forceCompleted: Bool? = nil
     ) {
-        guard !isDeletingBook, books.contains(where: { $0.databaseID == book.databaseID }), let bookID = book.databaseID else { return }
+        guard let bookID = book.databaseID, !deletingBookIDs.contains(bookID), bookIndex[book.id] != nil else { return }
         let pending = PendingReadingProgress(
             book: book,
             currentPageIndex: currentPageIndex,
@@ -1903,26 +1892,47 @@ final class CatalogStore: BookCardLibrary {
         persistReadingProgress(bookID: bookID, revision: readingProgressRevisions[bookID] ?? 0)
     }
 
+    /// Wait for the actual database commit, including a newer page reached while awaiting it.
+    /// A failed write leaves its pending value available to retry on the next attempt.
+    func commitReadingProgressForHandoff(for book: LibraryBook) async -> Bool {
+        guard let id = book.databaseID else { return false }
+        while !Task.isCancelled {
+            if pendingReadingProgress[id] != nil { flushReadingProgress(for: book) }
+            let revision = readingProgressRevisions[id]
+            await readingProgressTasks[id]?.value
+            if readingProgressRevisions[id] == revision {
+                return !Task.isCancelled && pendingReadingProgress[id] == nil
+            }
+        }
+        return false
+    }
+
     func resetReadingProgress(for book: LibraryBook) {
-        do {
-            let bookID = book.databaseID
-            if let bookID {
-                readingProgressTasks[bookID]?.cancel()
-                readingProgressTasks[bookID] = nil
-                pendingReadingProgress[bookID] = nil
-                readingProgressRevisions[bookID, default: 0] += 1
+        guard let id = book.databaseID else { return }
+        let previousState = readingStates[id]
+        let previousPending = pendingReadingProgress[id]
+        readingProgressTasks[id]?.cancel()
+        pendingReadingProgress[id] = nil
+        readingProgressRevisions[id, default: 0] += 1
+        let revision = readingProgressRevisions[id]
+        readingStates[id] = nil
+        repositionContinueReadingBook(book, state: nil)
+        changeBus.publish(.readingStateChanged(bookID: id, state: nil))
+        readingProgressTasks[id] = Task { [weak self, progressWriter, service] in
+            do {
+                try await progressWriter.reset(book, service: service)
+                guard let self, readingProgressRevisions[id] == revision else { return }
+                readingProgressTasks[id] = nil
+                loadError = nil
+            } catch {
+                guard let self, readingProgressRevisions[id] == revision else { return }
+                readingProgressTasks[id] = nil
+                pendingReadingProgress[id] = previousPending
+                readingStates[id] = previousState
+                repositionContinueReadingBook(book, state: previousState)
+                changeBus.publish(.readingStateChanged(bookID: id, state: previousState))
+                loadError = error.localizedDescription
             }
-            try service.resetReadingProgress(for: book)
-            if let bookID = book.databaseID {
-                readingStates[bookID] = nil
-            }
-            repositionContinueReadingBook(book, state: nil)
-            if let bookID {
-                changeBus.publish(.readingStateChanged(bookID: bookID, state: nil))
-            }
-            loadError = nil
-        } catch {
-            loadError = error.localizedDescription
         }
     }
 
@@ -1947,16 +1957,9 @@ final class CatalogStore: BookCardLibrary {
     private func persistReadingProgress(bookID: LibraryBook.DatabaseID, revision: Int) {
         guard let pending = pendingReadingProgress[bookID] else { return }
         let service = service
-        readingProgressTasks[bookID] = Task { @MainActor [weak self] in
+        readingProgressTasks[bookID] = Task { @MainActor [weak self, progressWriter] in
             do {
-                let state = try await Task.detached(priority: .utility) {
-                    try service.saveReadingProgress(
-                        for: pending.book,
-                        currentPageIndex: pending.currentPageIndex,
-                        totalPages: pending.totalPages,
-                        forceCompleted: pending.forceCompleted
-                    )
-                }.cancellableValue
+                let state = try await progressWriter.save(pending, service: service)
                 guard let self, self.readingProgressRevisions[bookID] == revision else { return }
                 self.pendingReadingProgress[bookID] = nil
                 self.readingProgressTasks[bookID] = nil
@@ -2098,6 +2101,7 @@ final class CatalogStore: BookCardLibrary {
         guard !isRescanningCover, !isDeletingBook, !isScanning else { return }
         let access = libraryPreferences?.libraryAccess
         isRescanningCover = true
+        coverRescanBookID = nil
         let service = service
         Task { @MainActor [weak self] in
             defer { self?.isRescanningCover = false }
@@ -3740,6 +3744,7 @@ final class CatalogStore: BookCardLibrary {
         }
 
         isFetchingMetadata = true
+        metadataFetchBookID = book.id
         metadataFetchMessage = localizer.string(.fetchingMetadata)
         defer {
             isFetchingMetadata = false
@@ -3795,12 +3800,14 @@ final class CatalogStore: BookCardLibrary {
         }
         let trimmed = galleryURLString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), GalleryMetadataFetchService.isSupportedGalleryURL(url) else {
+            metadataFetchBookID = book.id
             metadataFetchMessage = BookMetadataEditError.invalidGalleryURL.localizedDescription
             loadError = metadataFetchMessage
             return nil
         }
 
         isFetchingMetadata = true
+        metadataFetchBookID = book.id
         metadataFetchMessage = localizer.string(.fetchingMetadata)
         defer {
             isFetchingMetadata = false
@@ -3819,7 +3826,6 @@ final class CatalogStore: BookCardLibrary {
             guard !isDeletingBook, books.contains(where: { $0.databaseID == updatedBook.databaseID }) else { return nil }
             refresh()
             invalidateTagSummaries()
-            selectedBookID = updatedBook.id
             metadataFetchMessage = localizer.string(.metadataFetchSucceeded)
             updateWorkCharacterIndexIfNeeded(localizer: localizer)
             loadError = nil
@@ -3858,6 +3864,7 @@ final class CatalogStore: BookCardLibrary {
     func rescanCover(for book: LibraryBook, localizer: AppLocalizer) {
         guard !isRescanningCover, !isDeletingBook, !isScanning else { return }
         isRescanningCover = true
+        coverRescanBookID = book.id
         coverRescanMessage = localizer.string(.rescanningCover)
         let access = libraryPreferences?.libraryAccess
         let service = service
@@ -3875,7 +3882,6 @@ final class CatalogStore: BookCardLibrary {
                     CoverImageCache.shared.removeImage(for: updatedCoverPath)
                 }
                 refresh()
-                selectedBookID = updatedBook.id
                 coverRescanMessage = localizer.string(.coverRescanSucceeded)
                 updateMissingCoverVectors(localizer: localizer)
                 loadError = nil
@@ -5070,7 +5076,7 @@ final class CatalogStore: BookCardLibrary {
         isSavingOrganization = !organizationPendingCounts.isEmpty
     }
 
-    private func flushAllCollectionOrders() {
+    func flushAllCollectionOrders() {
         for collectionID in Array(pendingCollectionOrders.keys).sorted() {
             flushCollectionOrder(for: collectionID)
         }
@@ -5564,6 +5570,23 @@ final class CatalogStore: BookCardLibrary {
             updated[kind] = charts[kind].map(transform)
         }
         return updated
+    }
+}
+
+/// Serialize non-suspending repository calls. Cancellation cannot interrupt SQLite once a
+/// write starts, so a reset or a newer save must enter the same actor after it finishes.
+private actor ReaderProgressWriter {
+    func save(_ pending: PendingReadingProgress, service: BookLibraryService) throws -> BookReadingState {
+        try Task.checkCancellation()
+        return try service.saveReadingProgress(
+            for: pending.book, currentPageIndex: pending.currentPageIndex,
+            totalPages: pending.totalPages, forceCompleted: pending.forceCompleted
+        )
+    }
+
+    func reset(_ book: LibraryBook, service: BookLibraryService) throws {
+        try Task.checkCancellation()
+        try service.resetReadingProgress(for: book)
     }
 }
 

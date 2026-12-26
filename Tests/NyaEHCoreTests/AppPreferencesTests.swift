@@ -225,8 +225,8 @@ struct AppPreferencesTests {
         )
     }
 
-    @Test("detail route path stays stable for in-detail book replacement")
-    func detailRoutePathStaysStableForInDetailBookReplacement() {
+    @Test("in-detail book replacement changes the displayed edition and preserves its origin")
+    func detailRouteReplacesOnlyTheCurrentBook() {
         let path = [
             LibraryRoute.workDetail(42),
             LibraryRoute.bookDetail("book-7")
@@ -237,7 +237,8 @@ struct AppPreferencesTests {
             currentPath: path
         )
 
-        #expect(replacedPath == path)
+        #expect(replacedPath == [.workDetail(42), .bookDetail("book-8")])
+        #expect(LibraryNavigationPathReducer.pathAfterGoingBack(from: replacedPath) == [.workDetail(42)])
     }
 
     @Test("nested route presentation keeps every route layer")
@@ -2956,48 +2957,42 @@ struct AppPreferencesTests {
         )
     }
 
-    @Test("book detail top card grid uses three equal columns at wide widths")
-    func bookDetailTopCardGridUsesThreeEqualColumnsAtWideWidths() {
-        let spacing: CGFloat = 14
-        let availableWidth: CGFloat = 1240
-        let columns = BookDetailTopCardGridMetrics.columns(for: availableWidth, spacing: spacing)
-        let columnWidth = BookDetailTopCardGridMetrics.columnWidth(
-            availableWidth: availableWidth,
-            columns: columns,
-            spacing: spacing
-        )
-
-        #expect(columns == 3)
-        #expect(abs(columnWidth * CGFloat(columns) + spacing * CGFloat(columns - 1) - availableWidth) < 0.001)
+    @Test("book detail hero keeps the enlarged information area inside the available width")
+    func bookDetailHeroAdaptsToAvailableWidth() {
+        for width: CGFloat in [480, 720, 1240, 2000] {
+            for fraction: CGFloat in [0, 0.25, 0.5, 1] {
+                let layout = BookDetailHeroMotionMetrics.layout(containerWidth: width, progress: fraction)
+                #expect(layout.titleFrame.minX > layout.coverFrame.maxX)
+                #expect(layout.titleFrame.maxX <= layout.cardFrame.maxX - 16 + 0.001)
+                #expect(layout.titleFrame.maxY <= layout.cardFrame.maxY - 16 + 0.001)
+                #expect(layout.coverFrame.minY >= layout.cardFrame.minY)
+                #expect(layout.coverFrame.maxY <= layout.cardFrame.maxY)
+                #expect(layout.titleFrame.width >= 230)
+            }
+        }
     }
 
-    @Test("book detail top card grid uses two equal columns at medium widths")
-    func bookDetailTopCardGridUsesTwoEqualColumnsAtMediumWidths() {
-        let spacing: CGFloat = 14
-        let availableWidth: CGFloat = 720
-        let columns = BookDetailTopCardGridMetrics.columns(for: availableWidth, spacing: spacing)
-        let columnWidth = BookDetailTopCardGridMetrics.columnWidth(
-            availableWidth: availableWidth,
-            columns: columns,
-            spacing: spacing
-        )
-
-        #expect(columns == 2)
-        #expect(abs(columnWidth * CGFloat(columns) + spacing * CGFloat(columns - 1) - availableWidth) < 0.001)
-    }
-
-    @Test("book detail top card grid falls back to one column at narrow widths")
-    func bookDetailTopCardGridFallsBackToOneColumnAtNarrowWidths() {
-        let availableWidth: CGFloat = 260
-        let columns = BookDetailTopCardGridMetrics.columns(for: availableWidth)
-        let columnWidth = BookDetailTopCardGridMetrics.columnWidth(
-            availableWidth: availableWidth,
-            columns: columns
-        )
-
-        #expect(columns == 1)
-        #expect(columnWidth == availableWidth)
-        #expect(columnWidth >= 0)
+    @Test("book detail reading actions distinguish completion, first page and unavailable files")
+    func bookDetailHeroResolvesReadingActions() {
+        var book = LibraryBook(title: "Detail", hash: "detail", filepath: "/example.cbz", exist: true)
+        var state = BookReadingState(bookID: 1, currentPageIndex: 0, totalPages: 52, updatedAt: 120)
+        #expect(BookDetailReadingStatus(book: book, state: nil).primaryTitle == .readerStart)
+        #expect(BookDetailReadingStatus(book: book, state: state).phase == .unread)
+        #expect(BookDetailReadingActionPolicy.titleKey(for: state) == .readerStart)
+        state.currentPageIndex = 31
+        let reading = BookDetailReadingStatus(book: book, state: state)
+        #expect(reading.primaryTitle == .readerContinue)
+        #expect(reading.progress == 32.0 / 52.0)
+        state.totalPages = 0
+        let unknown = BookDetailReadingStatus(book: book, state: state)
+        #expect(unknown.progress == nil)
+        #expect(unknown.description(AppLocalizer(language: .zhHans)) == "已读至第 32 页")
+        state.completedAt = 121
+        #expect(BookDetailReadingStatus(book: book, state: state).primaryTitle == .detailReadAgain)
+        book.status = .broken
+        #expect(BookDetailReadingStatus(book: book, state: state).primaryTitle == .detailShowFileInfo)
+        book.exist = false
+        #expect(BookDetailReadingStatus(book: book, state: state).fileIssue == .missing)
     }
 
     @Test("book detail tag flow rows stay within available width")
@@ -3067,39 +3062,37 @@ struct AppPreferencesTests {
 
     @Test("book detail hero motion returns expanded state at progress zero")
     func bookDetailHeroMotionReturnsExpandedStateAtProgressZero() {
-        let layout = BookDetailHeroMotionMetrics.layout(containerWidth: 1400, scrollOffset: 0, progress: 0)
+        let layout = BookDetailHeroMotionMetrics.layout(containerWidth: 1400, progress: 0)
 
         #expect(layout.cardFrame.height == BookDetailHeroMotionMetrics.expandedCardHeight)
         #expect(layout.coverFrame.size == BookDetailHeroMotionMetrics.expandedCoverSize)
         #expect(layout.titleFrame.minY == layout.coverFrame.minY)
-        #expect(layout.titleFrame.height == BookDetailHeroMotionMetrics.defaultExpandedTitleColumnHeight)
-        #expect(layout.titleSize == BookDetailHeroMotionMetrics.expandedTitleSize)
-        #expect(layout.titleLineLimit == nil)
+        #expect(layout.titleFrame.height >= BookDetailHeroMotionMetrics.defaultExpandedTitleColumnHeight)
+        #expect(!layout.isCompact)
         #expect(layout.secondaryOpacity == 1)
     }
 
     @Test("book detail hero motion returns collapsed state at progress one")
     func bookDetailHeroMotionReturnsCollapsedStateAtProgressOne() {
-        let layout = BookDetailHeroMotionMetrics.layout(containerWidth: 1400, scrollOffset: 300, progress: 1)
+        let layout = BookDetailHeroMotionMetrics.layout(containerWidth: 1400, progress: 1)
 
         #expect(layout.cardFrame.height == BookDetailHeroMotionMetrics.collapsedCardHeight)
         #expect(layout.coverFrame.size == BookDetailHeroMotionMetrics.collapsedCoverSize)
         #expect(abs(layout.coverFrame.midY - layout.cardFrame.midY) < 0.001)
-        #expect(layout.titleSize == BookDetailHeroMotionMetrics.collapsedTitleSize)
-        #expect(layout.titleLineLimit == 1)
+        #expect(layout.isCompact)
         #expect(layout.secondaryOpacity == 0)
     }
 
     @Test("book detail hero motion interpolates between expanded and collapsed states")
     func bookDetailHeroMotionInterpolatesBetweenExpandedAndCollapsedStates() {
-        let layout = BookDetailHeroMotionMetrics.layout(containerWidth: 1400, scrollOffset: 110, progress: 0.5)
+        let layout = BookDetailHeroMotionMetrics.layout(containerWidth: 1400, progress: 0.5)
 
         #expect(layout.cardFrame.height < BookDetailHeroMotionMetrics.expandedCardHeight)
         #expect(layout.cardFrame.height > BookDetailHeroMotionMetrics.collapsedCardHeight)
         #expect(layout.coverFrame.width < BookDetailHeroMotionMetrics.expandedCoverSize.width)
         #expect(layout.coverFrame.width > BookDetailHeroMotionMetrics.collapsedCoverSize.width)
-        #expect(layout.titleSize < BookDetailHeroMotionMetrics.expandedTitleSize)
-        #expect(layout.titleSize > BookDetailHeroMotionMetrics.collapsedTitleSize)
+        #expect(layout.titleFrame.width > layout.expandedTitleWidth)
+        #expect(layout.titleFrame.height < BookDetailHeroMotionMetrics.defaultExpandedTitleColumnHeight)
     }
 
     @Test("book detail hero cover keeps one aspect ratio throughout collapse")
@@ -3107,7 +3100,6 @@ struct AppPreferencesTests {
         for progress: CGFloat in [0, 0.25, 0.5, 0.75, 1] {
             let layout = BookDetailHeroMotionMetrics.layout(
                 containerWidth: 1400,
-                scrollOffset: 220 * progress,
                 progress: progress
             )
             let aspectRatio = layout.coverFrame.width / layout.coverFrame.height
@@ -3116,53 +3108,15 @@ struct AppPreferencesTests {
         }
     }
 
-    @Test("book detail hero expanded category bottom aligns with content bottom")
-    func bookDetailHeroExpandedCategoryBottomAlignsWithContentBottom() {
-        let titleColumnHeight: CGFloat = 180
-        let layout = BookDetailHeroMotionMetrics.layout(
-            containerWidth: 1400,
-            scrollOffset: 0,
-            progress: 0,
-            expandedTitleColumnHeight: titleColumnHeight
-        )
-        let contentBottom = layout.cardFrame.maxY - BookDetailHeroMotionMetrics.heroInnerPadding
-
-        #expect(layout.categoryFrame.minX == layout.titleFrame.minX)
-        #expect(abs(layout.categoryFrame.maxY - contentBottom) < 0.001)
-    }
-
-    @Test("book detail hero expanded card grows with tall title column")
+    @Test("book detail hero expanded card grows with the whole information column")
     func bookDetailHeroExpandedCardGrowsWithTallTitleColumn() {
-        let defaultHeight = BookDetailHeroMotionMetrics.expandedCardHeight(
-            titleColumnHeight: BookDetailHeroMotionMetrics.defaultExpandedTitleColumnHeight
-        )
-        let tallTitleColumnHeight: CGFloat = 520
-        let tallHeight = BookDetailHeroMotionMetrics.expandedCardHeight(titleColumnHeight: tallTitleColumnHeight)
+        let height: CGFloat = 580
         let layout = BookDetailHeroMotionMetrics.layout(
-            containerWidth: 1400,
-            scrollOffset: 0,
-            progress: 0,
-            expandedTitleColumnHeight: tallTitleColumnHeight
+            containerWidth: 640, progress: 0, expandedTitleColumnHeight: height
         )
-        let expectedTallHeight = BookDetailHeroMotionMetrics.heroInnerPadding * 2
-            + tallTitleColumnHeight
-            + BookDetailHeroMotionMetrics.titleCategorySpacing
-            + BookDetailHeroMotionMetrics.expandedCategoryHeight
-
-        #expect(defaultHeight >= BookDetailHeroMotionMetrics.minimumExpandedCardHeight)
-        #expect(tallHeight > defaultHeight)
-        #expect(abs(tallHeight - expectedTallHeight) < 0.001)
-        #expect(layout.cardFrame.height == tallHeight)
-        #expect(layout.categoryFrame.maxY <= layout.cardFrame.maxY - BookDetailHeroMotionMetrics.heroInnerPadding + 0.001)
-        #expect(layout.titleFrame.maxY + BookDetailHeroMotionMetrics.titleCategorySpacing <= layout.categoryFrame.minY + 0.001)
-    }
-
-    @Test("book detail hero collapsed category follows title column")
-    func bookDetailHeroCollapsedCategoryFollowsTitleColumn() {
-        let layout = BookDetailHeroMotionMetrics.layout(containerWidth: 1400, scrollOffset: 300, progress: 1)
-
-        #expect(layout.categoryFrame.minX == layout.titleFrame.minX)
-        #expect(layout.categoryFrame.minY > layout.titleFrame.maxY)
+        #expect(layout.titleFrame.height == height)
+        #expect(layout.cardFrame.height == height + 2 * BookDetailHeroMotionMetrics.heroInnerPadding)
+        #expect(layout.titleFrame.width == layout.expandedTitleWidth)
     }
 
     @Test("book detail hero motion content left centers capped content width")
@@ -3171,35 +3125,6 @@ struct AppPreferencesTests {
         #expect(BookDetailHeroMotionMetrics.contentLeft(containerWidth: 1400) == 80)
         #expect(BookDetailHeroMotionMetrics.contentWidth(containerWidth: 2000) == BookDetailHeroMotionMetrics.maxContentWidth)
         #expect(BookDetailHeroMotionMetrics.contentRight(containerWidth: 1400) == 1320)
-    }
-
-    @Test("book detail hero motion title stays inside wide content bounds")
-    func bookDetailHeroMotionTitleStaysInsideWideContentBounds() {
-        let containerWidth: CGFloat = 2000
-        let expanded = BookDetailHeroMotionMetrics.layout(containerWidth: containerWidth, scrollOffset: 0, progress: 0)
-        let collapsed = BookDetailHeroMotionMetrics.layout(containerWidth: containerWidth, scrollOffset: 300, progress: 1)
-        let contentRight = BookDetailHeroMotionMetrics.contentRight(containerWidth: containerWidth)
-        let expandedTitleRight = contentRight
-            - BookDetailHeroMotionMetrics.detailHorizontalPadding
-            - BookDetailHeroMotionMetrics.heroInnerPadding
-            - BookDetailHeroMotionMetrics.expandedTitleTrailingReservedWidth
-        let collapsedTitleRight = contentRight
-            - BookDetailHeroMotionMetrics.detailHorizontalPadding
-            - BookDetailHeroMotionMetrics.stickyHeaderHorizontalPadding
-            - BookDetailHeroMotionMetrics.collapsedTitleTrailingReservedWidth
-
-        #expect(expanded.cardFrame.maxX <= contentRight - BookDetailHeroMotionMetrics.detailHorizontalPadding + 0.001)
-        #expect(collapsed.cardFrame.maxX <= contentRight - BookDetailHeroMotionMetrics.detailHorizontalPadding + 0.001)
-        #expect(expanded.titleFrame.maxX <= expandedTitleRight + 0.001)
-        #expect(collapsed.titleFrame.maxX <= collapsedTitleRight + 0.001)
-        #expect(expanded.categoryFrame.maxX <= contentRight - BookDetailHeroMotionMetrics.detailHorizontalPadding + 0.001)
-        #expect(collapsed.categoryFrame.maxX <= contentRight - BookDetailHeroMotionMetrics.detailHorizontalPadding + 0.001)
-        #expect(expanded.copyButtonFrame.maxX <= contentRight - BookDetailHeroMotionMetrics.detailHorizontalPadding + 0.001)
-        #expect(collapsed.copyButtonFrame.maxX <= contentRight - BookDetailHeroMotionMetrics.detailHorizontalPadding + 0.001)
-        #expect(expanded.readingButtonFrame.maxX <= contentRight - BookDetailHeroMotionMetrics.detailHorizontalPadding + 0.001)
-        #expect(collapsed.readingButtonFrame.maxX <= contentRight - BookDetailHeroMotionMetrics.detailHorizontalPadding + 0.001)
-        #expect(expanded.copyButtonFrame.maxX <= expanded.readingButtonFrame.minX)
-        #expect(collapsed.copyButtonFrame.maxX <= collapsed.readingButtonFrame.minX)
     }
 
     @Test("book detail title mode hint uses title mode localization keys")

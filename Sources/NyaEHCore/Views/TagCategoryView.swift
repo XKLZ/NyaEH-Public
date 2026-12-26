@@ -888,11 +888,12 @@ struct TagSummaryCardFace: View {
     }
 }
 
-private struct TagSummaryForegroundImageView: View {
+struct TagSummaryForegroundImageView: View {
     let url: URL?
     let profile: TagVisualProfile?
     let layout: TagSummaryCardLayout
     var preview: TopicPreviewArtwork?
+    var detailFallback = false
 
     @State private var image: NSImage?
 
@@ -912,6 +913,10 @@ private struct TagSummaryForegroundImageView: View {
                             height: proxy.size.height,
                             alignment: layout == .characterPortrait ? .bottom : .center
                         )
+                } else if detailFallback {
+                    Image(systemName: layout == .characterPortrait ? "person.crop.circle" : "books.vertical")
+                        .font(.system(size: 52, weight: .light))
+                        .foregroundStyle(.secondary.opacity(0.48))
                 } else {
                     Image(systemName: layout == .characterPortrait ? "person.crop.square" : "photo")
                         .font(.system(size: 44, weight: .light))

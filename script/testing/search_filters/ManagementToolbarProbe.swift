@@ -6,7 +6,7 @@ import SwiftUI
 extension SearchToolbarProbe {
     func checkManagement() async throws {
         let management = [["management-create", "management-update"], ["management-more"], ["root-task-center"], ["management-candidates"]]
-        let detail = [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["root-task-center"]]
+        let detail = [["book-more"], ["root-task-center"]]
         let favorites = [["favorites-layout-card", "favorites-layout-row"], ["root-task-center"]]
         let environmentName = try TestRuntime.current.get()?.name ?? ""
         let allActions = Set((management + detail + favorites).flatMap { $0 })
@@ -99,7 +99,7 @@ extension SearchToolbarProbe {
                         .map { input.strings($0).description + input.frame($0).debugDescription }.joined(separator: ", "))
                 }
                 _ = input.press(cover)
-                try await waitFor("book from series") { input.find("book-edit-metadata") != nil }
+                try await waitFor("book from series") { input.find("detail.toolbar.more") != nil }
                 try layout(detail)
                 try await press("detail.back")
                 try await waitFor("restored series") { input.find("management-create") != nil }
@@ -166,34 +166,38 @@ extension SearchToolbarProbe {
         try await movie.start(window, framesPerSecond: 60)
         try await Task.sleep(for: .milliseconds(150))
         _ = input.press(details)
-        try await waitFor("book from favorites") { input.find("book-edit-metadata") != nil }
+        try await waitFor("book from favorites") { input.find("detail.toolbar.more") != nil }
         try layout(detail)
-        try require(input.isEnabled(try control("book-edit-metadata")) == true &&
-                    input.isEnabled(try control("book-fetch-metadata")) == false &&
-                    input.isEnabled(try control("book-rescan-cover")) == true, "Incorrect fixture detail command availability")
+        try require(input.isEnabled(try control("detail.toolbar.more")) == true, "Detail actions unavailable")
         try await Task.sleep(for: .milliseconds(480))
         try await press("detail.back")
-        try await waitFor("restored favorite controls") { input.find("book-edit-metadata") == nil }
+        try await waitFor("restored favorite controls") { input.find("detail.toolbar.more") == nil }
         try await Task.sleep(for: .milliseconds(480))
         try await movie.stop()
         _ = input.press(try control(localizer.string(.details)))
-        try await waitFor("book commands after reentry") { input.find("book-edit-metadata") != nil }
+        try await waitFor("book commands after reentry") { input.find("detail.toolbar.more") != nil }
         try await Task.sleep(for: .milliseconds(480))
         try await photo("book-dark")
         try checkDarkTaskIcon(in: "book-dark", id: "root-task-center")
         try await taskCenter()
         try await appearance(false)
-        try await verifyHover(targetID: "book-edit-metadata", neighborID: "book-rescan-cover", prefix: "book-edit-")
-        try await verifyHover(targetID: "book-rescan-cover", neighborID: "book-edit-metadata", prefix: "book-rescan-")
+        try await verifyHover(targetID: "book-more", neighborID: "root-task-center", prefix: "book-more-")
         let previous = NSApp.windows.filter(\.isVisible)
-        try await press("book-edit-metadata")
+        let fetch = localizer.string(.fetchMetadata)
+        let scan = localizer.string(.rescanCover)
+        var correctAvailability = false
+        try await select(localizer.string(.editMetadata), from: control("detail.toolbar.more")) { edit in
+            correctAvailability = edit.isEnabled && edit.menu?.item(withTitle: fetch)?.isEnabled == false
+                && edit.menu?.item(withTitle: scan)?.isEnabled == true
+        }
+        try require(correctAvailability, "Incorrect fixture detail command availability")
         try await waitFor("metadata editor window") {
             NSApp.windows.contains { $0.isVisible && $0.canBecomeKey && !previous.contains($0) }
         }
         NSApp.windows.first { $0.isVisible && $0.canBecomeKey && !previous.contains($0) }?.performClose(nil)
         try await input.activateSearchTestWindow()
         try await press("detail.back")
-        try await waitFor("favorites restored") { input.find("book-edit-metadata") == nil }
+        try await waitFor("favorites restored") { input.find("detail.toolbar.more") == nil }
         try layout(favorites)
 
         try await visit(11)
@@ -221,13 +225,13 @@ extension SearchToolbarProbe {
         try await press(seriesDetails)
         try await waitFor("series detail") { input.find("detail.back") != nil }
         let ids = window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? []
-        try require(ids.contains("root-settings") && ids.contains("root-task-center") && !ids.contains("book-edit-metadata"),
+        try require(ids.contains("root-settings") && ids.contains("root-task-center") && !ids.contains("book-more"),
                     "Series detail did not acquire its own controls")
         guard let member = input.find("QA 1,", prefix: true, role: "AXButton") else { throw TestRuntime.failure("Missing series detail member") }
         _ = input.press(member)
-        try await waitFor("topmost series member") { input.find("book-edit-metadata") != nil }
+        try await waitFor("topmost series member") { input.find("detail.toolbar.more") != nil }
         try await press("detail.back")
-        try await waitFor("series detail restored") { input.find("QA 1,", prefix: true, role: "AXButton") != nil && input.find("book-edit-metadata") == nil }
+        try await waitFor("series detail restored") { input.find("QA 1,", prefix: true, role: "AXButton") != nil && input.find("detail.toolbar.more") == nil }
         try await press("detail.back")
         try await waitFor("search restored") { input.find(seriesDetails) != nil && input.find("detail.back") == nil }
     }

@@ -11,6 +11,7 @@ final class ResourceManagementStore {
     private var browse = ResourceBrowseState()
     private var states: [ResourceSection: ResourceBrowseState] = [:]
     private var returnToWork: Tag.DatabaseID?
+    private var detailTarget: Tag.DatabaseID?
     private var source: [ResourceRow] = []
     private(set) var rows: [ResourceRow] = []
     private(set) var draft: ResourceDraft?
@@ -90,6 +91,13 @@ final class ResourceManagementStore {
 
     func assetURL(_ path: String) -> URL? { catalog.tagVisualAssetURL(relativePath: path) }
 
+    /// A new detail visit starts without inheriting filters from the root editor.
+    func locateFromDetail(_ tag: TagDisplaySummary) {
+        section = tag.namespace == "character" ? .characters : .works
+        detailTarget = tag.id
+        show(tag)
+    }
+
     func activate(translatesTags: Bool) {
         guard loadedRevision != catalog.tagSummaryRevision || self.translatesTags != translatesTags else {
             if loadedRelationshipRevision != catalog.relationshipRevision { reloadRelationships() }
@@ -136,7 +144,10 @@ final class ResourceManagementStore {
                 }
                 project()
                 let requested = preferred?.id ?? browse.selection
-                let selected = source.first { $0.id == requested } ?? rows.first
+                let matching = source.first { $0.id == requested }
+                // An invalid deep link must not silently put a different tag in the editor.
+                let lostTarget = detailTarget != nil && requested == detailTarget && matching == nil
+                let selected = matching ?? (lostTarget ? nil : rows.first)
                 if isDirty || isProcessingImage || isSaving {
                     if var current = draft, let updated = source.first(where: { $0.id == current.tag.id }) {
                         current.tag.translationIntro = updated.tag.translationIntro
@@ -147,6 +158,7 @@ final class ResourceManagementStore {
                 } else {
                     show(selected?.tag)
                 }
+                if lostTarget { errorMessage = localizer.string(.detailTargetUnavailable) }
                 checkImages(source, request: request)
             } catch {
                 guard let self, request == loadID, !Task.isCancelled else { return }
@@ -202,6 +214,7 @@ final class ResourceManagementStore {
     }
 
     private func switchTo(_ newSection: ResourceSection, from workID: Tag.DatabaseID?, preferred: TagDisplaySummary? = nil) {
+        detailTarget = nil
         states[section] = browse
         section = newSection
         returnToWork = workID
@@ -249,7 +262,8 @@ final class ResourceManagementStore {
 
     private func show(_ tag: TagDisplaySummary?) {
         clearEditor()
-        browse.selection = tag?.id
+        if let tag, tag.id != detailTarget { detailTarget = nil }
+        browse.selection = tag?.id ?? detailTarget
         guard let tag else { return }
         draft = ResourceDraft(tag: tag)
         updateNext()

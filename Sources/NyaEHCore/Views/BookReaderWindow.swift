@@ -1,6 +1,7 @@
 // 本文件实现轻量独立阅读窗口；SwiftUI 持有阅读状态，AppKit 仅负责窗口生命周期与系统事件桥接。
 
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -8,6 +9,16 @@ final class ModernBookReaderWindowPresenter: NSObject, NSWindowDelegate {
     private static let frameAutosaveName = "NyaEH.ModernBookReaderWindow"
 
     private var window: NSWindow?
+    private var pageRequests = PassthroughSubject<Int, Never>()
+
+    func activate(page: Int?) {
+        guard let window else { return }
+        if let page { pageRequests.send(page) }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     private var releaseFile: (() -> Void)?
     private var onWindowFrameChange: ((CGRect) -> Void)?
     private var windowMoveSaveTask: Task<Void, Never>?
@@ -30,7 +41,9 @@ final class ModernBookReaderWindowPresenter: NSObject, NSWindowDelegate {
     ) {
         self.releaseFile?()
         self.releaseFile = releaseFile
+        pageRequests = PassthroughSubject<Int, Never>()
         let view = ModernBookReaderWindowView(
+            pageRequests: pageRequests,
             pages: pages,
             initialPageID: initialPageID,
             totalPages: totalPages,
@@ -199,6 +212,7 @@ private struct ModernBookReaderWindowView: View {
         case next
     }
 
+    let pageRequests: PassthroughSubject<Int, Never>
     let initialPageID: Int
     let totalPages: Int
     let localizer: AppLocalizer
@@ -234,6 +248,7 @@ private struct ModernBookReaderWindowView: View {
     @FocusState private var isJumpPageFocused: Bool
 
     init(
+        pageRequests: PassthroughSubject<Int, Never>,
         pages: [BookReaderLoadedPage],
         initialPageID: Int,
         totalPages: Int,
@@ -245,6 +260,7 @@ private struct ModernBookReaderWindowView: View {
         onFlushProgress: @escaping () -> Void,
         onClose: @escaping () -> Void
     ) {
+        self.pageRequests = pageRequests
         self.initialPageID = initialPageID
         self.totalPages = totalPages
         self.localizer = localizer
@@ -308,6 +324,10 @@ private struct ModernBookReaderWindowView: View {
         .background(ReaderHostWindowReader(window: $hostWindow))
         .frame(minWidth: ReaderWindowPlacementPolicy.minimumSize.width,
                minHeight: ReaderWindowPlacementPolicy.minimumSize.height)
+        .onReceive(pageRequests) { index in
+            cancelJumpPageEdit()
+            selectThumbnailPage(index)
+        }
         .task(id: currentPageIndex) { await loadWindow(around: currentPageIndex) }
         .onAppear {
             reportProgress()

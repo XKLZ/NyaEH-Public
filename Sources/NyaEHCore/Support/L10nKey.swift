@@ -833,6 +833,37 @@ enum L10nKey: String, CaseIterable, Sendable {
     case readerLoadMore
     case readerLoadedPages
     case readerOpen
+    case detailBackToBook
+    case detailTargetUnavailable
+    case detailBookRemoved
+    case detailReadAgain
+    case detailPreviousBook
+    case detailNextBook
+    case detailSeriesPosition
+    case detailUnmatchedCharacters
+    case detailCopyName
+    case detailCopyTag
+    case detailManageArtwork
+    case detailReadNext
+    case detailResume
+    case detailFromStart
+    case detailReadTo
+    case detailLastRead
+    case detailUnreadPrompt
+    case detailUnreadClosesReader
+    case detailPreview
+    case detailLocatePage
+    case detailFiles
+    case detailLocateFile
+    case detailFormat
+    case detailFileStatus
+    case detailGallerySize
+    case detailOpenGallery
+    case detailArchiveDamaged
+    case detailArchiveEmpty
+    case detailPreviewPartial
+    case detailShowFileInfo
+    case detailFileUnavailable
     case readerStart
     case readerContinue
     case readerCompleted

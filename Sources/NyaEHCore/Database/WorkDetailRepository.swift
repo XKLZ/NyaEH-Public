@@ -3,6 +3,7 @@
 import Foundation
 
 protocol WorkDetailRepository {
+    func fetchBookArtwork(bookID: LibraryBook.DatabaseID, languageCode: String?) throws -> BookDetailArtworkSnapshot
     func fetchCreatorTopic(tagID: Tag.DatabaseID, languageCode: String?) throws -> CreatorTopicDetail?
     func fetchWorkDetail(parodyTagID: Tag.DatabaseID, languageCode: String?) throws -> WorkDetail?
     func fetchCharacterDetail(characterTagID: Tag.DatabaseID, languageCode: String?) throws -> CharacterDetail?

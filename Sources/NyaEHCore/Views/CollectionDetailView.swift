@@ -5,6 +5,7 @@ import SwiftUI
 struct CollectionDetailView: View {
     @Bindable var store: OrganizationStore
     let collection: BookCollection?
+    var sourceBookID: LibraryBook.ID?
     let titleDisplayMode: BookTitleDisplayMode
     @Binding var pageSize: Int
     let localizer: AppLocalizer
@@ -16,7 +17,8 @@ struct CollectionDetailView: View {
         Group {
             if let collection {
                 VStack(spacing: 0) {
-                        let books = store.catalog.displayBooks(in: collection)
+                        let source = sourceBookID.flatMap { store.catalog.book(id: $0) }
+                        let books = members(in: collection, from: source)
                         ScrollView {
                             LazyVGrid(
                                 columns: [
@@ -34,6 +36,7 @@ struct CollectionDetailView: View {
                                     )
                                 }
                             }
+                            .environment(\.bookCardsShowUserHidden, source?.isUserHidden ?? false)
                             .padding(24)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -63,5 +66,11 @@ struct CollectionDetailView: View {
                 )
             }
         }
+    }
+
+    private func members(in collection: BookCollection, from source: LibraryBook?) -> [LibraryBook] {
+        guard sourceBookID != nil else { return store.catalog.displayBooks(in: collection) }
+        guard let source, source.collectionID == collection.databaseID else { return [] }
+        return store.catalog.detailCollectionRelatedBooks(for: source)
     }
 }

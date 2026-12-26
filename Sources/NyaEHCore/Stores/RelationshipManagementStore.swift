@@ -171,6 +171,7 @@ final class RelationshipManagementStore {
     var selection: Set<Int64> = []
     var expanded: Int64?
     var focusedBook: Int64?
+    private var detailSubject: Int64?
     var service: BookLibraryService { catalog.resourceService }
     var focusPeers = false
     var localizer = AppLocalizer(language: .system)
@@ -219,6 +220,19 @@ final class RelationshipManagementStore {
             }.cancellableValue
             guard !Task.isCancelled, token == generation, input == read(input.translate) else { return }
             data = snapshot
+            if let detailSubject, browse.subject == detailSubject {
+                if data.tags[detailSubject] == nil {
+                    clearSelection()
+                    self.error = localizer.string(.detailTargetUnavailable)
+                } else if let book = focusedBook, data.booksByTag[detailSubject]?.contains(book) != true {
+                    // The relationship browser deliberately excludes hidden editions.
+                    clearSelection()
+                    self.error = localizer.string(.detailTargetUnavailable)
+                } else if let peer = expanded, data.tags[peer] == nil {
+                    expanded = nil
+                    self.error = localizer.string(.detailTargetUnavailable)
+                }
+            }
             if reviewing { reconcileReview() }
         } catch {
             if !Task.isCancelled, token == generation { self.error = error.localizedDescription }
@@ -276,6 +290,7 @@ final class RelationshipManagementStore {
         if reviewing { finishReview() }
         pendingSearch = nil
         projectedFilter = nil
+        detailSubject = nil
         saved[direction] = browse
         direction = next
         browse = saved[next] ?? RelationBrowse()
@@ -291,9 +306,11 @@ final class RelationshipManagementStore {
         resetFilters()
         select(tag.id)
         browse.listAnchor = tag.id
+        detailSubject = book == nil ? nil : tag.id
         focusedBook = book
         expanded = peer
-        browse.rowAnchor = peer
+        // Edition evidence is the top row. Scrolling straight to a peer would hide it.
+        browse.rowAnchor = book == nil ? peer : nil
     }
 
     func resetFilters() {
@@ -321,6 +338,8 @@ final class RelationshipManagementStore {
         guard !reviewing, !loading, !adding else { return }
         let candidates = rows
         if !candidates.contains(where: { $0.id == browse.subject }) {
+            // Keep the deep link while its snapshot is loading or the target is unavailable.
+            if let detailSubject, detailSubject == browse.subject, data.tags[detailSubject] == nil { return }
             let open = browser.listOpen
             select(candidates.first?.id)
             browser.listOpen = open
@@ -330,6 +349,7 @@ final class RelationshipManagementStore {
 
     func clearSelection() { expanded = nil; selection = []; focusedBook = nil }
     func select(_ id: Int64?) {
+        detailSubject = nil
         pendingSearch = nil
         focusPeers = false
         clearSelection()

@@ -155,6 +155,45 @@ class SessionTests(unittest.TestCase):
                 lock.assert_not_called()
                 check.assert_not_called()
 
+    def test_development_launch_skips_qa_history_while_qa_is_busy(self):
+        old = v.new_session(False)
+        old.update(status='failed', finished=time.time() - 8 * 86400)
+        v.save(old)
+
+        def stage(candidate, profile):
+            Path(candidate['app']).mkdir()
+
+        def launched(session):
+            session['process'] = {'pid': 42, 'started': 1}
+
+        with v.lock(), patch.object(v, 'ensure_helper'), patch.object(v, 'expire') as expire, \
+             patch.object(v, 'stage_swiftpm', side_effect=stage) as build, \
+             patch.object(v, 'launch', side_effect=launched) as launch, \
+             patch.object(v, 'run'), redirect_stdout(io.StringIO()):
+            for mode in ['run', '--logs', '--telemetry', '--debug', '--scroll-benchmark', '--import-test']:
+                with self.subTest(mode=mode), patch.object(v.sys, 'argv', ['verify.py', 'dev', '--', mode]):
+                    build.reset_mock()
+                    launch.reset_mock()
+                    v.main()
+                    build.assert_called_once()
+                    launch.assert_called_once()
+                    profile = 'import-test' if mode == '--import-test' else 'development'
+                    self.assertEqual(build.call_args.args[1], profile)
+                    self.assertEqual(launch.call_args.args[0]['id'], profile)
+            expire.assert_not_called()
+        self.assertEqual(v.load(old['id']), old)
+        self.assertTrue(Path(old['work']).is_dir())
+
+    def test_development_lock_blocks_only_a_second_development_command(self):
+        with v.lock(development=True), patch.object(v, 'ensure_helper'), patch.object(v, 'expire') as expire:
+            with patch.object(v.sys, 'argv', ['verify.py', 'dev', '--', 'run']), patch.object(v, 'dev') as dev:
+                with self.assertRaisesRegex(RuntimeError, 'Another development command'):
+                    v.main()
+                dev.assert_not_called()
+            with patch.object(v.sys, 'argv', ['verify.sh', 'cleanup', '--expired']):
+                v.main()
+            expire.assert_called_once_with()
+
     def test_cli_runs_only_requested_stages(self):
         full_suite = [['swift', 'build'], ['swift', 'test'],
                       [v.sys.executable, '-m', 'unittest', 'discover', '-s', 'script/testing', '-p', 'test_*.py']]

@@ -35,6 +35,37 @@ struct RelationshipManagementTests {
         func read(_ space: RelationSpace = .works) throws -> RelationSnapshot { try repo.snapshot(space, language: nil) }
     }
 
+    @Test func artworkUsesOnlyEditionTagsAndNeverClaimsAConflict() throws {
+        let f = try Fixture()
+        try f.add("anchorA", "parody:a", "character:x", "character:z")
+        try f.add("anchorB", "parody:b", "character:x")
+        let book = try f.add("edition", "parody:a", "parody:b", "character:x", "artist:one")
+        let solo = try f.add("solo", "character:x")
+        try f.index()
+        let a = try f.id("parody:a")
+        let x = try f.id("character:x")
+        let repo = SQLiteTagVisualProfileRepository(dbQueue: f.db)
+        _ = try repo.upsert(.init(tagID: a, customIntro: "Intro", foregroundAssetPath: "TagAssets/example.png"))
+        func read() throws -> BookDetailArtworkSnapshot {
+            try f.topics.fetchBookArtwork(bookID: book, languageCode: nil)
+        }
+        let initial = try read()
+        #expect(initial.tags.count == 4)
+        #expect(initial.works.count == 2)
+        #expect(initial.works.allSatisfy { $0.characters.isEmpty })
+        #expect(initial.works.first?.tag.effectiveIntro == "Intro")
+        #expect(initial.works.first?.hasArtwork == true)
+        #expect(initial.unmatched.map(\.id) == [x])
+        try f.repo.apply(f.read().local(.assignment(book: book, character: x), target: a))
+        let chosen = try read()
+        #expect(chosen.unmatched.isEmpty)
+        #expect(chosen.works.first?.characters.first?.claim?.source == .edition)
+        #expect(chosen.works.last?.characters.isEmpty == true)
+        let only = try f.topics.fetchBookArtwork(bookID: solo, languageCode: nil)
+        #expect(only.works.isEmpty)
+        #expect(only.unmatched.map(\.id) == [x])
+    }
+
     @Test func creatorAnchorsStayOneRoundAndNeverRewriteCredits() throws {
         let f = try Fixture()
         try f.add("A", "artist:a")

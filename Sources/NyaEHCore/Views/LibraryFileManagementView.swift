@@ -192,6 +192,7 @@ struct LibraryFileManagementView: View {
                                 .background(store.selection.contains(item.id) ? Color.accentColor.opacity(0.18) : .clear,
                                             in: .rect(cornerRadius: 6))
                                 .contentShape(Rectangle())
+                                .accessibilityIdentifier(store.detailRevealID == item.id ? "detail.management.file" : "library.file")
                                 .gesture(selectionGesture(item))
                                 .contextMenu { actions(group(item)) }
                                 .modifier(FileDrag(store: store, item: item))
@@ -199,6 +200,9 @@ struct LibraryFileManagementView: View {
                     }
                 }.padding(8)
             }.focusable().focusEffectDisabled().focused($browserFocused)
+            .onChange(of: store.detailRevealID, initial: true) { _, id in
+                if let id, store.selection.contains(id) { proxy.scrollTo(id, anchor: .center) }
+            }
             .onChange(of: editor?.isNew) { _, new in if new == true { proxy.scrollTo("new-folder", anchor: .top) } }
         }
     }
@@ -247,6 +251,7 @@ struct LibraryFileManagementView: View {
                             .frame(maxWidth: .infinity, minHeight: 146).padding(4)
                             .background(store.selection.contains(item.id) ? Color.accentColor.opacity(0.18) : .clear, in: .rect(cornerRadius: 9))
                             .contentShape(Rectangle()).help(item.path)
+                            .accessibilityIdentifier(store.detailRevealID == item.id ? "detail.management.file" : "library.file")
                             .gesture(selectionGesture(item))
                             .contextMenu { actions(group(item)) }
                             .modifier(FileDrag(store: store, item: item))
@@ -258,6 +263,9 @@ struct LibraryFileManagementView: View {
                     LibraryIconSelection(bounds: bounds, selection: $store.selection)
                 }
             }.focusable().focusEffectDisabled().focused($browserFocused)
+            .onChange(of: store.detailRevealID, initial: true) { _, id in
+                if let id, store.selection.contains(id) { proxy.scrollTo(id, anchor: .center) }
+            }
             .onChange(of: editor?.isNew) { _, new in if new == true { proxy.scrollTo("new-folder", anchor: .top) } }
         }
     }

@@ -161,6 +161,7 @@ struct RelationshipManagementView: View {
             RelationPortrait(store: store, tag: tag, size: 58)
             VStack(alignment: .leading, spacing: 4) {
                 Text(tag.displayText).font(.title2.bold()).lineLimit(2)
+                    .accessibilityIdentifier("detail.management.relationship.\(tag.id)")
                 Text(tag.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Text("\(l.string(.relLinked)) \(store.peers(.linked).count) · \(l.workDetailBookCount(store.data.count(store.data.booksByTag[tag.id] ?? [])))")
                     .font(.callout).foregroundStyle(.secondary)

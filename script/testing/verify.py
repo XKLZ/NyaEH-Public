@@ -529,11 +529,15 @@ def expire():
 
 
 @contextlib.contextmanager
-def lock():
+def lock(*, development=False):
     BASE.mkdir(exist_ok=True); canonical(BASE)
-    with open(BASE / 'lock', 'a') as f:
+    # Unit-test recovery also checks the QA lock to identify a live parent.
+    path = BASE / ('dev.lock' if development else 'lock')
+    with open(path, 'a') as f:
         try: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError: raise RuntimeError('Another verification command owns this workspace')
+        except BlockingIOError:
+            kind = 'development' if development else 'verification'
+            raise RuntimeError(f'Another {kind} command owns this workspace')
         yield f
 
 
@@ -741,14 +745,12 @@ def main():
         parser.error('usage: verify.sh import-sandbox')
     if args.command in (None, 'run', *topic_fixtures, 'restart', 'import-sandbox', 'import-review', 'search-filters', 'search-covers', 'category-toolbar', 'management-toolbar', 'root-transitions', 'toolbar-resize'):
         qa_input.check_sources()
-    with lock() as workspace_lock:
+    with lock(development=args.command == 'dev') as workspace_lock:
         ensure_helper()
-        if args.command == 'dev' and args.value == '--import-test':
-            dev(args.value)
-            return
+        if args.command == 'dev':
+            return dev(args.value or 'run')
         SESSIONS.mkdir(exist_ok=True); REPORTS.mkdir(exist_ok=True)
         expire()
-        if args.command == 'dev': dev(args.value or 'run'); return
         if args.command == 'status':
             for f in SESSIONS.glob('*/session.json'):
                 s = load(f.parent.name)

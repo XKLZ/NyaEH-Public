@@ -284,7 +284,7 @@ struct MainWindowToolbarLayoutTests {
         glass.windowResized()
         #expect(glass.usesNativeGlass && !glass.moving)
         let detail = RootToolbarLayout(.favoriteManagement, route: .bookDetail("book"))
-        #expect(detail.trailing.flatMap(\.items) == ["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover", "root-task-center"])
+        #expect(detail.trailing.flatMap(\.items) == ["book-more", "root-task-center"])
         glass.select(detail, animated: true)
         glass.windowResized()
         #expect(glass.usesNativeGlass && !glass.moving)
@@ -439,7 +439,7 @@ private enum Page {
     var groups: [[String]] {
         switch self {
         case .home: [["home-shuffle"], ["root-task-center"]]
-        case .detail: [["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"], ["root-task-center"]]
+        case .detail: [["book-more"], ["root-task-center"]]
         case .management: [["management-create", "management-update"], ["management-more"], ["root-task-center"], ["management-candidates"]]
         case .favorites: [["favorites-layout-card", "favorites-layout-row"], ["root-task-center"]]
         case .search: [["search-mode-broad", "search-mode-exact"],

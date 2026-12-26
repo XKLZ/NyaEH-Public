@@ -89,9 +89,13 @@ struct RootToolbarLayout: Equatable {
         let settings = RootToolbarGroup(.task, ["root-settings", "root-task-center"])
         if let route {
             switch route {
+            case .management(let visit):
+                groups = RootToolbarLayout(visit.destination, fileSpace: fileSpace, fileSearchOpen: fileSearchOpen,
+                                           resourceSpace: resourceSpace, resourceBack: resourceBack,
+                                           managementListHidden: managementListHidden).groups
             case .relationships: groups = resourceSpace.relationshipGroups(back: true) + [task]
             case .bookDetail:
-                groups = [.init(.book, ["book-edit-metadata", "book-fetch-metadata", "book-rescan-cover"]), task]
+                groups = [.init(.book, ["book-more"]), task]
             case .workDetail, .characterDetail, .creatorDetail:
                 groups = [ResultLayoutToolbarScope.topic.group(expanded: expanded), settings]
             case .collectionDetail:

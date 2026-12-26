@@ -216,6 +216,7 @@ private struct ResourceEditorContent: View {
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(draft.tag.displayText).font(.title3.bold())
+                    .accessibilityIdentifier("detail.management.resource.\(draft.tag.id)")
                     .lineLimit(1).truncationMode(.middle).help(draft.tag.displayText)
                 Text(draft.tag.rawValue).font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).help(draft.tag.rawValue)

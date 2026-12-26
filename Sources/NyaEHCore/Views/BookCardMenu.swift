@@ -119,7 +119,10 @@ struct BookCardMenu: View {
         case .details: showDetail(target)
         case .read, .resume: actions?.read(target)
         case .favorite, .unfavorite: catalog?.setCardMarked(command == .favorite, book: target)
-        case .markRead, .markUnread: catalog?.setCardCompleted(command == .markRead, book: target)
+        case .markRead: catalog?.setCardCompleted(true, book: target)
+        case .markUnread:
+            if let actions = actions as? BookCardActions { actions.launcher.resetProgress(for: target) }
+            else { catalog?.setCardCompleted(false, book: target) }
         case .owningSeries, .manageSeries, .manageVersions:
             guard let destination = command.destination(for: target) else { return }
             beforeNavigation?()
