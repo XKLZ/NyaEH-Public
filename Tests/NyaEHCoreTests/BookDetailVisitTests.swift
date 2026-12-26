@@ -4,31 +4,36 @@ import Testing
 
 @MainActor
 struct BookDetailVisitTests {
-    @Test func seriesColumnUsesOnlyExpandedWidthAndDoesNotAffectCollapsedHero() throws {
+    @Test func heroTitlePointerReachesBothEndsWithoutMovingShortText() {
+        typealias Pan = BookDetailTitlePan
+        #expect(Pan.fraction(x: 0, width: 0) == 0)
+        for width: CGFloat in [237, 410, 828] {
+            #expect(Pan.fraction(x: 4, width: width) == 0)
+            #expect(Pan.fraction(x: width - 4, width: width) == 1)
+            let middle = Pan.fraction(x: width / 2, width: width)
+            #expect(middle == 0.5)
+            #expect(Pan.offset(textWidth: width - 8, width: width, fraction: middle) == 0)
+            #expect(Pan.offset(textWidth: width + 100, width: width, fraction: middle) == -50)
+            #expect(Pan.offset(textWidth: width + 260, width: width, fraction: middle) == -130)
+            #expect(Pan.offset(textWidth: width + 260, width: width, fraction: 1) == -260)
+        }
+    }
+
+    @Test func selectorsNeverReserveASecondColumnOrChangeHeight() {
         typealias Hero = BookDetailHeroMotionMetrics
         for width: CGFloat in [510, 820, 963.5, 964, 964.5, 968, 969, 990, 1160, 1240, 1800] {
-            let regular = Hero.layout(containerWidth: width, progress: 0, hasEditions: true)
-            let expanded = Hero.layout(containerWidth: width, progress: 0, hasEditions: true, hasSeries: true)
-            #expect(regular.seriesWidth == nil)
-            #expect(regular.coverFrame == expanded.coverFrame)
-            #expect(regular.cardFrame == expanded.cardFrame)
-            if width <= 964.5 {
-                #expect(expanded.seriesWidth == nil)
-                #expect(expanded.titleFrame == regular.titleFrame)
-            } else if width >= 990 {
-                let column = try #require(expanded.seriesWidth)
-                #expect((220...268).contains(column))
-                #expect(expanded.expandedTitleWidth >= Hero.minimumInformationWidth)
-                #expect(abs(expanded.titleFrame.maxX + Hero.seriesGap + column - regular.titleFrame.maxX) < 0.001)
-            }
             for progress: CGFloat in [0, 0.22, 0.33, 0.56, 1] {
-                let tall = Hero.layout(containerWidth: width, progress: progress,
-                                       expandedTitleColumnHeight: 650, hasSeries: true)
-                #expect(tall.seriesWidth == expanded.seriesWidth)
-                #expect(tall.expandedTitleWidth == expanded.expandedTitleWidth)
-                if progress == 1 {
-                    #expect(tall.expandedControlsOpacity == 0)
-                    #expect(tall.titleFrame == Hero.layout(containerWidth: width, progress: 1).titleFrame)
+                let reference = Hero.layout(containerWidth: width, progress: progress)
+                for series in [true, false] {
+                    for editions in [true, false] {
+                        let layout = Hero.layout(containerWidth: width, progress: progress,
+                                                 hasEditions: editions, hasSeries: series)
+                        #expect(layout.coverFrame == reference.coverFrame)
+                        #expect(layout.cardFrame == reference.cardFrame)
+                        #expect(layout.titleFrame == reference.titleFrame)
+                        #expect(layout.showsSeriesEntry == (series && !layout.isCompact))
+                        #expect(layout.showsVersionPicker == (editions && !layout.isCompact))
+                    }
                 }
             }
         }
@@ -38,69 +43,117 @@ struct BookDetailVisitTests {
         let visit = BookDetailVisit()
         let scope = BookDetailVisit.SeriesScope(collectionID: 11, hidden: false)
         let memory = visit.seriesPosition(for: scope)
-        memory.prepare(group: scope.collectionID)
-        func reveal(_ index: Int, viewport: CGFloat = 312) -> CGFloat {
-            memory.target(index: index, itemLength: 82, spacing: 6, inset: 2,
-                          viewport: viewport, limit: 1054 - viewport)
-        }
-        #expect(reveal(2) == 0)
-        memory.offset = 650
-        #expect(reveal(2) == 650)
-        #expect(reveal(9) == 650)
-        #expect(reveal(11) == 742)
-        #expect(reveal(11, viewport: 360) == 694)
-        #expect(reveal(2) == 176)
+        #expect(memory.start(current: 2, count: 12) == 1)
+        var selection = HeroSeriesSelection()
+        selection.open("3", firstRow: memory.start(current: 2, count: 12))
+        memory.firstRow = 0
+        #expect(selection.openingRow == 1)
+        memory.firstRow = 7
+        #expect(memory.start(current: 9, count: 12) == 7)
+        #expect(memory.start(current: 2, count: 12) == 1)
+        #expect(memory.start(current: 11, count: 12) == 8)
+        #expect(memory.start(current: 0, count: 12) == 0)
         #expect(visit.seriesPosition(for: scope) === memory)
-        #expect(visit.seriesPosition(for: .init(collectionID: 11, hidden: true)).offset == 0)
-        #expect(visit.seriesPosition(for: .init(collectionID: 12, hidden: false)).offset == 0)
+        #expect(visit.seriesPosition(for: .init(collectionID: 11, hidden: true)).firstRow == nil)
+        #expect(visit.seriesPosition(for: .init(collectionID: 12, hidden: false)).firstRow == nil)
     }
 
-    @Test func liveResizeDoesNotFeedRoundedCoverMeasurementsBackIntoTheHero() {
-        typealias Hero = BookDetailHeroMotionMetrics
-        // At a 1164 pt window width with a 200 pt sidebar, the old minimum
-        // was 419.469... pt. The centered view reported 419 and 419.5 in turn.
-        var height: CGFloat = 422
-        for measured: CGFloat in [419, 419.5, 419, 419.5, 420] {
-            let layout = Hero.layout(containerWidth: 964, progress: 0,
-                                     expandedTitleColumnHeight: height, hasEditions: true)
-            #expect(layout.coverColumnHeight == 420)
-            height = Hero.titleHeightOverride(measured, minimum: layout.coverColumnHeight)
-            #expect(height == 0)
-            #expect(Hero.expandedCardHeight(titleColumnHeight: height, containerWidth: 964, hasEditions: true)
-                    == 420 + Hero.heroInnerPadding * 2)
-        }
-    }
-
-    @Test func liveResizeReleasesTheLongTitleHeightWhenItFitsAgain() {
-        typealias Hero = BookDetailHeroMotionMetrics
-        for hasEditions in [false, true] {
-            var height: CGFloat = 0
-            for width: CGFloat in [1080, 964, 726, 656, 510, 656, 726, 964, 1080] {
-                let layout = Hero.layout(containerWidth: width, progress: 0.35,
-                                         expandedTitleColumnHeight: height, hasEditions: hasEditions)
-                let minimum = layout.coverColumnHeight
-                #expect(minimum.rounded(.up) == minimum)
-                let textHeight: CGFloat = width < 726 ? 535.5 : 260
-                height = Hero.titleHeightOverride(max(minimum, textHeight), minimum: minimum)
-                #expect(height == (width < 726 ? 536 : 0))
-                let updated = Hero.layout(containerWidth: width, progress: 1,
-                                          expandedTitleColumnHeight: height, hasEditions: hasEditions)
-                #expect(updated.expandedTitleHeight == max(minimum, height))
-                #expect(updated.coverColumnHeight == minimum)
-                #expect(updated.expandedTitleWidth == layout.expandedTitleWidth)
+    @Test func seriesViewportIsAlwaysWholeRowsAndClampsToBothEnds() {
+        for count in [1, 3, 4, 5, 12] {
+            for height: CGFloat in [267, 312, 435, 491] {
+                let grid = SeriesDirectoryGrid(height: height, count: count)
+                #expect(grid.viewport == CGFloat(min(4, count)) * grid.stride)
+                #expect(grid.top(at: -34) == 0)
+                #expect(grid.top(at: 9999) == max(count - 4, 0))
+                #expect(grid.top(at: grid.stride * 0.52) == (count > 4 ? 1 : 0))
+                #expect(grid.viewport + 2 * grid.bar <= height)
             }
         }
     }
 
-    @Test func versionPickerReservesSpaceOnlyInTheExpandedCoverColumn() {
+    @Test func shortWheelStrokesAdvanceOneRowAndClampAtBothEnds() {
+        let grid = SeriesDirectoryGrid(height: 483, count: 12)
+        #expect(grid.restingRow(at: 30, from: 0) == 1)
+        #expect(grid.restingRow(at: grid.stride - 10, from: 1) == 0)
+        #expect(grid.restingRow(at: grid.stride * 2.7, from: 0) == 3)
+        #expect(grid.restingRow(at: -10, from: 0) == 0)
+        #expect(grid.restingRow(at: grid.stride * 8 + 10, from: 8) == 8)
+        #expect(grid.restingRow(at: grid.stride + 0.25, from: 1) == 1)
+    }
+
+    @Test func versionHoverIsTransientAndScopedToTheVisibleEdition() {
+        let books = (1...3).map { n in
+            LibraryBook(databaseID: Int64(n), title: "Book", hash: String(n), filepath: "test.cbz")
+        }
+        let (a, b, c) = (books[0], books[1], books[2])
+        var preview = BookDetailVersionPreview()
+        preview.hover(b.id, inside: true, current: a.id)
+        #expect(preview.front(current: a, visible: books).id == b.id)
+        preview.hover(c.id, inside: true, current: a.id)
+        preview.hover(b.id, inside: false, current: a.id)
+        #expect(preview.front(current: a, visible: books).id == c.id)
+        #expect(preview.front(current: a, visible: [a, b]).id == a.id)
+        #expect(preview.front(current: b, visible: books).id == b.id)
+        preview.hover(c.id, inside: false, current: a.id)
+        #expect(preview.front(current: a, visible: books).id == a.id)
+        preview.hover(b.id, inside: true, current: a.id)
+        preview.clear()
+        #expect(preview.front(current: a, visible: books).id == a.id)
+    }
+
+    @Test func coverReturnsFromTheActualRowOrNearestEdge() {
+        let grid = SeriesDirectoryGrid(height: 491, count: 12)
+        #expect(grid.origin(for: 3, top: 1) == .row(2))
+        #expect(grid.origin(for: 3, top: 1.5) == .row(1.5))
+        #expect(grid.origin(for: 2, top: 8) == .above)
+        #expect(grid.origin(for: 9, top: 0) == .below)
+    }
+
+    @Test func selectionConsumesOnlyOneClickOrCancellationPerOpening() {
+        var selection = HeroSeriesSelection()
+        selection.open("3")
+        let old = selection.generation
+        let unrelated = selection.finish(old, current: "4")
+        let accepted = selection.finish(old, current: "3")
+        let duplicate = selection.finish(old, current: "3")
+        #expect(!unrelated && accepted && !duplicate)
+        selection.open("3")
+        let stale = selection.finish(old, current: "3")
+        #expect(!stale && selection.isOpen)
+        let latest = selection.finish(selection.generation, current: "3")
+        #expect(latest)
+        #expect(!selection.isOpen)
+    }
+
+    @Test func liveResizeSharesOneHeightWithTheScrollReservation() {
+        typealias Hero = BookDetailHeroMotionMetrics
+        // The old text measurement at 964 pt alternated between 419 and 419.5 pt.
+        #expect(Hero.layout(containerWidth: 964, progress: 0).coverColumnHeight == 420)
+        for width in stride(from: CGFloat(480), through: 1240, by: 0.5) {
+            let layout = Hero.layout(containerWidth: width, progress: 0, hasEditions: true)
+            let collapsed = Hero.layout(containerWidth: width, progress: 1)
+            #expect(layout.cardFrame.height == Hero.expandedCardHeight(containerWidth: width))
+            #expect(layout.coverColumnHeight.rounded(.up) == layout.coverColumnHeight)
+            #expect(layout.titleSlotHeight == collapsed.titleSlotHeight)
+            #expect(layout.titleSlotHeight >= 2.5 * layout.titleFontSize)
+            #expect(collapsed.expandedTitleWidth == layout.expandedTitleWidth)
+        }
+    }
+
+    @Test func controlBandsStaySymmetricWithOrWithoutEditions() {
         typealias Hero = BookDetailHeroMotionMetrics
         for width: CGFloat in [480, 510, 800, 1240, 2000] {
             let single = Hero.layout(containerWidth: width, progress: 0)
             let stacked = Hero.layout(containerWidth: width, progress: 0, hasEditions: true)
             #expect(stacked.coverFrame.width == single.coverFrame.width)
-            #expect(stacked.coverFrame.maxY + Hero.pickerSpace <= stacked.cardFrame.maxY - Hero.heroInnerPadding + 0.001)
+            #expect(stacked.coverFrame.minY - stacked.cardFrame.minY >= Hero.controlBand - 0.001)
             #expect(stacked.titleFrame.width >= 230)
-            #expect(stacked.cardFrame.height - single.cardFrame.height <= Hero.pickerSpace + 0.001)
+            #expect(stacked.cardFrame == single.cardFrame)
+            for step: CGFloat in [0, 0.25, 0.5, 0.75, 1] {
+                let layout = Hero.layout(containerWidth: width, progress: step, hasEditions: true)
+                #expect(layout.coverFrame == Hero.layout(containerWidth: width, progress: step).coverFrame)
+                #expect(abs(layout.coverFrame.midY - layout.cardFrame.midY) < 0.001)
+            }
             let collapsed = Hero.layout(containerWidth: width, progress: 1, hasEditions: true)
             #expect(collapsed.coverFrame == Hero.layout(containerWidth: width, progress: 1).coverFrame)
             #expect(collapsed.compactOpacity == 1)
@@ -110,12 +163,12 @@ struct BookDetailVisitTests {
 
     @Test func titleMovesContinuouslyWithoutOverlappingTheTwoSetsOfControls() {
         typealias Hero = BookDetailHeroMotionMetrics
-        var prior = Hero.layout(containerWidth: 510, progress: 0, expandedTitleColumnHeight: 650, hasEditions: true)
+        var prior = Hero.layout(containerWidth: 510, progress: 0, hasEditions: true)
         for step in 1...100 {
             let next = Hero.layout(containerWidth: 510, progress: CGFloat(step) / 100,
-                                   expandedTitleColumnHeight: 650, hasEditions: true)
+                                   hasEditions: true)
             #expect(next.expandedTitleWidth == prior.expandedTitleWidth)
-            #expect(next.expandedTitleHeight == 650)
+            #expect(next.coverColumnHeight == prior.coverColumnHeight)
             #expect(next.cardFrame.height <= prior.cardFrame.height)
             #expect(next.compactOpacity >= prior.compactOpacity)
             #expect(next.compactOpacity - prior.compactOpacity < 0.06)
@@ -128,38 +181,53 @@ struct BookDetailVisitTests {
         }
     }
 
-    @Test func progressUsesTheEditionBookmarkEvenWhenManuallyCompleted() {
+    @Test func heroProgressIsVisibleOnlyDuringReadingAndKeepsTheBookmark() throws {
         let book = LibraryBook(title: "Hero", hash: "sample", filepath: "sample.cbz")
-        var state = BookReadingState(bookID: 1, currentPageIndex: 31, totalPages: 52, updatedAt: 1)
         for language: AppLanguage in [.zhHans, .zhHant, .ja, .ko, .en] {
             let localizer = AppLocalizer(language: language)
-            state.completedAt = nil
-            let reading = BookDetailReadingStatus(book: book, state: state).progressLabels(localizer)
-            #expect(reading.position == localizer.pageIndicator(current: 32, total: 52))
-            #expect(reading.state == (32.0 / 52).formatted(.percent.precision(.fractionLength(0))))
+            var state = BookReadingState(bookID: 1, currentPageIndex: 31, totalPages: 52, updatedAt: 1)
+            let labels = try #require(BookDetailReadingStatus(book: book, state: state).progressLabels(localizer))
+            #expect(labels.position == localizer.pageIndicator(current: 32, total: 52))
+            #expect(labels.percentage == (32.0 / 52).formatted(.percent.precision(.fractionLength(0))))
             state.completedAt = 2
-            let completed = BookDetailReadingStatus(book: book, state: state).progressLabels(localizer)
-            #expect(completed.position == reading.position)
-            #expect(completed.state == localizer.string(.readerCompleted))
+            let completed = BookDetailReadingStatus(book: book, state: state)
+            #expect(completed.progressLabels(localizer) == nil)
+            #expect(completed.state?.currentPageIndex == 31)
+            #expect(completed.primaryTitle == .detailReadAgain)
+            #expect(completed.description(localizer, compact: true) == localizer.string(.readerCompleted))
+            state.completedAt = nil
+            state.totalPages = 0
+            let unknown = try #require(BookDetailReadingStatus(book: book, state: state).progressLabels(localizer))
+            #expect(unknown.position == String(format: localizer.string(.detailReadTo), 32))
+            #expect(unknown.percentage == nil)
+            state.currentPageIndex = 0
+            #expect(BookDetailReadingStatus(book: book, state: state).progressLabels(localizer) == nil)
+            #expect(BookDetailReadingStatus(book: book, state: nil).progressLabels(localizer) == nil)
+            let count = BookDetailReadCount.hint(count: 3, lastReadAt: nil, localizer: localizer)
+            #expect(count == String(format: localizer.string(.cardTimesRead), "3"))
+            #expect(BookDetailReadCount.hint(count: 3, lastReadAt: 1, localizer: localizer).hasPrefix(count + " · "))
         }
-        let localizer = AppLocalizer(language: .zhHans)
-        state.completedAt = nil
-        state.totalPages = 0
-        let unknown = BookDetailReadingStatus(book: book, state: state).progressLabels(localizer)
-        #expect(unknown.position == "已读至第 32 页")
-        #expect(unknown.state == nil)
-        state.currentPageIndex = 0
-        #expect(BookDetailReadingStatus(book: book, state: state).progressLabels(localizer).position
-                == localizer.string(.cardUnread))
     }
 
-    @Test func narrowHeroFitsTheActualCoverAndGrowsWithTheTitle() {
-        let narrow = BookDetailHeroMotionMetrics.layout(containerWidth: 510, progress: 0, expandedTitleColumnHeight: 280)
-        let tall = BookDetailHeroMotionMetrics.layout(containerWidth: 510, progress: 0, expandedTitleColumnHeight: 570)
-        #expect(narrow.cardFrame.height < BookDetailHeroMotionMetrics.expandedCardHeight)
-        #expect(narrow.titleFrame.height >= 280)
-        #expect(tall.titleFrame.height >= 570)
-        #expect(tall.coverFrame.size == narrow.coverFrame.size)
+    @Test func heroAttributesUseExplicitFlagsAndRecognizedCensorshipOnly() {
+        var book = LibraryBook(title: "Hero", hash: "sample", filepath: "sample.cbz")
+        for language: AppLanguage in [.zhHans, .zhHant, .ja, .ko, .en] {
+            let localizer = AppLocalizer(language: language)
+            for record in ["unknown", "unrecognized", "uncensored", "mosaic censorship", "full censored"] {
+                book.censorship = record
+                book.isTranslated = record == "uncensored"
+                book.isFullColor = record == "full censored"
+                book.hasExtraneousAds = record == "mosaic censorship"
+                let known = ["uncensored", "mosaic censorship", "full censored"].contains(record)
+                let icons = BookDetailHeroAttribute.attributes(for: book, metadata: BookCardMetadata(book: book),
+                                                               localizer: localizer)
+                #expect(icons.map(\.id) == [.statusTranslatedShort, .fullColor, .statusCensorshipShort, .statusAdsShort])
+                #expect(icons.map(\.active) == [book.isTranslated, book.isFullColor, known, book.hasExtraneousAds])
+                #expect(icons[2].symbol == (known && record != "uncensored" ? "eye.slash" : "eye"))
+                #expect(icons[2].description.hasSuffix(localizer.versionCensorshipDescription(known ? record : "unknown")))
+                #expect(icons[0].description.contains(localizer.string(.detailUnmarkedAttribute)) == !book.isTranslated)
+            }
+        }
     }
 
     @Test func revisitingSourceTopicFromBookKeepsBothVisits() throws {

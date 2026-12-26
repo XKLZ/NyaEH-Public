@@ -5,6 +5,39 @@ import Testing
 
 @Suite("First frame of a cached cover")
 struct CachedCoverPrivacyTests {
+    @MainActor @Test(arguments: [128, 256])
+    func detailHeroKeepsTheDirectoryImageUntilTheLargeCoverIsReady(bucket: Int) throws {
+        let path = UUID().uuidString
+        let book = LibraryBook(title: "Series", coverPath: path, hash: path, filepath: path)
+        let cache = CoverImageCache.shared
+        defer { cache.removeImage(for: path) }
+        func store(_ color: Color, _ size: Int) throws {
+            let image = try #require(ImageRenderer(content: color.frame(width: 48, height: 72)).nsImage)
+            cache.store(image, for: path, pixelBucket: size, cost: 48 * 72 * 4)
+        }
+        func firstFrame(_ mode: CoverPrivacyMode = .off) throws -> NSColor {
+            let layout = BookDetailHeroMotionMetrics.layout(containerWidth: 840, progress: 0)
+            let hero = BookDetailHeroCover(book: book, editions: nil, layout: layout, localizer: AppLocalizer(language: .en))
+                .frame(width: 840, height: layout.cardFrame.maxY)
+                .environment(\.coverPrivacyRule, CoverPrivacyRule(mode: mode))
+            let bitmap = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: hero).cgImage))
+            let frame = layout.coverFrame
+            return try #require(bitmap.colorAt(x: Int(frame.midX - frame.width / 4), y: Int(frame.midY))?.usingColorSpace(.sRGB))
+        }
+
+        if bucket == 256 { try store(.green, 128) }
+        try store(.red, bucket)
+        let preview = try firstFrame()
+        #expect(preview.alphaComponent > 0.95 && preview.redComponent - preview.blueComponent > 0.5)
+        #expect(cache.largestCachedImage(for: path)?.pixelBucket == bucket)
+        #expect(cache.cachedImage(for: path, minimumPixelBucket: 512) == nil)
+        let concealed = try firstFrame(.conceal)
+        #expect(concealed.alphaComponent > 0.95 && abs(concealed.redComponent - concealed.blueComponent) < 0.05)
+        try store(.blue, 512)
+        let full = try firstFrame()
+        #expect(full.blueComponent - full.redComponent > 0.5)
+    }
+
     @MainActor @Test(arguments: [ColorScheme.light, .dark])
     func detailHeroLeavesTransparentCoverAreasClear(scheme: ColorScheme) throws {
         let path = UUID().uuidString

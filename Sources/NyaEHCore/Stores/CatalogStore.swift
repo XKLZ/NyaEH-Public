@@ -2005,15 +2005,15 @@ final class CatalogStore: BookCardLibrary {
         }
     }
 
-    func toggleMarked(for book: LibraryBook) {
-        do {
-            let updatedBook = try service.setMarked(!book.mark, for: book)
-            applyBookUpdatesIncrementally([updatedBook])
-            selectedBookID = updatedBook.id
-            loadError = nil
-        } catch {
-            loadError = error.localizedDescription
-        }
+    /// Return the committed state, or nil when the write failed. Rapid clicks
+    /// can arrive before the view has received the previous book snapshot.
+    @discardableResult
+    func toggleMarked(for book: LibraryBook) -> Bool? {
+        let current = bookIndex[book.id] ?? book
+        guard let saved = saveMarked(!current.mark, for: current) else { return nil }
+        selectedBookID = saved.id
+        loadError = nil
+        return saved.mark
     }
 
     func setCardCompleted(_ completed: Bool, book: LibraryBook) {
@@ -2029,7 +2029,10 @@ final class CatalogStore: BookCardLibrary {
     }
 
     func setCardMarked(_ isMarked: Bool, book: LibraryBook) {
-        let current = bookIndex[book.id] ?? book
+        _ = saveMarked(isMarked, for: bookIndex[book.id] ?? book)
+    }
+
+    private func saveMarked(_ isMarked: Bool, for current: LibraryBook) -> LibraryBook? {
         do {
             let saved = try service.setMarked(isMarked, for: current)
             let companions = versionCompanions(for: saved).compactMap { bookIndex[$0.id] }
@@ -2039,8 +2042,10 @@ final class CatalogStore: BookCardLibrary {
                 return book
             }
             applyBookUpdatesIncrementally([saved] + updates)
+            return saved
         } catch {
             loadError = error.localizedDescription
+            return nil
         }
     }
 

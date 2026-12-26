@@ -303,7 +303,8 @@ struct BookCoverThumbnail: View {
     @State private var loadedCover: LoadedCoverState?
 
     init(book: LibraryBook, width: CGFloat, height: CGFloat, cornerRadius: CGFloat, fitsEntireImage: Bool = false,
-         showsFitBackground: Bool = true, perspectivePreview: Bool = false, reservesCanvas: Bool = true) {
+         showsFitBackground: Bool = true, perspectivePreview: Bool = false, reservesCanvas: Bool = true,
+         allowsCachedPreview: Bool = false) {
         self.book = book
         self.width = width
         self.height = height
@@ -313,20 +314,16 @@ struct BookCoverThumbnail: View {
         self.reservesCanvas = reservesCanvas
         self.perspectivePreview = perspectivePreview
 
-        let pixelBucket = Self.targetPixelBucket(width: width, height: height)
-        if let coverPath = book.coverPath,
-           let cached = CoverImageCache.shared.cachedImage(
-            for: coverPath,
-            minimumPixelBucket: pixelBucket
-           ) {
-            _loadedCover = State(initialValue: LoadedCoverState(
-                image: cached.image,
-                path: coverPath,
-                pixelBucket: cached.pixelBucket
-            ))
-        } else {
-            _loadedCover = State(initialValue: nil)
+        // Seed only the first frame. The task still uses the actual view size.
+        let initial = book.coverPath.flatMap { path -> LoadedCoverState? in
+            let cache = CoverImageCache.shared
+            let cached = allowsCachedPreview
+                ? cache.largestCachedImage(for: path)
+                : cache.cachedImage(for: path, minimumPixelBucket: Self.targetPixelBucket(width: width, height: height))
+            guard let cached else { return nil }
+            return LoadedCoverState(image: cached.image, path: path, pixelBucket: cached.pixelBucket)
         }
+        _loadedCover = State(initialValue: initial)
     }
 
     var body: some View {

@@ -3066,8 +3066,10 @@ struct AppPreferencesTests {
 
         #expect(layout.cardFrame.height == BookDetailHeroMotionMetrics.expandedCardHeight)
         #expect(layout.coverFrame.size == BookDetailHeroMotionMetrics.expandedCoverSize)
-        #expect(layout.titleFrame.minY == layout.coverFrame.minY)
-        #expect(layout.titleFrame.height >= BookDetailHeroMotionMetrics.defaultExpandedTitleColumnHeight)
+        #expect(layout.coverFrame.midY == layout.cardFrame.midY)
+        #expect(layout.cardFrame.height == 491)
+        #expect(abs(layout.coverFrame.height - 371) < 0.001)
+        #expect(layout.titleFrame.height == layout.coverColumnHeight)
         #expect(!layout.isCompact)
         #expect(layout.secondaryOpacity == 1)
     }
@@ -3092,7 +3094,7 @@ struct AppPreferencesTests {
         #expect(layout.coverFrame.width < BookDetailHeroMotionMetrics.expandedCoverSize.width)
         #expect(layout.coverFrame.width > BookDetailHeroMotionMetrics.collapsedCoverSize.width)
         #expect(layout.titleFrame.width > layout.expandedTitleWidth)
-        #expect(layout.titleFrame.height < BookDetailHeroMotionMetrics.defaultExpandedTitleColumnHeight)
+        #expect(layout.titleFrame.height < layout.coverColumnHeight)
     }
 
     @Test("book detail hero cover keeps one aspect ratio throughout collapse")
@@ -3108,15 +3110,18 @@ struct AppPreferencesTests {
         }
     }
 
-    @Test("book detail hero expanded card grows with the whole information column")
-    func bookDetailHeroExpandedCardGrowsWithTallTitleColumn() {
-        let height: CGFloat = 580
-        let layout = BookDetailHeroMotionMetrics.layout(
-            containerWidth: 640, progress: 0, expandedTitleColumnHeight: height
-        )
-        #expect(layout.titleFrame.height == height)
-        #expect(layout.cardFrame.height == height + 2 * BookDetailHeroMotionMetrics.heroInnerPadding)
-        #expect(layout.titleFrame.width == layout.expandedTitleWidth)
+    @Test("book detail hero aligns expanded controls to the cover without using title measurements")
+    func bookDetailHeroKeepsInformationInsideTheCover() {
+        for width: CGFloat in [480, 510, 640, 726, 964, 1240] {
+            let layout = BookDetailHeroMotionMetrics.layout(containerWidth: width, progress: 0)
+            let titleY = layout.titleFrame.minY + layout.titleCenterY
+            let top = titleY - layout.titleSlotHeight / 2 - layout.headerHeight
+            let bottom = titleY + layout.titleSlotHeight / 2 + layout.footerHeight
+            #expect(abs(top - layout.coverFrame.minY) < 0.001)
+            #expect(abs(bottom - layout.coverFrame.maxY) < 0.001)
+            #expect(layout.titleSlotHeight >= layout.titleFontSize * 2.5)
+            #expect(layout.titleFrame.width == layout.expandedTitleWidth)
+        }
     }
 
     @Test("book detail hero motion content left centers capped content width")

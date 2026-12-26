@@ -36,7 +36,17 @@ final class CoverImageCache: @unchecked Sendable {
     }
 
     func cachedImage(for path: String, minimumPixelBucket: Int) -> CachedCoverImage? {
-        for bucket in Self.candidateBuckets(minimumPixelBucket: minimumPixelBucket) {
+        cachedImage(for: path, buckets: Self.candidateBuckets(minimumPixelBucket: minimumPixelBucket))
+    }
+
+    /// A transition may start with a smaller image. Keep its true bucket so
+    /// the loader still requests the destination resolution.
+    func largestCachedImage(for path: String) -> CachedCoverImage? {
+        cachedImage(for: path, buckets: Self.candidateBuckets(minimumPixelBucket: 0).reversed())
+    }
+
+    private func cachedImage(for path: String, buckets: some Sequence<Int>) -> CachedCoverImage? {
+        for bucket in buckets {
             let key = Self.cacheKey(path: path, pixelBucket: bucket)
             if let image = cache.object(forKey: key as NSString) {
                 return CachedCoverImage(image: image, pixelBucket: bucket)

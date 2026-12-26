@@ -839,6 +839,8 @@ enum L10nKey: String, CaseIterable, Sendable {
     case detailReadAgain
     case detailPreviousBook
     case detailNextBook
+    case detailSeriesBrowseUp
+    case detailSeriesBrowseDown
     case detailSeriesPosition
     case detailUnmatchedCharacters
     case detailCopyName
@@ -849,6 +851,7 @@ enum L10nKey: String, CaseIterable, Sendable {
     case detailFromStart
     case detailReadTo
     case detailLastRead
+    case detailUnmarkedAttribute
     case detailUnreadPrompt
     case detailUnreadClosesReader
     case detailPreview

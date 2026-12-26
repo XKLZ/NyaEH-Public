@@ -53,7 +53,7 @@ struct BookDetailHeroActions {
     let onOpenReader: (Int?) -> Void
     let onMarkCompleted: () -> Void
     let onRequestUnread: () -> Void
-    let onToggleFavorite: () -> Void
+    let onToggleFavorite: () -> Bool?
     let onMenu: (BookDetailAction) -> Void
     let onShowFileInfo: () -> Void
     let onReadNext: (() -> Void)?
@@ -67,10 +67,10 @@ struct BookDetailHero: View {
     let layout: BookDetailHeroMotionMetrics.Layout
     let reading: BookDetailReadingStatus
     let actions: BookDetailHeroActions
-    let onMeasure: (CGFloat) -> Void
     @Environment(\.self) private var environment
     private var localizer: AppLocalizer { actions.localizer }
-    private var expandedFontSize: CGFloat { layout.expandedTitleWidth < 400 ? 23 : 30 }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var readHover = false
 
     private var subtitle: String? {
         guard let japanese = book.titleJpn?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -82,20 +82,11 @@ struct BookDetailHero: View {
     var body: some View {
         let frame = layout.titleFrame
         ZStack(alignment: .topLeading) {
-            BookDetailHeroCover(book: book, editions: actions.editions, layout: layout, localizer: localizer)
-
-            // Keep the measurement origin independent of the last measured height.
-            // Centering here can move both edges by half a pixel on each layout pass.
             expanded
-                .frame(width: layout.expandedTitleWidth, alignment: .leading)
-                .frame(minHeight: layout.coverColumnHeight, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { [minimum = layout.coverColumnHeight] proxy in
-                    BookDetailHeroMotionMetrics.titleHeightOverride(proxy.size.height, minimum: minimum)
-                } action: { onMeasure($0) }
-                .scaleEffect(layout.expandedScale, anchor: .topLeading)
+                .frame(width: layout.expandedTitleWidth, height: layout.expandedCoverSize.height, alignment: .leading)
+                .scaleEffect(layout.expandedScale)
                 .opacity(layout.expandedControlsOpacity)
-                .offset(x: frame.minX, y: frame.minY)
+                .position(x: frame.minX + layout.expandedTitleWidth * layout.expandedScale / 2, y: frame.midY)
                 .allowsHitTesting(!layout.isCompact)
                 .accessibilityHidden(layout.isCompact)
 
@@ -108,129 +99,87 @@ struct BookDetailHero: View {
                 .opacity(layout.compactControlsOpacity)
                 .position(x: frame.midX, y: frame.midY)
             }
+            BookDetailHeroTitle(title: title, subtitle: subtitle, mode: titleMode, themeColor: themeColor,
+                                layout: layout, actions: actions, reading: reading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .overlayPreferenceValue(TitleBounds.self) { bounds in
-            GeometryReader { proxy in
-                if let bounds { movingTitle(from: proxy[bounds]) }
-            }
-        }
-    }
-
-    private struct TitleBounds: PreferenceKey {
-        static var defaultValue: Anchor<CGRect>? { nil }
-        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-            value = nextValue() ?? value
-        }
     }
 
     private var expanded: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            BookDetailHeroInformation(book: book, localizer: localizer, themeColor: themeColor)
-            Spacer(minLength: 20)
-            // Reserve the full title's space even when the visible title is down to one line.
-            Text(title)
-                .font(.system(size: expandedFontSize, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.trailing, 38)
-                .frame(minHeight: 30)
-                .hidden()
-                .anchorPreference(key: TitleBounds.self, value: .bounds) { $0 }
-            FlowLayout(spacing: 20, lineSpacing: 5) {
-                BookDetailHeroRating(rating: BookCardMetadata(book: book).rating, localizer: localizer)
-                    .frame(minHeight: 30)
-                shortcuts
+        let metadata = BookCardMetadata(book: book)
+        return VStack(alignment: .leading, spacing: 0) {
+            BookDetailHeroInformation(book: book, metadata: metadata, localizer: localizer,
+                                      themeColor: themeColor, stacked: layout.stacksInformation) { compact in
+                shortcuts(compact: compact, hasGallery: metadata.url != nil)
             }
-            .padding(.top, 10)
-            Spacer(minLength: 22)
-            VStack(alignment: .leading, spacing: 8) {
-                history
-                BookDetailHeroProgress(reading: reading, localizer: localizer, color: themeColor)
-                if let issue = reading.fileIssue {
-                    Label(localizer.string(.detailFileUnavailable) + " · " + localizer.string(issue.titleKey),
-                          systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+            .frame(height: layout.headerHeight, alignment: .topLeading)
+            Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: layout.isShort ? 2 : 6) {
+                HStack(spacing: 6) {
+                    BookDetailHeroProgress(reading: reading, localizer: localizer, color: themeColor)
+                    if let issue = reading.fileIssue {
+                        let reason = localizer.string(.detailFileUnavailable) + " · " + localizer.string(issue.titleKey)
+                        ViewThatFits(in: .horizontal) {
+                            Label(reason, systemImage: "exclamationmark.triangle").fixedSize()
+                            Image(systemName: "exclamationmark.triangle").accessibilityLabel(reason)
+                        }
+                        .foregroundStyle(.orange).help(reason)
+                    }
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { readButton(compact: false); nextButton }.fixedSize()
-                    VStack(alignment: .leading, spacing: 8) { readButton(compact: false); nextButton }
+                HStack(spacing: 9) {
+                    readButton(compact: false)
+                        .layoutPriority(1)
+                    if book.readCount > 0 {
+                        BookDetailReadCount(count: book.readCount, lastReadAt: book.lastReadAt,
+                                            color: themeColor, localizer: localizer)
+                            .fixedSize()
+                    }
+                    nextButton
                 }
-                .controlSize(.large)
-                .padding(.top, 7)
+                .controlSize(layout.isShort ? .regular : .large)
             }
-            if let series = actions.series, layout.seriesWidth == nil {
-                Spacer(minLength: 16)
-                BookDetailSeriesBar(series: series, compact: layout.isCompact)
-            }
+            .frame(height: layout.footerHeight, alignment: .bottomLeading)
         }
     }
 
-    private var shortcuts: some View {
-        HStack(spacing: 8) {
+    private func shortcuts(compact: Bool, hasGallery: Bool) -> some View {
+        HStack(spacing: compact ? 1 : 4) {
+            shortcut(.copyTitle, .copyTitle, "doc.on.doc", id: "copyTitle")
             favoriteButton(compact: false)
-            shortcut(.revealFile, .managementShowInFinder, "folder", id: "finder")
-            if BookCardMetadata(book: book).url != nil {
-                shortcut(.openGallery, .detailOpenGallery, "safari", id: "gallery")
-                shortcut(.copyURL, .copyLink, "link", id: "copyLink")
+            if compact {
+                Menu {
+                    Button(localizer.string(.managementShowInFinder), systemImage: "folder") { actions.onMenu(.revealFile) }
+                    if hasGallery {
+                        Button(localizer.string(.detailOpenGallery), systemImage: "safari") { actions.onMenu(.openGallery) }
+                        Button(localizer.string(.copyLink), systemImage: "link") { actions.onMenu(.copyURL) }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 28, height: 26).modifier(HeroActionHover())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 30)
+                .help(localizer.string(.managementMoreActions))
+                .accessibilityLabel(localizer.string(.managementMoreActions))
+                .accessibilityIdentifier("detail.hero.more")
+            } else {
+                shortcut(.revealFile, .managementShowInFinder, "folder", id: "finder")
+                if hasGallery {
+                    shortcut(.openGallery, .detailOpenGallery, "safari", id: "gallery")
+                    shortcut(.copyURL, .copyLink, "link", id: "copyLink")
+                }
             }
         }
         .fixedSize()
-    }
-
-    /// Only one title can be visible or receive clicks, including when the scroll
-    /// gesture stops half way. The reserved text supplies the real wrapped position.
-    private func movingTitle(from bounds: CGRect) -> some View {
-        let frame = layout.titleFrame
-        // Keep the title exactly inside its measured slot while the surrounding
-        // rows are visible. Reflow into the compact column only once they fade out.
-        let travel = layout.compactControlsOpacity
-        let scale = layout.expandedScale + (1 - layout.expandedScale) * travel
-        let fontSize = expandedFontSize + (17 - expandedFontSize) * travel
-        let width = layout.expandedTitleWidth + (frame.width - 90 - layout.expandedTitleWidth) * travel
-        let y = bounds.minY + (frame.midY - 20 - bounds.minY) * travel
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                titleButton(size: fontSize, compact: layout.isCompact)
-                if !layout.isCompact {
-                    shortcut(.copyTitle, .copyTitle, "doc.on.doc", id: "copyTitle")
-                        .opacity(layout.expandedControlsOpacity)
-                }
-            }
-            if layout.compactControlsOpacity > 0 {
-                Text(reading.description(localizer, compact: true))
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
-                    .opacity(layout.compactControlsOpacity)
-            }
-        }
-        .frame(width: max(0, width), alignment: .leading)
-        .scaleEffect(scale, anchor: .topLeading)
-        .offset(x: frame.minX, y: y)
-    }
-
-    private func titleButton(size: CGFloat, compact: Bool) -> some View {
-        let hint = localizer.string(BookDetailTitleModeHint.titleKey(for: titleMode))
-        return Button(action: actions.onCycleTitle) {
-            Text(title)
-                .font(.system(size: size, weight: .semibold))
-                .multilineTextAlignment(.leading)
-                .lineLimit(compact ? 1 : nil)
-                .fixedSize(horizontal: false, vertical: !compact)
-        }
-        .buttonStyle(.plain)
-        .help((compact ? title : subtitle ?? title) + "\n" + hint)
-        .accessibilityHint(hint)
-        .accessibilityIdentifier(compact ? "detail.compact.title" : "detail.hero.title")
-        .contextMenu {
-            Button(localizer.string(.copyTitle), systemImage: "doc.on.doc") { actions.onMenu(.copyTitle) }
-        }
     }
 
     private func shortcut(_ action: BookDetailAction, _ key: L10nKey, _ symbol: String, id: String) -> some View {
         Button { actions.onMenu(action) } label: {
             Label(localizer.string(key), systemImage: symbol)
                 .labelStyle(.iconOnly)
-                .font(.system(size: action == .copyTitle ? 14 : 17, weight: .medium))
-                .frame(width: 30, height: 30).contentShape(Rectangle())
+                .font(.system(size: action == .copyTitle ? 14 : 16, weight: .medium))
+                .frame(width: 29, height: 26)
+                .modifier(HeroActionHover())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
@@ -238,22 +187,10 @@ struct BookDetailHero: View {
         .accessibilityIdentifier("detail.hero." + id)
     }
 
-    private var history: some View {
-        FlowLayout(spacing: 17, lineSpacing: 5) {
-            Text(String(format: localizer.string(.cardTimesRead), book.readCount.formatted()))
-                .fontWeight(.medium)
-            if let instant = book.lastReadAt {
-                let date = Date(timeIntervalSince1970: TimeInterval(instant) / 1000)
-                Text(String(format: localizer.string(.detailLastRead), date.formatted(.relative(presentation: .numeric))))
-                    .foregroundStyle(.secondary)
-                    .help(date.formatted(date: .complete, time: .standard))
-            }
-        }
-        .font(.body)
-    }
-
     private func readButton(compact: Bool) -> some View {
         let label = localizer.string(reading.primaryTitle)
+        let hovered = !compact && readHover && !actions.isLaunchingReader
+        let tight = !compact && layout.isShort
         let symbol = reading.fileIssue == nil ? "play.fill" : "info.circle"
         let resolved = themeColor.resolve(in: environment)
         let ink: Color = BookCardMetrics.prefersDarkInk(linearRed: resolved.linearRed, green: resolved.linearGreen,
@@ -268,17 +205,19 @@ struct BookDetailHero: View {
                         ProgressView().controlSize(.small)
                     } else {
                         Image(systemName: symbol)
+                            .offset(x: hovered && !reduceMotion && reading.fileIssue == nil ? 2 : 0)
                     }
-                    if !compact { Text(label).lineLimit(1) }
+                    if !compact { Text(label).lineLimit(1).minimumScaleFactor(0.76) }
                 }
-                .font(.system(size: 15, weight: .semibold))
-                .padding(.horizontal, compact ? 0 : 16)
-                .frame(minWidth: 36, minHeight: 36)
+                .font(.system(size: tight ? 13 : 15, weight: .semibold))
+                .padding(.horizontal, compact ? 0 : (tight ? 9 : 16))
+                .frame(minWidth: 36, minHeight: tight ? 32 : 36)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
             .help(label)
+            .onHover { if !compact { readHover = $0 } }
             .accessibilityIdentifier(compact ? "detail.compact.read" : "detail.hero.read")
             if !compact {
                 Rectangle().fill(ink.opacity(0.35)).frame(width: 1, height: 16)
@@ -287,7 +226,7 @@ struct BookDetailHero: View {
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .frame(width: 34, height: 36)
+                .frame(width: tight ? 29 : 34, height: tight ? 32 : 36)
                 .tint(ink)
                 .accessibilityLabel(localizer.string(.managementMoreActions))
                 .accessibilityIdentifier("detail.hero.read.options")
@@ -295,6 +234,9 @@ struct BookDetailHero: View {
         }
         .foregroundStyle(ink)
         .background(themeColor, in: Capsule())
+        .brightness(hovered ? 0.045 : 0)
+        .offset(y: hovered && !reduceMotion ? -1 : 0)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: hovered)
         .disabled(actions.isLaunchingReader)
     }
 
@@ -316,23 +258,42 @@ struct BookDetailHero: View {
 
     @ViewBuilder private var nextButton: some View {
         if reading.state?.isCompleted == true, let next = actions.onReadNext {
-            Button(localizer.string(.detailReadNext), systemImage: "forward.end.fill", action: next)
-                .accessibilityIdentifier("detail.hero.next")
+            let label = localizer.string(.detailReadNext)
+            Button(action: next) {
+                if layout.expandedTitleWidth < 330 {
+                    Image(systemName: "forward.end.fill")
+                } else {
+                    Label(label, systemImage: "forward.end.fill")
+                }
+            }
+            .controlSize(.regular)
+            .fixedSize()
+            .accessibilityIdentifier("detail.hero.next")
+            .accessibilityLabel(label)
+            .help(label)
+            .disabled(actions.isLaunchingReader)
         }
     }
 
     private func favoriteButton(compact: Bool) -> some View {
-        Button(action: actions.onToggleFavorite) {
-            Label(localizer.string(.toggleFavorite), systemImage: book.mark ? "heart.fill" : "heart")
-                .foregroundStyle(book.mark ? Color.red : Color.primary)
-                .labelStyle(.iconOnly)
-                .font(.system(size: 17, weight: .medium))
-                .frame(width: 30, height: 30).contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .accessibilityIdentifier(compact ? "detail.compact.favorite" : "detail.hero.favorite")
-        .accessibilityValue(localizer.string(book.mark ? .markedStatus : .marked))
-        .help(localizer.string(.toggleFavorite))
+        BookDetailFavoriteButton(marked: book.mark, compact: compact, localizer: localizer,
+                                 toggle: actions.onToggleFavorite)
+            .id(layout.isCompact)
+            .zIndex(1)
+    }
+}
+
+private struct HeroActionHover: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: hovering && !reduceMotion ? -1.5 : 0)
+            .background(.primary.opacity(hovering ? 0.09 : 0), in: .rect(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
+            .onHover { hovering = $0 }
     }
 }
 
@@ -343,34 +304,49 @@ enum BookDetailHeroMotionMetrics {
     static let collapsedCardHeight: CGFloat = 96
     static let heroInnerPadding: CGFloat = 24
     static let coverAspectRatio: CGFloat = 280 / 395
-    static let expandedCoverSize = coverSize(width: 280)
+    // Preserve the previous multi-edition card height at every width.
+    private static let originalCoverWidth: CGFloat = 280
+    static let controlBand: CGFloat = 60
+    static let expandedCoverSize = coverSize(width: originalCoverWidth - coverReduction * coverAspectRatio)
     static let collapsedCoverSize = coverSize(width: 54)
-    static let defaultExpandedTitleColumnHeight: CGFloat = 300
 
-    static let pickerSpace: CGFloat = 48
-    static let seriesGap: CGFloat = 20
-    static let minimumInformationWidth: CGFloat = 332
+    private static let originalPickerSpace: CGFloat = 48
+    private static let coverReduction = 2 * (controlBand - heroInnerPadding) - originalPickerSpace
 
     struct Layout {
         let cardFrame: CGRect
         let coverFrame: CGRect
         let titleFrame: CGRect
-        let seriesWidth: CGFloat?
+        let coverColumnWidth: CGFloat
+        let showsSeriesEntry: Bool
+        let showsVersionPicker: Bool
         let expandedTitleWidth: CGFloat
-        let expandedTitleHeight: CGFloat
         let expandedCoverSize: CGSize
         let coverColumnHeight: CGFloat
         let secondaryOpacity: CGFloat
         let compactOpacity: CGFloat
         let cornerRadius: CGFloat
+        // Layout depends on the expanded cover box, never a decoded image,
+        // bookmark, hover state or a measurement from the previous layout pass.
+        var stacksInformation: Bool { expandedTitleWidth < 410 }
+        var isShort: Bool { expandedCoverSize.height < 196 }
+        var headerHeight: CGFloat { stacksInformation ? 52 : 26 }
+        var footerHeight: CGFloat { isShort ? 58 : 66 }
+        var titleSlotHeight: CGFloat {
+            max(0, expandedCoverSize.height - headerHeight - footerHeight)
+        }
+        var titleCenterY: CGFloat { (coverColumnHeight + headerHeight - footerHeight) / 2 }
+        var titleFontSize: CGFloat {
+            min(expandedTitleWidth < 400 ? 23 : 30, max(14, (titleSlotHeight - 3) / 2.5))
+        }
         var isCompact: Bool { compactOpacity >= secondaryOpacity }
-        var expandedScale: CGFloat { min(1, titleFrame.height / expandedTitleHeight) }
+        var expandedScale: CGFloat { min(1, titleFrame.height / coverColumnHeight) }
         var expandedControlsOpacity: CGFloat { max(0, secondaryOpacity * 2 - 1) }
         var compactControlsOpacity: CGFloat { max(0, compactOpacity * 2 - 1) }
     }
 
     static var expandedCardHeight: CGFloat {
-        expandedCardHeight(titleColumnHeight: defaultExpandedTitleColumnHeight)
+        expandedCardHeight(containerWidth: maxContentWidth)
     }
 
     static func coverSize(width: CGFloat) -> CGSize {
@@ -378,26 +354,18 @@ enum BookDetailHeroMotionMetrics {
     }
 
     private static func coverWidth(forCardWidth width: CGFloat) -> CGFloat {
-        min(expandedCoverSize.width, max(width * 0.29, collapsedCoverSize.width))
+        min(originalCoverWidth, max(width * 0.29, collapsedCoverSize.width))
     }
 
-    // Use the same rounded minimum for the measuring view and the scroll reservation.
+    // The card and the scroll reservation share the same rounded height.
     // Keep the cover itself at its original aspect ratio.
-    private static func coverColumnHeight(_ cover: CGSize, hasEditions: Bool) -> CGFloat {
-        ceil(cover.height + (hasEditions ? pickerSpace : 0))
+    private static func coverColumnHeight(_ originalWidth: CGFloat) -> CGFloat {
+        ceil(originalWidth / coverAspectRatio + originalPickerSpace)
     }
 
-    static func titleHeightOverride(_ measured: CGFloat, minimum: CGFloat) -> CGFloat {
-        guard measured.isFinite, measured > minimum else { return 0 }
-        return ceil(measured)
-    }
-
-    static func expandedCardHeight(titleColumnHeight: CGFloat, containerWidth: CGFloat = maxContentWidth,
-                                   hasEditions: Bool = false) -> CGFloat {
+    static func expandedCardHeight(containerWidth: CGFloat) -> CGFloat {
         let width = contentWidth(containerWidth: containerWidth) - detailHorizontalPadding * 2
-        let cover = coverSize(width: coverWidth(forCardWidth: width))
-        return 2 * heroInnerPadding + max(coverColumnHeight(cover, hasEditions: hasEditions),
-                                          titleColumnHeight.isFinite ? titleColumnHeight : 0)
+        return 2 * heroInnerPadding + coverColumnHeight(coverWidth(forCardWidth: width))
     }
 
     static func contentWidth(containerWidth: CGFloat) -> CGFloat {
@@ -413,7 +381,6 @@ enum BookDetailHeroMotionMetrics {
     }
 
     static func layout(containerWidth: CGFloat, progress: CGFloat,
-                       expandedTitleColumnHeight: CGFloat = defaultExpandedTitleColumnHeight,
                        hasEditions: Bool = false, hasSeries: Bool = false) -> Layout {
         let p = min(max(progress, 0), 1)
         let eased = p * p * (3 - 2 * p)
@@ -421,8 +388,7 @@ enum BookDetailHeroMotionMetrics {
             from + (to - from) * eased
         }
         let width = max(contentWidth(containerWidth: containerWidth) - detailHorizontalPadding * 2, 0)
-        let expandedHeight = expandedCardHeight(titleColumnHeight: expandedTitleColumnHeight,
-                                                containerWidth: containerWidth, hasEditions: hasEditions)
+        let expandedHeight = expandedCardHeight(containerWidth: containerWidth)
         let card = CGRect(
             x: contentLeft(containerWidth: containerWidth) + detailHorizontalPadding, y: interpolate(detailTopPadding, 10),
             width: width, height: interpolate(expandedHeight, collapsedCardHeight)
@@ -430,26 +396,24 @@ enum BookDetailHeroMotionMetrics {
         let inset = interpolate(heroInnerPadding, 16)
         let gap = interpolate(width < 600 ? 16 : 28, 14)
         let expandedWidth = coverWidth(forCardWidth: width)
-        // Select the layout at the expanded width. Neither the animated cover
-        // nor a wrapped title or a longer series should change the breakpoint.
+        // Only the expanded width drives title measurement. Neither selector gets a separate column.
         let available = max(0, width - 2 * heroInnerPadding - expandedWidth - (width < 600 ? 16 : 28))
-        let directory = min(268, max(220, floor(available * 0.32)))
-        let seriesWidth = hasSeries && available >= minimumInformationWidth + seriesGap + directory ? directory : nil
-        let reservationWidth = seriesWidth.map { $0 + seriesGap } ?? 0
-        let expandedCover = coverSize(width: expandedWidth)
-        let reservation = hasEditions ? pickerSpace : 0
-        let size = coverSize(width: interpolate(expandedWidth, collapsedCoverSize.width))
-        let cover = CGRect(origin: CGPoint(x: card.minX + inset, y: card.midY - (size.height + reservation * (1 - eased)) / 2), size: size)
-        let columnX = cover.maxX + gap
+        let expandedCover = coverSize(width: max(collapsedCoverSize.width, expandedWidth - coverReduction * coverAspectRatio))
+        let size = coverSize(width: interpolate(expandedCover.width, collapsedCoverSize.width))
+        let columnWidth = interpolate(expandedWidth, collapsedCoverSize.width)
+        let centerX = card.minX + inset + columnWidth / 2
+        let cover = CGRect(x: centerX - size.width / 2, y: card.midY - size.height / 2, width: size.width, height: size.height)
+        let columnX = card.minX + inset + columnWidth + gap
         let column = CGRect(x: columnX, y: card.minY + inset,
-                            width: max(card.maxX - inset - columnX - interpolate(reservationWidth, 0), 0),
+                            width: max(card.maxX - inset - columnX, 0),
                             height: max(card.height - 2 * inset, 0))
         let fade = min(1, max(0, (p - 0.22) / 0.34))
         let compact = fade * fade * (3 - 2 * fade)
-        return Layout(cardFrame: card, coverFrame: cover, titleFrame: column, seriesWidth: seriesWidth,
-                      expandedTitleWidth: available - reservationWidth,
-                      expandedTitleHeight: max(1, expandedHeight - 2 * heroInnerPadding),
-                      expandedCoverSize: expandedCover, coverColumnHeight: coverColumnHeight(expandedCover, hasEditions: hasEditions),
+        return Layout(cardFrame: card, coverFrame: cover, titleFrame: column, coverColumnWidth: expandedWidth,
+                      showsSeriesEntry: hasSeries && compact < 0.5,
+                      showsVersionPicker: hasEditions && compact < 0.5,
+                      expandedTitleWidth: available,
+                      expandedCoverSize: expandedCover, coverColumnHeight: coverColumnHeight(expandedWidth),
                       secondaryOpacity: 1 - compact, compactOpacity: compact,
                       cornerRadius: interpolate(22, 18))
     }

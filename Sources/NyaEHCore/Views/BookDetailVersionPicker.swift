@@ -10,14 +10,41 @@ struct BookDetailEditions {
     let onCompare: () -> Void
     let onManage: (() -> Void)?
 
-    var backCovers: [LibraryBook] {
-        Array(books.lazy.filter { $0.id != current.id }.prefix(2))
+    func backCovers(behind front: LibraryBook) -> [LibraryBook] {
+        Array(books.lazy.filter { $0.id != front.id }.prefix(2))
+    }
+}
+
+/// Only cover rendering reads this transient selection. Commands always use
+/// the actual edition, including while the pointer is over a different row.
+struct BookDetailVersionPreview {
+    private var owner: LibraryBook.ID?
+    private var hovered: LibraryBook.ID?
+
+    mutating func hover(_ id: LibraryBook.ID, inside: Bool, current: LibraryBook.ID) {
+        if inside {
+            guard owner != current || hovered != id else { return }
+            owner = current
+            hovered = id
+        } else if owner == current && hovered == id {
+            clear()
+        }
+    }
+
+    mutating func clear() { self = Self() }
+
+    func front(current: LibraryBook, visible: [LibraryBook]) -> LibraryBook {
+        guard owner == current.id, let hovered, hovered != current.id else { return current }
+        return visible.first { $0.id == hovered } ?? current
     }
 }
 
 struct BookDetailVersionPicker: View {
     let editions: BookDetailEditions
     let localizer: AppLocalizer
+    @Binding var preview: BookDetailVersionPreview
+    let availableWidth: CGFloat
+    let columnWidth: CGFloat
     @State private var showing = false
 
     var body: some View {
@@ -40,7 +67,10 @@ struct BookDetailVersionPicker: View {
         .accessibilityLabel(localizer.string(.otherVersions))
         .accessibilityValue(caption)
         .accessibilityIdentifier("detail.versions.picker")
-        .popover(isPresented: $showing, arrowEdge: .bottom) {
+        .onChange(of: showing) { if !showing { preview.clear() } }
+        .onDisappear { preview.clear() }
+        .frame(width: columnWidth)
+        .popover(isPresented: $showing, arrowEdge: .trailing) {
             VStack(spacing: 10) {
                 ScrollViewReader { scroll in
                     ScrollView {
@@ -67,7 +97,7 @@ struct BookDetailVersionPicker: View {
                 .buttonStyle(.link)
             }
             .padding(12)
-            .frame(width: 382)
+            .frame(width: min(382, max(274, availableWidth)))
         }
     }
 
@@ -121,6 +151,16 @@ struct BookDetailVersionPicker: View {
         }
         .padding(.horizontal, 8)
         .background(.tint.opacity(selected ? 0.13 : 0), in: .rect(cornerRadius: 10))
+        .contentShape(.rect)
+        .onContinuousHover { phase in
+            guard showing else { return }
+            switch phase {
+            case .active:
+                preview.hover(book.id, inside: true, current: editions.current.id)
+            case .ended:
+                preview.hover(book.id, inside: false, current: editions.current.id)
+            }
+        }
     }
 
     private func language(_ book: LibraryBook) -> String {

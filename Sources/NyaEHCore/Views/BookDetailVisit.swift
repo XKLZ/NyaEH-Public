@@ -9,7 +9,7 @@ final class BookDetailVisit {
     let files = BookDetailFileState()
     let preview = BookDetailPreviewMemory()
     var verticalOffset: CGFloat = 0
-    private var seriesPositions: [SeriesScope: BookDetailRailMemory] = [:]
+    private var seriesPositions: [SeriesScope: SeriesDirectoryPosition] = [:]
     private var characterRails: [Tag.DatabaseID?: BookDetailRailMemory] = [:]
     private var currentEdition: LibraryBook.ID?
 
@@ -29,9 +29,9 @@ final class BookDetailVisit {
         let hidden: Bool
     }
 
-    func seriesPosition(for scope: SeriesScope) -> BookDetailRailMemory {
+    func seriesPosition(for scope: SeriesScope) -> SeriesDirectoryPosition {
         if let memory = seriesPositions[scope] { return memory }
-        let memory = BookDetailRailMemory()
+        let memory = SeriesDirectoryPosition()
         seriesPositions[scope] = memory
         return memory
     }

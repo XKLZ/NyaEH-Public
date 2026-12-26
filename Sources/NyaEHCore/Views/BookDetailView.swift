@@ -446,7 +446,7 @@ struct BookDetailView: View {
             onOpenReader: { openReader(for: book, title: title, page: $0) },
             onMarkCompleted: { if current() { store.catalog.setCardCompleted(true, book: book) } },
             onRequestUnread: { if current() { unreadBookID = book.id } },
-            onToggleFavorite: { if current() { toggleMarked(for: book) } },
+            onToggleFavorite: { current() ? store.catalog.toggleMarked(for: book) : nil },
             onMenu: { visit.actions.send($0, to: book.id) },
             onShowFileInfo: {
                 guard current() else { return }
@@ -635,7 +635,7 @@ struct BookDetailView: View {
 
     private func seriesNavigation(for book: LibraryBook, members: BookDetailSeries) -> BookDetailSeriesNavigation? {
         guard let id = book.collectionID, let collection = store.catalog.collection(id: String(id)),
-              members.books.count > 1, let index = members.index else { return nil }
+              let index = members.index else { return nil }
         let scope = BookDetailVisit.SeriesScope(collectionID: id, hidden: book.isUserHidden)
         func currentBook() -> LibraryBook? {
             guard isActive, detailSession.matches(bookID: book.id),
@@ -664,7 +664,7 @@ struct BookDetailView: View {
     private func bookCommandContext(for book: LibraryBook, title: String) -> NyaEHBookCommandContext {
         NyaEHBookCommandContext(
             canToggleFavorite: true,
-            toggleFavorite: { toggleMarked(for: book) },
+            toggleFavorite: { store.catalog.toggleMarked(for: book) },
             canCopyTitle: !title.isEmpty,
             copyTitle: { copyBookTitle(title) },
             canFetchMetadata: maintenance.canFetchMetadataCommand(for: book),
@@ -674,10 +674,6 @@ struct BookDetailView: View {
             canRescanCover: maintenance.canRescanCoverCommand,
             rescanCover: { maintenance.rescanCover(for: book) }
         )
-    }
-
-    private func toggleMarked(for book: LibraryBook) {
-        store.catalog.toggleMarked(for: book)
     }
 
     private func copyBookTitle(_ title: String) {
@@ -980,7 +976,6 @@ private struct BookDetailScrollChrome<Content: View, Overlay: View>: View {
     let content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var titleHeightOverride: CGFloat = 0
     @State private var heroScrollOffset: CGFloat = 0
     @State private var heroOverflowOffset: CGFloat = 0
     @State private var scrollFrameState = BookDetailScrollFrameMetrics.State()
@@ -1026,11 +1021,8 @@ private struct BookDetailScrollChrome<Content: View, Overlay: View>: View {
         // ScrollChrome 同时承担可折叠标题、背景色和 tag popover 坐标收集；
         // 这些几何状态集中在这里，避免正文子视图在滚动时各自触发昂贵布局。
         GeometryReader { proxy in
-            let height = BookDetailHeroMotionMetrics.expandedCardHeight(
-                titleColumnHeight: titleHeightOverride, containerWidth: proxy.size.width,
-                hasEditions: actions.editions != nil
-            )
-            // Keep the whole expanded column reachable before collapsing a very tall title.
+            let height = BookDetailHeroMotionMetrics.expandedCardHeight(containerWidth: proxy.size.width)
+            // Keep both selector bands reachable in short windows before collapsing.
             let overflow = max(0, height + 2 * BookDetailHeroMotionMetrics.detailTopPadding - proxy.size.height)
             // On return the artwork can arrive after the first scroll layout.
             // Reserve the saved offset so AppKit doesn't clamp it to the shorter shell.
@@ -1076,26 +1068,17 @@ private struct BookDetailScrollChrome<Content: View, Overlay: View>: View {
                     BookDetailHeroSurface(layout: motion)
                     BookDetailHero(
                         book: book, title: title, titleMode: titleMode, themeColor: themeColor,
-                        layout: motion, reading: reading, actions: actions, onMeasure: updateTitleHeight
+                        layout: motion, reading: reading, actions: actions
                     )
                     .id(book.id)
                     .transition(contentReplacementTransition)
                     .animation(contentReplacementAnimation, value: book.id)
 
-                    // Keep the series scroll view alive across peer changes, separate
-                    // from the body scroll view and the measured title column.
-                    if let series = actions.series, let width = motion.seriesWidth,
-                       motion.expandedControlsOpacity > 0 {
-                        BookDetailSeriesDirectory(series: series)
-                            .id(series.scope)
-                            .frame(width: width, height: min(motion.expandedTitleHeight, 480))
-                            .scaleEffect(motion.expandedScale, anchor: .topTrailing)
-                            .opacity(motion.expandedControlsOpacity)
-                            .offset(x: motion.cardFrame.maxX - BookDetailHeroMotionMetrics.heroInnerPadding - width,
-                                    y: motion.titleFrame.minY)
-                            .allowsHitTesting(isActive)
-                            .transition(.identity)
-                    }
+                    // Cover and selectors belong to the visit, outside the book-specific transition.
+                    BookDetailHeroCover(book: book, editions: actions.editions, layout: motion,
+                                        localizer: localizer, series: actions.series,
+                                        collapseProgress: progress, isActive: isActive)
+                        .allowsHitTesting(isActive)
                 }
                 .offset(y: -heroOverflowOffset * (1 - collapseProgress))
                 .zIndex(3)
@@ -1118,15 +1101,6 @@ private struct BookDetailScrollChrome<Content: View, Overlay: View>: View {
                 resetScrollState(bookID: book.id, flushSummary: true)
             }
         }
-    }
-
-    private func updateTitleHeight(_ height: CGFloat) {
-        guard height != titleHeightOverride else { return }
-        // Geometry feedback must not enqueue animations while AppKit is resizing.
-        // User-initiated title changes animate at their source in cycleTitleMode().
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { titleHeightOverride = height }
     }
 
     private func handleScrollOffset(_ offset: CGFloat, bookID: LibraryBook.ID, overflow: CGFloat) {
@@ -1172,7 +1146,7 @@ private struct BookDetailScrollChrome<Content: View, Overlay: View>: View {
         let layout = BookDetailHeroMotionMetrics.layout(
             containerWidth: containerWidth,
             progress: progress,
-            expandedTitleColumnHeight: titleHeightOverride, hasEditions: actions.editions != nil,
+            hasEditions: actions.editions != nil,
             hasSeries: actions.series != nil
         )
         NavigationPerformanceTracer.heroLayoutDidMeasure(bookID: bookID, startedAt: startedAt)

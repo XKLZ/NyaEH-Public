@@ -7080,13 +7080,47 @@ struct SQLiteLibraryBookRepositoryTests {
         )
         store.refresh()
 
-        store.toggleMarked(for: book)
+        let added = store.toggleMarked(for: book)
+        #expect(added == true)
         #expect(store.book(id: book.id)?.mark == true)
         #expect(try context.books.fetch(id: try #require(book.databaseID))?.mark == true)
 
-        let updated = try #require(store.book(id: book.id))
-        store.toggleMarked(for: updated)
+        // A second click may arrive with the original, pre-render snapshot.
+        let removed = store.toggleMarked(for: book)
+        #expect(removed == false)
         #expect(store.book(id: book.id)?.mark == false)
+        let failed = store.toggleMarked(for: sampleBook(filepath: "/tmp/unsaved.cbz"))
+        #expect(failed == nil)
+        #expect(store.loadError != nil)
+        #expect(store.selectedBookID == book.id)
+    }
+
+    @MainActor
+    @Test("detail favorites update both editions before switching the Hero")
+    func detailFavoriteResultTracksVersionCompanions() throws {
+        let context = try makeContext()
+        let first = try context.books.insert(sampleBook(filepath: "/tmp/one.cbz"))
+        let second = try context.books.insert(sampleBook(filepath: "/tmp/two.cbz"))
+        let service = BookLibraryService(
+            bookRepository: context.books, metadataRepository: context.metadata,
+            tagRepository: context.tags, collectionRepository: context.collections,
+            versionGroupRepository: context.versionGroups
+        )
+        let group = try service.createVersionGroup(with: [first])
+        try service.addBook(second, toVersionGroup: group)
+        let store = CatalogStore(service: service)
+        store.refresh()
+
+        let added = store.toggleMarked(for: second)
+        #expect(added == true)
+        #expect(store.book(id: first.id)?.mark == true)
+        #expect(store.book(id: second.id)?.mark == true)
+        let removed = store.toggleMarked(for: first)
+        #expect(removed == false)
+        #expect(store.book(id: first.id)?.mark == false)
+        #expect(store.book(id: second.id)?.mark == false)
+        let otherID = try #require(second.databaseID)
+        #expect(try context.books.fetch(id: otherID)?.mark == false)
     }
 
     @MainActor
