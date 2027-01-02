@@ -250,7 +250,7 @@ struct BookDetailVisitTests {
         var path = origin + [.bookDetail("1")]
         let visit = routes.bookVisit(in: path, at: 2)
         visit.verticalOffset = 532
-        visit.characters(for: 42).offset = 72
+        visit.characters(for: 42).remember(1, in: [61, 72])
         let layers = routes.layers(for: path).map(\.id)
         for id in ["2", "3", "3", "1"] {
             let next = LibraryNavigationPathReducer.pathAfterOpeningBook(id, source: .bookDetail, currentPath: path)
@@ -266,7 +266,7 @@ struct BookDetailVisitTests {
         #expect(Set(routes.layers(for: nested).map(\.id)).count == nested.count)
         routes.pruneAfterPathChange(oldPath: nested, newPath: path)
         #expect(routes.bookVisit(in: path, at: 2).verticalOffset == 532)
-        #expect(routes.bookVisit(in: path, at: 2).characters(for: 42).offset == 72)
+        #expect(routes.bookVisit(in: path, at: 2).characters(for: 42).firstID == 72)
         routes.pruneAfterPathChange(oldPath: path, newPath: origin)
         #expect(routes.bookVisit(in: path, at: 2) !== visit)
         #expect(LibraryNavigationPathReducer.pathAfterOpeningBook("3", source: .bookDetail, currentPath: origin) == origin)
@@ -283,18 +283,40 @@ struct BookDetailVisitTests {
         #expect(routes.layers(for: replacement).first?.id != id)
     }
 
-    @Test func railPreservesOffsetsUntilNewSelectionNeedsReveal() {
+    @Test func artworkPositionsSurviveReturnsButNeverCrossEditions() {
+        let visit = BookDetailVisit()
+        var book = LibraryBook(databaseID: 1, title: "Work", hash: "A", filepath: "/offline/a.cbz")
+        visit.display(book)
+        visit.artwork.reconcile([10, 20, 30])
+        #expect(visit.artwork.selectedID == 10)
+        visit.artwork.selectedID = 20
+        visit.artwork.expanded = true
+        visit.characters(for: 20).remember(2, in: [1, 2, 3, 4])
+        visit.characters(for: nil).remember(1, in: [5, 6])
+        visit.display(book)
+        visit.artwork.reconcile([30, 20])
+        #expect(visit.artwork.selectedID == 20 && visit.artwork.expanded)
+        #expect(visit.characters(for: 20).firstID == 3)
+        #expect(visit.characters(for: 30).firstID == nil)
+        #expect(visit.characters(for: nil).firstID == 6)
+        visit.artwork.expanded = false
+        visit.artwork.reconcile([10, 30])
+        #expect(visit.artwork.selectedID == 10)
+        visit.artwork.expanded = true
+        book.databaseID = 2
+        visit.display(book)
+        #expect(visit.artwork.selectedID == nil && !visit.artwork.expanded)
+        #expect(visit.characters(for: 20).firstID == nil)
+        #expect(visit.characters(for: nil).firstID == nil)
+    }
+
+    @Test func railRestoresByTagThenByNearestColumn() {
         let rail = BookDetailRailMemory()
-        rail.prepare(group: 11)
-        #expect(rail.target(index: 4, itemLength: 100, spacing: 10, inset: 2, viewport: 300, limit: 800) == 244)
-        rail.offset = 334
-        #expect(rail.target(index: 5, itemLength: 100, spacing: 10, inset: 2, viewport: 340, limit: 800) == 334)
-        rail.offset = 500
-        rail.prepare(group: 11)
-        #expect(rail.target(index: 5, itemLength: 100, spacing: 10, inset: 2, viewport: 300, limit: 800) == 500)
-        #expect(rail.target(index: 1, itemLength: 100, spacing: 10, inset: 2, viewport: 300, limit: 800) == 110)
-        rail.prepare(group: 12)
-        #expect(rail.offset == 0)
-        #expect(rail.selection == nil)
+        rail.remember(3, in: [10, 11, 12, 13, 14, 15])
+        #expect(rail.first(in: [9, 10, 11, 12, 13, 14, 15], capacity: 3) == 4)
+        #expect(rail.first(in: [11, 12, 13, 14], capacity: 3) == 1)
+        #expect(rail.first(in: [10, 11, 12, 14, 15], capacity: 2) == 3)
+        #expect(rail.first(in: [10, 11, 12, 14, 15], capacity: 5) == 0)
+        #expect(rail.first(in: [], capacity: 2) == 0)
     }
 }

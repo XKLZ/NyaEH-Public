@@ -10,6 +10,7 @@ final class BookDetailVisit {
     let preview = BookDetailPreviewMemory()
     var verticalOffset: CGFloat = 0
     private var seriesPositions: [SeriesScope: SeriesDirectoryPosition] = [:]
+    let artwork = BookDetailArtworkSelection()
     private var characterRails: [Tag.DatabaseID?: BookDetailRailMemory] = [:]
     private var currentEdition: LibraryBook.ID?
 
@@ -20,6 +21,7 @@ final class BookDetailVisit {
                 preview.clear()
             }
             currentEdition = book.id
+            artwork.reset()
             characterRails.removeAll()
         }
     }
@@ -44,91 +46,44 @@ final class BookDetailVisit {
     }
 }
 
-@MainActor
-final class BookDetailRailMemory {
-    var offset: CGFloat = 0
-    private var group: Int64?
-    private(set) var selection: Int?
+@MainActor @Observable
+final class BookDetailArtworkSelection {
+    var selectedID: Tag.DatabaseID?
+    var expanded = false
 
-    func prepare(group: Int64?) {
-        if self.group != group {
-            self.group = group
-            offset = 0
-            selection = nil
-        }
+    func reconcile(_ ids: [Tag.DatabaseID]) {
+        if let selectedID, ids.contains(selectedID) { return }
+        selectedID = ids.first
     }
 
-    /// Keep manual scrolling on remount and edition changes. A different
-    /// logical slot moves the viewport only enough to reveal the whole row.
-    func target(index: Int?, itemLength: CGFloat, spacing: CGFloat, inset: CGFloat,
-                viewport: CGFloat, limit: CGFloat) -> CGFloat {
-        if let index, index != selection {
-            selection = index
-            let origin = CGFloat(index) * (itemLength + spacing)
-            offset = min(origin, max(offset, origin + itemLength + inset * 2 - viewport))
-        }
-        offset = max(0, min(offset, limit))
-        return offset
+    func reset() {
+        selectedID = nil
+        expanded = false
     }
 }
 
-extension View {
-    /// Apply directly to a ScrollView with uniformly sized items.
-    func bookDetailRail(_ memory: BookDetailRailMemory, position: Binding<ScrollPosition>,
-                        axis: Axis = .horizontal, group: Int64? = nil, selectedIndex: Int? = nil, itemLength: CGFloat = 0,
-                        spacing: CGFloat = 0, inset: CGFloat = 0) -> some View {
-        modifier(BookDetailRailRestoration(memory: memory, position: position, axis: axis, group: group,
-                                            selectedIndex: selectedIndex, itemLength: itemLength,
-                                            spacing: spacing, inset: inset))
+/// Remember a real character across changes in asset availability. If that
+/// character leaves the work, fall back to the nearest surviving column.
+@MainActor
+final class BookDetailRailMemory {
+    private(set) var firstID: Tag.DatabaseID?
+    private var ordinal = 0
+
+    func remember(_ index: Int, in ids: [Tag.DatabaseID]) {
+        guard ids.indices.contains(index) else { return }
+        firstID = ids[index]
+        ordinal = index
+    }
+
+    func first(in ids: [Tag.DatabaseID], capacity: Int) -> Int {
+        let index = firstID.flatMap { ids.firstIndex(of: $0) } ?? ordinal
+        return min(index, max(0, ids.count - capacity))
     }
 }
 
 private struct DetailScrollMetrics: Equatable {
     let offset, viewport, extent: CGFloat
     var limit: CGFloat { max(0, extent - viewport) }
-}
-
-private struct BookDetailRailRestoration: ViewModifier {
-    let memory: BookDetailRailMemory
-    @Binding var position: ScrollPosition
-    let axis: Axis
-    let group: Int64?
-    let selectedIndex: Int?
-    let itemLength, spacing, inset: CGFloat
-    @State private var viewport: CGFloat = 0
-    @State private var limit: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: DetailScrollMetrics.self) { [axis] geometry in
-                if axis == .vertical {
-                    DetailScrollMetrics(offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
-                                        extent: geometry.contentSize.height)
-                } else {
-                    DetailScrollMetrics(offset: geometry.contentOffset.x, viewport: geometry.containerSize.width,
-                                        extent: geometry.contentSize.width)
-                }
-            } action: { _, metrics in
-                guard metrics.viewport > 0, metrics.extent > 0 else { return }
-                let firstLayout = viewport == 0
-                viewport = metrics.viewport
-                limit = metrics.limit
-                if firstLayout { restore() }
-                else { memory.offset = max(0, min(metrics.offset, limit)) }
-            }
-            .onChange(of: group) { restore() }
-            .onChange(of: selectedIndex) { restore() }
-    }
-
-    private func restore() {
-        guard viewport > 0 else { return }
-        memory.prepare(group: group)
-        let target = memory.target(index: selectedIndex, itemLength: itemLength, spacing: spacing,
-                                   inset: inset, viewport: viewport, limit: limit)
-        if axis == .vertical { position.scrollTo(y: target) }
-        else { position.scrollTo(x: target) }
-    }
 }
 
 /// A frozen detail is replaced by a lightweight shell. On remount the tags and

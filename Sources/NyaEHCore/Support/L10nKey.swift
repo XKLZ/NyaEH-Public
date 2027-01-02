@@ -842,6 +842,17 @@ enum L10nKey: String, CaseIterable, Sendable {
     case detailSeriesBrowseUp
     case detailSeriesBrowseDown
     case detailSeriesPosition
+    case detailExpandWorks
+    case detailCollapseWorks
+    case detailViewWork
+    case detailViewCharacter
+    case detailSearchWork
+    case detailSearchCharacter
+    case detailFavoriteWork
+    case detailUnfavoriteWork
+    case detailFavoriteCharacter
+    case detailUnfavoriteCharacter
+    case detailManageRelations
     case detailUnmatchedCharacters
     case detailCopyName
     case detailCopyTag

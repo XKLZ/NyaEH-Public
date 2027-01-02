@@ -560,8 +560,11 @@ struct BookDetailView: View {
                 BookDetailArtworkSection(snapshot: tagSnapshot, catalog: store.catalog, visit: visit,
                     actions: BookDetailArtworkActions(
                         localizer: localizer, select: onSelectArtwork, search: onSearchTag,
-                        follow: toggleFollowedTag, showIntro: showTagExplanation,
-                        hideIntro: clearTagExplanation, copy: copyToPasteboard
+                        follow: { tag in
+                            guard isActive, detailSession.matches(bookID: book.id) else { return false }
+                            toggleFollowedTag(tag)
+                            return store.catalog.loadError == nil
+                        }, copy: copyToPasteboard
                     ))
                     .id(book.id)
             }
@@ -1331,6 +1334,7 @@ private struct TagPillCloud: View {
 struct BookDetailTagFlowLayout: Layout {
     var spacing: CGFloat
     var lineSpacing: CGFloat
+    var itemWidthLimit: CGFloat? = nil
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let proposedWidth = proposal.width ?? .infinity
@@ -1358,8 +1362,11 @@ struct BookDetailTagFlowLayout: Layout {
     }
 
     private func rows(for subviews: Subviews, proposedWidth: CGFloat) -> [BookDetailTagFlowMetrics.Row] {
+        // Measure wrapped names at their final width so their second line
+        // contributes to the row height before the next row is placed.
+        let proposal = ProposedViewSize(width: itemWidthLimit, height: nil)
         let items = subviews.indices.map { index in
-            BookDetailTagFlowMetrics.Item(index: index, size: subviews[index].sizeThatFits(.unspecified))
+            BookDetailTagFlowMetrics.Item(index: index, size: subviews[index].sizeThatFits(proposal))
         }
         return BookDetailTagFlowMetrics.rows(
             for: items,
